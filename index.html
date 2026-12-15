@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fate/EXTRA CCC - Meltryllis ARPG v27</title>
+
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      overflow: hidden;
+      background: #061229;
+      font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+      color: #e6f4ff;
+    }
+
+    /* FGO / FGO Arcade 風格左上角玩家狀態介面 */
+    #player-hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      width: 356px;
+      z-index: 20;
+      background: linear-gradient(135deg, rgba(10, 18, 42, 0.92), rgba(18, 30, 64, 0.86));
+      border: 1px solid rgba(130, 220, 255, 0.55);
+      border-radius: 10px;
+      padding: 10px 12px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65), inset 0 0 18px rgba(56, 189, 248, 0.12);
+      color: #eef6ff;
+    }
+    .fgo-top-row { display: flex; gap: 10px; align-items: center; }
+    .fgo-portrait-box {
+      position: relative;
+      width: 78px;
+      height: 86px;
+      flex-shrink: 0;
+      border: 2px solid #cbd5e1;
+      border-radius: 6px;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 25%, #1e3a8a, #090d1f);
+      box-shadow: 0 0 12px rgba(92, 225, 230, 0.35);
+    }
+    .fgo-portrait-box img { width: 100%; height: 100%; object-fit: cover; object-position: center 15%; display: block; }
+    .fgo-class-badge {
+      position: absolute;
+      bottom: -2px;
+      left: -2px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.9));
+    }
+    .fgo-class-text {
+      font-size: 8px;
+      font-weight: 900;
+      letter-spacing: 0.5px;
+      color: #fde047;
+      text-shadow: 0 1px 3px #000;
+      margin-top: -3px;
+    }
+    .fgo-stats-col { flex: 1; min-width: 0; }
+    .fgo-name-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 5px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.3);
+      padding-bottom: 3px;
+    }
+    .fgo-lv { font-size: 13px; font-weight: 800; color: #fde047; text-shadow: 0 0 6px rgba(253, 224, 71, 0.5); }
+    .fgo-name { font-size: 12px; font-weight: 700; color: #e0f2fe; letter-spacing: 0.6px; }
+
+    .fgo-bar-row { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+    .fgo-bar-label { font-size: 10px; font-weight: 800; width: 20px; color: #cbd5e1; }
+    .fgo-bar-track {
+      position: relative;
+      flex: 1;
+      height: 9px;
+      background: rgba(5, 8, 18, 0.9);
+      border: 1px solid #94a3b8;
+      border-radius: 2px;
+      overflow: hidden;
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+    }
+    .fgo-bar-fill { height: 100%; transition: width 0.12s ease-out; }
+    #hp-bar { background: linear-gradient(90deg, #0284c7, #38bdf8, #bae6fd); }
+    #mp-bar { background: linear-gradient(90deg, #db2777, #f472b6); }
+    #np-bar { background: linear-gradient(90deg, #d97706, #fbbf24, #fef08a); }
+    #np-bar.ready { box-shadow: 0 0 10px #fde047; animation: pulseNp 1s infinite alternate; }
+    @keyframes pulseNp {
+      from { filter: brightness(1); }
+      to { filter: brightness(1.3); }
+    }
+    .fgo-bar-val { font-size: 11px; font-weight: 700; width: 42px; text-align: right; color: #f8fafc; font-family: monospace; }
+
+    .ctrl-row { display: flex; gap: 6px; }
+    .hud-btn {
+      flex: 1;
+      padding: 5px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(20, 42, 85, 0.78);
+      color: #b8dcff;
+      border: 1px solid rgba(92, 225, 230, 0.4);
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .hud-btn:hover { border-color: #80f4ff; color: #fff; }
+    .hud-btn.active { background: #2563eb; color: #fff; border-color: #80f4ff; }
+    .hud-btn.danger {
+      flex: 0 0 auto;
+      background: rgba(136, 19, 55, 0.8);
+      color: #fecdd3;
+      border-color: rgba(255, 77, 109, 0.6);
+    }
+    .hud-btn.danger:hover { background: #be123c; color: #fff; }
+
+    /* 底部技能列（固定在畫面下方中央） */
+    #skill-bar {
+      position: fixed;
+      bottom: 48px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 15;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .skill-slot {
+      position: relative;
+      width: 68px;
+      height: 68px;
+      border-radius: 8px;
+      background: rgba(12, 20, 44, 0.9);
+      border: 2px solid rgba(186, 230, 253, 0.75);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), inset 0 0 8px rgba(56, 189, 248, 0.25);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .skill-name {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: #fff;
+      background: rgba(6, 12, 28, 0.85);
+      padding: 2px 0;
+      z-index: 2;
+      white-space: nowrap;
+      letter-spacing: 0.2px;
+    }
+    .skill-slot.active-buff {
+      border-color: #ffd54f;
+      box-shadow: 0 0 16px rgba(255, 213, 79, 0.75);
+    }
+    .skill-slot img.skill-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .skill-slot .skill-key {
+      position: absolute;
+      top: 2px;
+      left: 4px;
+      font-size: 11px;
+      font-weight: 900;
+      color: #fff;
+      text-shadow: 0 1px 4px #000, 0 0 4px #000;
+      z-index: 2;
+      font-family: monospace;
+    }
+    .skill-slot .skill-cost {
+      position: absolute;
+      top: 2px;
+      right: 4px;
+      font-size: 10px;
+      font-weight: 800;
+      color: #7cebff;
+      text-shadow: 0 1px 4px #000;
+      z-index: 2;
+      font-family: monospace;
+    }
+    .skill-slot .skill-label {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: #fff;
+      background: rgba(6, 12, 28, 0.8);
+      padding: 1px 0;
+      z-index: 2;
+    }
+    .cd-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      background: rgba(2, 6, 18, 0.82);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      font-weight: 800;
+      color: #80f4ff;
+      font-family: monospace;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #np-slot {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 14px 0 8px;
+      height: 62px;
+      border-radius: 8px;
+      border: 2px solid rgba(251, 191, 36, 0.55);
+      background: linear-gradient(135deg, rgba(45, 22, 78, 0.94), rgba(18, 38, 88, 0.94));
+      box-shadow: 0 0 16px rgba(251, 191, 36, 0.25);
+      opacity: 0.6;
+      transition: all 0.25s;
+    }
+    #np-slot.ready {
+      opacity: 1;
+      border-color: #fde047;
+      box-shadow: 0 0 22px rgba(253, 224, 71, 0.65), inset 0 0 12px rgba(255, 102, 196, 0.4);
+      animation: npPulse 1.6s infinite alternate;
+    }
+    @keyframes npPulse {
+      from { transform: scale(1); }
+      to { transform: scale(1.04); }
+    }
+    #np-slot .np-icon-img {
+      width: 44px;
+      height: 44px;
+      border-radius: 5px;
+      border: 1.5px solid #fde047;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    #np-slot .np-text-col { display: flex; flex-direction: column; text-align: left; }
+
+    /* 樓梯與目標方向引導箭頭 HUD */
+    #stair-compass {
+      position: fixed;
+      top: 76px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 11;
+      background: rgba(8, 24, 58, 0.9);
+      border: 1px solid #5ce1e6;
+      border-radius: 22px;
+      padding: 6px 18px;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 0 18px rgba(92, 225, 230, 0.55);
+      pointer-events: none;
+    }
+    #compass-arrow {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      color: #ffd54f;
+      filter: drop-shadow(0 0 8px #ffd54f);
+      transition: transform 0.08s linear;
+    }
+    #compass-text {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      color: #e0f7ff;
+    }
+
+    #boss-hud {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 12;
+      width: 450px;
+      background: rgba(22, 6, 18, 0.9);
+      border: 1px solid #ff2a6d;
+      box-shadow: 0 0 24px rgba(255, 42, 109, 0.65);
+      padding: 8px 14px;
+      display: none;
+    }
+    .boss-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      color: #ff7597;
+      margin-bottom: 5px;
+    }
+    #boss-bar-bg {
+      width: 100%;
+      height: 10px;
+      background: rgba(0, 0, 0, 0.85);
+      border: 1px solid rgba(255, 102, 163, 0.55);
+    }
+    #boss-bar-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #b91c1c, #ff2a6d, #ff9e00);
+      transition: width 0.12s;
+    }
+
+    #lockon-reticle {
+      position: fixed;
+      pointer-events: none;
+      z-index: 8;
+      display: none;
+      transform: translate(-50%, -50%);
+    }
+    .reticle-diamond {
+      width: 44px;
+      height: 44px;
+      border: 2px solid #ff2a6d;
+      box-shadow: 0 0 12px #ff2a6d, inset 0 0 8px rgba(255, 42, 109, 0.5);
+      transform: rotate(45deg);
+      animation: reticleSpin 3s linear infinite;
+    }
+    @keyframes reticleSpin {
+      0% { transform: rotate(45deg) scale(1); }
+      50% { transform: rotate(135deg) scale(1.1); }
+      100% { transform: rotate(225deg) scale(1); }
+    }
+    .reticle-label {
+      position: absolute;
+      top: -28px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(14, 6, 24, 0.85);
+      border: 1px solid #ff4d94;
+      color: #ffccd5;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      white-space: nowrap;
+      letter-spacing: 0.8px;
+    }
+
+    #hud-top-right {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 10;
+      text-align: right;
+      width: 220px;
+    }
+    .floor-title {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: #80f4ff;
+      text-shadow: 0 0 10px rgba(92, 225, 230, 0.7);
+      margin-bottom: 6px;
+      font-family: monospace;
+    }
+    #minimap {
+      width: 150px;
+      height: 150px;
+      background: rgba(6, 18, 42, 0.85);
+      border: 1px solid rgba(92, 225, 230, 0.6);
+      box-shadow: 0 0 15px rgba(43, 158, 179, 0.35);
+    }
+    #objective-box {
+      margin-top: 6px;
+      background: rgba(8, 20, 48, 0.84);
+      border-right: 3px solid #ff66c4;
+      padding: 6px 9px;
+      font-size: 11px;
+      color: #d6ecff;
+      line-height: 1.5;
+    }
+    #obj-status { color: #ffd54f; font-weight: 700; }
+    #shard-status { color: #ff85c0; font-weight: 700; }
+
+    #bgm-box {
+      margin-top: 8px;
+      background: rgba(8, 20, 48, 0.88);
+      border: 1px solid rgba(92, 225, 230, 0.4);
+      border-radius: 6px;
+      padding: 8px 10px;
+      text-align: left;
+      font-size: 11px;
+    }
+    .bgm-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #5ce1e6;
+      font-weight: 700;
+      margin-bottom: 5px;
+    }
+    .bgm-btns { display: flex; gap: 4px; margin-bottom: 5px; }
+    .bgm-btn {
+      flex: 1;
+      padding: 4px 4px;
+      font-size: 10px;
+      font-weight: 700;
+      background: rgba(24, 48, 96, 0.75);
+      color: #cfe8ff;
+      border: 1px solid rgba(92, 225, 230, 0.35);
+      border-radius: 3px;
+      cursor: pointer;
+    }
+    .bgm-btn.active { background: #2563eb; color: #ffffff; border-color: #80f4ff; }
+    #yt-frame-wrap {
+      width: 100%;
+      height: 54px;
+      overflow: hidden;
+      border-radius: 4px;
+      background: #030816;
+      border: 1px solid rgba(92, 225, 230, 0.25);
+    }
+
+    #combo-box {
+      position: fixed;
+      right: 24px;
+      top: 56%;
+      transform: translateY(-50%);
+      text-align: right;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    #combo-num {
+      font-size: 44px;
+      font-weight: 900;
+      font-style: italic;
+      color: #5ce1e6;
+      text-shadow: 0 0 18px rgba(43, 108, 230, 0.95);
+      line-height: 1;
+    }
+    #combo-text { font-size: 12px; letter-spacing: 2px; color: #ffffff; }
+
+    #event-banner {
+      position: fixed;
+      top: 25%;
+      left: 0;
+      width: 100%;
+      padding: 16px 0;
+      background: linear-gradient(90deg, transparent, rgba(16, 48, 110, 0.9) 25%, rgba(110, 24, 92, 0.9) 75%, transparent);
+      border-top: 2px solid #5ce1e6;
+      border-bottom: 2px solid #ff66c4;
+      text-align: center;
+      z-index: 20;
+      pointer-events: none;
+      opacity: 0;
+      transform: scaleY(0.2);
+      transition: all 0.25s ease-out;
+    }
+    #event-banner.crimson {
+      background: linear-gradient(90deg, transparent, rgba(95, 8, 22, 0.94) 22%, rgba(155, 16, 38, 0.94) 78%, transparent);
+      border-top: 2px solid #ff2a6d;
+      border-bottom: 2px solid #ff9e00;
+    }
+    #event-banner.show { opacity: 1; transform: scaleY(1); }
+    #event-banner h2 {
+      font-size: 30px;
+      letter-spacing: 5px;
+      color: #ffffff;
+      text-shadow: 0 0 16px #5ce1e6, 0 0 28px #ff66c4;
+    }
+    #event-banner.crimson h2 {
+      color: #ffccd5;
+      text-shadow: 0 0 18px #ff1e42, 0 0 32px #ff002b;
+    }
+    #event-banner p { font-size: 12px; letter-spacing: 3px; color: #a8f0ff; margin-top: 4px; }
+
+    #talent-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(4, 10, 26, 0.84);
+      backdrop-filter: blur(8px);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    #talent-modal.show { display: flex; }
+    .talent-modal-header { text-align: center; margin-bottom: 26px; }
+    .talent-modal-header h2 {
+      font-size: 28px;
+      letter-spacing: 4px;
+      color: #80f4ff;
+      text-shadow: 0 0 18px rgba(92, 225, 230, 0.85);
+    }
+    .talent-modal-header p { font-size: 13px; color: #ff80b5; letter-spacing: 2px; margin-top: 6px; }
+    #talent-cards-row { display: flex; gap: 20px; max-width: 920px; padding: 0 20px; }
+    .talent-card {
+      width: 265px;
+      background: linear-gradient(160deg, rgba(14, 34, 76, 0.95), rgba(28, 16, 56, 0.95));
+      border: 1px solid rgba(92, 225, 230, 0.55);
+      border-radius: 10px;
+      padding: 22px 18px;
+      text-align: center;
+      cursor: pointer;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .talent-card:hover {
+      transform: translateY(-8px) scale(1.03);
+      border-color: #ffd54f;
+      box-shadow: 0 12px 32px rgba(92, 225, 230, 0.45), 0 0 18px rgba(255, 213, 79, 0.55);
+    }
+    .talent-tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 1.5px;
+      padding: 3px 10px;
+      border-radius: 12px;
+      background: rgba(92, 225, 230, 0.18);
+      color: #5ce1e6;
+      border: 1px solid rgba(92, 225, 230, 0.4);
+      margin-bottom: 12px;
+    }
+    .talent-icon { font-size: 38px; margin-bottom: 10px; }
+    .talent-title { font-size: 17px; font-weight: 800; color: #ffffff; margin-bottom: 8px; }
+    .talent-desc { font-size: 13px; color: #b8dcff; line-height: 1.55; min-height: 42px; margin-bottom: 14px; }
+    .talent-rank {
+      font-size: 11px;
+      font-weight: 800;
+      color: #ffd54f;
+      font-family: monospace;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    #controls-bar {
+      position: fixed;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      gap: 10px;
+      background: rgba(6, 14, 32, 0.82);
+      border: 1px solid rgba(92, 225, 230, 0.3);
+      padding: 6px 16px;
+      border-radius: 20px;
+      font-size: 11px;
+      color: #b8dcff;
+      white-space: nowrap;
+    }
+    .key {
+      display: inline-block;
+      background: rgba(43, 108, 230, 0.45);
+      border: 1px solid #5ce1e6;
+      color: #fff;
+      padding: 0 5px;
+      border-radius: 3px;
+      font-weight: 700;
+      margin-right: 3px;
+      font-family: monospace;
+    }
+
+    #damage-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
+    .dmg-num {
+      position: absolute;
+      font-weight: 900;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 12px rgba(92, 225, 230, 0.85);
+      transform: translate(-50%, -50%);
+      animation: floatUp 0.78s ease-out forwards;
+    }
+    @keyframes floatUp {
+      0% { opacity: 1; transform: translate(-50%, -50%) scale(1.3); }
+      100% { opacity: 0; transform: translate(-50%, -150%) scale(0.88); }
+    }
+/* =====================================================================
+       [TITLE SCREEN] 遊戲首頁雙圖輪播與難度選擇面板
+       ===================================================================== */
+    #title-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: #040b1a;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      padding: 0 0 7vh 18.5%;
+      transition: opacity 0.6s ease, visibility 0.6s ease;
+    }
+    #title-screen.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .title-bg-layer {
+      position: absolute;
+      inset: 0;
+      background-size: contain;
+      background-repeat: no-repeat;
+      background-position: center;
+      transition: opacity 1.6s ease-in-out;
+    }
+    #title-bg-1 { background-image: url('./title_1.jpeg'); opacity: 1; }
+    #title-bg-2 { background-image: url('./title_2.jpeg'); opacity: 0; }
+
+    .title-menu-card {
+      position: relative;
+      z-index: 5;
+      width: 360px;
+      padding: 18px 20px;
+      background: rgba(6, 16, 38, 0.72);
+      border: 1.5px solid rgba(92, 225, 230, 0.7);
+      border-radius: 12px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(56, 189, 248, 0.14);
+    }
+
+    .diff-header {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: #93c5fd;
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    .diff-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 14px; }
+    .diff-btn {
+      width: 100%;
+      padding: 8px 12px;
+      text-align: left;
+      background: rgba(12, 28, 64, 0.78);
+      border: 1.5px solid rgba(148, 163, 184, 0.4);
+      border-radius: 6px;
+      color: #e2f1ff;
+      cursor: pointer;
+      transition: all 0.18s;
+    }
+    .diff-btn:hover { border-color: #7cebff; transform: translateX(4px); }
+    .diff-btn .d-title { font-size: 13px; font-weight: 800; letter-spacing: 0.8px; }
+    .diff-btn .d-desc { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
+
+    .diff-btn.active[data-diff="casual"] {
+      border-color: #38bdf8;
+      background: linear-gradient(90deg, rgba(14, 116, 144, 0.65), rgba(12, 28, 64, 0.85));
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+    }
+    .diff-btn.active[data-diff="standard"] {
+      border-color: #fbbf24;
+      background: linear-gradient(90deg, rgba(180, 83, 9, 0.65), rgba(12, 28, 64, 0.85));
+      box-shadow: 0 0 14px rgba(251, 191, 36, 0.45);
+    }
+    .diff-btn.active[data-diff="seraph"] {
+      border-color: #f43f5e;
+      background: linear-gradient(90deg, rgba(159, 18, 57, 0.7), rgba(12, 28, 64, 0.85));
+      box-shadow: 0 0 14px rgba(244, 63, 94, 0.5);
+    }
+
+    .start-main-btn {
+      width: 100%;
+      padding: 11px 0;
+      font-size: 15px;
+      font-weight: 900;
+      letter-spacing: 3px;
+      color: #fff;
+      background: linear-gradient(90deg, #2563eb, #0ea5e9, #ec4899);
+      border: 2px solid #fde047;
+      border-radius: 8px;
+      cursor: pointer;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.5);
+      transition: transform 0.15s, filter 0.15s;
+      margin-bottom: 9px;
+    }
+    .start-main-btn:hover { transform: scale(1.02); filter: brightness(1.15); }
+
+    .title-sub-btns { display: flex; gap: 8px; }
+    .title-sub-btn {
+      flex: 1;
+      padding: 6px 0;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(15, 32, 70, 0.85);
+      color: #bae6fd;
+      border: 1px solid rgba(92, 225, 230, 0.45);
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .title-sub-btn:hover { border-color: #fde047; color: #fff; }
+
+    #guide-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      background: rgba(4, 10, 26, 0.86);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #guide-modal.show { display: flex; }
+    .guide-box {
+      width: 520px;
+      max-width: 92vw;
+      background: linear-gradient(160deg, rgba(12, 28, 66, 0.96), rgba(26, 14, 52, 0.96));
+      border: 1.5px solid #5ce1e6;
+      border-radius: 12px;
+      padding: 24px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.8);
+    }
+    .guide-box h3 { color: #fde047; font-size: 20px; margin-bottom: 12px; letter-spacing: 2px; }
+    .guide-box ul { list-style: none; font-size: 13px; line-height: 1.85; color: #dbeafe; margin-bottom: 18px; }
+    .guide-box li b { color: #7cebff; }
+
+      /* 音訊設定彈窗 */
+    #audio-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 130;
+      background: rgba(4, 10, 26, 0.80);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    #audio-modal.show { display: flex; }
+    .audio-box {
+      width: 380px;
+      max-width: 92vw;
+      background: linear-gradient(160deg, rgba(12, 28, 66, 0.96), rgba(26, 14, 52, 0.96));
+      border: 1.5px solid #5ce1e6;
+      border-radius: 12px;
+      padding: 20px 22px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.8);
+    }
+    .audio-box h3 {
+      color: #fde047;
+      font-size: 16px;
+      letter-spacing: 2px;
+      margin-bottom: 14px;
+      text-align: center;
+    }
+    .audio-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 12px;
+    }
+    .audio-row-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: #dbeafe;
+      font-weight: 700;
+    }
+    .audio-row input[type="range"] {
+      width: 100%;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+    .audio-val { font-family: monospace; color: #7cebff; font-size: 11px; }
+
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+<!-- 遊戲首頁（原圖亮度 + 左下角精簡選單，不遮擋左上角 LOGO） -->
+  <div id="title-screen">
+    <div id="title-bg-1" class="title-bg-layer"></div>
+    <div id="title-bg-2" class="title-bg-layer"></div>
+
+    <div class="title-menu-card">
+      <div class="diff-header">◆ SELECT DIFFICULTY // 難度選擇 ◆</div>
+      <div class="diff-list">
+        <button class="diff-btn" data-diff="casual">
+          <div class="d-title">[ CASUAL // 輕鬆體驗 ]</div>
+          <div class="d-desc">前搖加長、減少複雜招式，適合初次上手體驗</div>
+        </button>
+        <button class="diff-btn active" data-diff="standard">
+          <div class="d-title">[ STANDARD // 標準挑戰 ]</div>
+          <div class="d-desc">正統 ARPG 節奏、完整敵人招式與反應考驗</div>
+        </button>
+        <button class="diff-btn" data-diff="seraph">
+          <div class="d-title">[ SE.RA.PH // 櫻之深淵 ]</div>
+          <div class="d-desc">究極硬核考驗、高血量與緊湊多段變招</div>
+        </button>
+      </div>
+
+      <button id="btn-game-start" class="start-main-btn">GAME START // 開始遊戲</button>
+      <div class="title-sub-btns">
+        <button id="btn-open-guide" class="title-sub-btn">操作說明</button>
+        <button id="btn-toggle-title-bg" class="title-sub-btn">切換背景圖</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 操作說明彈窗 -->
+  <div id="guide-modal">
+    <div class="guide-box">
+      <h3>OPERATION GUIDE // 操作與戰鬥說明</h3>
+      <ul>
+        <li><b>WASD / 滑鼠右鍵或 V：</b>移動角色 / 自由旋轉視角</li>
+        <li><b>壓住滑鼠左鍵：</b>4 段芭蕾刃足連擊（可隨時按技能或 Shift 取消後搖）</li>
+        <li><b>Shift 滑步（完美閃避）：</b>於敵人攻擊瞬間滑步觸發<b>子彈時間</b>，期間按<b>左鍵</b>發動無敵反擊！</li>
+        <li><b>Q / E / R / F：</b>消耗 MP 施放專屬技能，<b>SPACE：</b>NP 滿 100% 解放寶具（全程無敵）</li>
+        <li><b>迷宮目標：</b>探索平台 ➔ 清怪取得 4 枚櫻花碎片（第 2 枚觸發中級 Boss）➔ 討伐魔神柱進入下一層</li>
+      </ul>
+      <button id="btn-close-guide" class="start-main-btn" style="padding:9px 0; font-size:14px; margin:0;">關閉說明</button>
+    </div>
+  </div>
+
+      <!-- 音訊設定彈窗 -->
+  <div id="audio-modal">
+    <div class="audio-box">
+      <h3>AUDIO SETTINGS // 音量設定</h3>
+      <div class="audio-row">
+        <div class="audio-row-head">
+          <label><input type="checkbox" id="chk-mute-all" /> 整體音量 (Master)</label>
+          <span class="audio-val" id="val-master">100%</span>
+        </div>
+        <input type="range" id="vol-master" min="0" max="100" value="100" />
+      </div>
+      <div class="audio-row">
+        <div class="audio-row-head">
+          <span>背景音樂 (BGM)</span>
+          <span class="audio-val" id="val-bgm">45%</span>
+        </div>
+        <input type="range" id="vol-bgm" min="0" max="100" value="45" />
+      </div>
+      <div class="audio-row">
+        <div class="audio-row-head">
+          <span>角色語音 (Voice)</span>
+          <span class="audio-val" id="val-voice">90%</span>
+        </div>
+        <input type="range" id="vol-voice" min="0" max="100" value="90" />
+      </div>
+      <div class="audio-row">
+        <div class="audio-row-head">
+          <span>特效音效 (SFX)</span>
+          <span class="audio-val" id="val-sfx">80%</span>
+        </div>
+        <input type="range" id="vol-sfx" min="0" max="100" value="80" />
+      </div>
+      <button id="btn-close-audio" class="start-main-btn" style="padding:8px 0; font-size:13px; margin:6px 0 0;">關閉設定</button>
+    </div>
+  </div>
+
+  <!-- FGO / Arcade 風格左上角玩家狀態欄 -->
+  <div id="player-hud">
+    <div class="fgo-top-row">
+      <div class="fgo-portrait-box">
+        <img id="melt-portrait" src="./melt_asc1.png" alt="Meltryllis" />
+        <div class="fgo-class-badge" title="Alter Ego">
+          <svg width="32" height="32" viewBox="0 0 64 64">
+            <polygon points="32,3 61,32 32,61 3,32" fill="#1e1508" stroke="#fbbf24" stroke-width="3.5"/>
+            <path d="M32 13 C22 13 17 22 17 31 C17 39 23 45 32 45 Z" fill="#fef08a" stroke="#1e1508" stroke-width="1.5"/>
+            <path d="M32 13 C42 13 47 22 47 31 C47 39 41 45 32 45 Z" fill="#b45309" stroke="#1e1508" stroke-width="1.5"/>
+            <path d="M23 27 L27 30 L23 32 Z" fill="#1e1508"/>
+            <path d="M41 27 L37 30 L41 32 Z" fill="#fef08a"/>
+            <path d="M17 44 Q21 51 25 45 Q29 51 32 45 Q35 51 39 45 Q43 51 47 44" fill="none" stroke="#fde047" stroke-width="2.5"/>
+          </svg>
+          <span class="fgo-class-text">ALTEREGO</span>
+        </div>
+      </div>
+
+      <div class="fgo-stats-col">
+        <div class="fgo-name-row">
+          <span class="fgo-lv" id="lv-text">LV.1</span>
+          <span class="fgo-name">メルトリリス // MELTRYLLIS</span>
+        </div>
+        <div class="fgo-bar-row">
+          <span class="fgo-bar-label">HP</span>
+          <div class="fgo-bar-track"><div class="fgo-bar-fill" id="hp-bar" style="width:100%"></div></div>
+          <span class="fgo-bar-val" id="hp-text">1200</span>
+        </div>
+        <div class="fgo-bar-row">
+          <span class="fgo-bar-label">MP</span>
+          <div class="fgo-bar-track"><div class="fgo-bar-fill" id="mp-bar" style="width:100%"></div></div>
+          <span class="fgo-bar-val" id="mp-text">300</span>
+        </div>
+        <div class="fgo-bar-row">
+          <span class="fgo-bar-label">NP</span>
+          <div class="fgo-bar-track"><div class="fgo-bar-fill" id="np-bar" style="width:100%"></div></div>
+          <span class="fgo-bar-val" id="np-text">100%</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="ctrl-row" style="margin-top:8px;">
+      <button id="btn-asc1" class="hud-btn active">[1] 一破：黑藍刃裝</button>
+      <button id="btn-asc3" class="hud-btn">[3] 三破：白紗晶刃</button>
+    </div>
+    <div class="ctrl-row" style="margin-top:5px;">
+      <button id="btn-cam-inspect" class="hud-btn">[C] 角色特寫</button>
+      <button id="btn-free-look" class="hud-btn">[V] 滑鼠自由視角</button>
+    </div>
+    <div class="ctrl-row" style="margin-top:6px; justify-content:space-between; align-items:center;">
+      <span style="font-size:11px; color:#93c5fd;">靈基強化：<b id="talent-count-text" style="color:#fde047;">0 項</b></span>
+      <button id="btn-open-audio" class="hud-btn" style="flex:0 0 auto; padding:3px 8px; font-size:11px;">⚙ 音訊</button>
+      <button id="btn-reset-save" class="hud-btn danger" style="padding:3px 8px; font-size:11px;">重置存檔</button>
+    </div>
+  </div>
+
+  <!-- 樓梯方向羅盤引導指示器（細長指向箭頭） -->
+  <div id="stair-compass">
+    <span id="compass-arrow">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12 1L18.5 21L12 16.5L5.5 21L12 1Z" />
+      </svg>
+    </span>
+    <span id="compass-text">前往新開啟樓梯 (0m)</span>
+  </div>
+
+  <div id="boss-hud">
+    <div class="boss-header">
+      <span id="boss-name">DEMON GOD PILLAR // 魔神柱</span>
+      <span id="boss-hp-text">3200 / 3200</span>
+    </div>
+    <div id="boss-bar-bg"><div id="boss-bar-fill"></div></div>
+  </div>
+
+  <div id="lockon-reticle">
+    <div class="reticle-label" id="lockon-label">TARGET LOCKED</div>
+    <div class="reticle-diamond"></div>
+  </div>
+
+  <div id="hud-top-right">
+    <div class="floor-title" id="floor-title">FLOOR - 01</div>
+    <canvas id="minimap" width="150" height="150"></canvas>
+    <div id="objective-box">
+      <div>櫻花碎片：<span id="shard-status">0 / 4</span></div>
+      <div>目標：<span id="obj-status">擊敗守護敵人</span></div>
+      <div>總擊破數：<span id="kill-val">0</span></div>
+    </div>
+
+    <div id="bgm-box">
+      <div class="bgm-header">
+        <span>BGM // LOCAL AUDIO</span>
+        <button class="bgm-btn" id="btn-bgm-next" style="flex:0 0 auto; padding:2px 6px;">換曲 ↻</button>
+      </div>
+      <div id="bgm-track-name" style="font-size:10px; color:#bae6fd; margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+        曲目：探索待機中
+      </div>
+    </div>
+  </div>
+
+  <div id="combo-box">
+    <div id="combo-num">0</div>
+    <div id="combo-text">HITS // BALLET</div>
+  </div>
+
+  <div id="event-banner">
+    <h2 id="banner-title">弁財天五弦琵琶</h2>
+    <p id="banner-sub">SARASWATI MELTOUT // NOBLE PHANTASM</p>
+  </div>
+
+  <div id="talent-modal">
+    <div class="talent-modal-header">
+      <h2>SAINT GRAPH ENHANCEMENT // 靈基再臨強化</h2>
+      <p>選擇一項強化天賦以應對更深層的櫻迷宮</p>
+    </div>
+    <div id="talent-cards-row"></div>
+  </div>
+
+  <!-- 底部技能列（Shift 閃避 + Q/E/R/F + 寶具） -->
+  <div id="skill-bar">
+    <div class="skill-slot" id="slot-dash">
+      <img class="skill-img" src="./icon_dash.png" alt="閃避" />
+      <span class="skill-key">Shift</span>
+      <span class="skill-name">閃避</span>
+      <div class="cd-overlay" id="cd-dash">0.0</div>
+    </div>
+    <div class="skill-slot" id="slot-q">
+      <img class="skill-img" src="./skill_q.png" alt="魔劍吉賽爾" />
+      <span class="skill-key">Q</span><span class="skill-cost">35</span>
+      <span class="skill-name">魔劍吉賽爾</span>
+      <div class="cd-overlay" id="cd-q"></div>
+    </div>
+    <div class="skill-slot" id="slot-e">
+      <img class="skill-img" src="./skill_e.png" alt="灼燒臟腑" />
+      <span class="skill-key">E</span><span class="skill-cost">50</span>
+      <span class="skill-name">灼燒臟腑</span>
+      <div class="cd-overlay" id="cd-e"></div>
+    </div>
+    <div class="skill-slot" id="slot-r">
+      <img class="skill-img" src="./skill_r.png" alt="黑天鵝旋轉" />
+      <span class="skill-key">R</span><span class="skill-cost">65</span>
+      <span class="skill-name">黑天鵝旋轉</span>
+      <div class="cd-overlay" id="cd-r"></div>
+    </div>
+    <div class="skill-slot" id="slot-f">
+      <img class="skill-img" src="./skill_f.png" alt="完全流體" />
+      <span class="skill-key">F</span><span class="skill-cost">40</span>
+      <span class="skill-name" id="name-f">完全流體</span>
+      <div class="cd-overlay" id="cd-f"></div>
+    </div>
+    <div id="np-slot" class="ready">
+      <img class="np-icon-img" src="./np_sword.png" alt="NP" />
+      <div class="np-text-col">
+        <span style="font-size:13px; font-weight:800; color:#fef08a;">弁財天五弦琵琶</span>
+        <span style="font-size:10px; color:#bae6fd;">[SPACE] 寶具解放</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="damage-layer"></div>
+
+  <div id="controls-bar">
+    <span><span class="key">WASD</span>移動</span>
+    <span><span class="key">TAB</span>鎖定目標</span>
+    <span><span class="key">V / 右鍵</span>自由視角</span>
+    <span><span class="key">壓住左鍵</span>自動連擊</span>
+    <span><span class="key">Q/E/R/F</span>技能</span>
+    <span><span class="key">SPACE</span>寶具(無敵)</span>
+    <span><span class="key">Shift</span>滑步</span>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
