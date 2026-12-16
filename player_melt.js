@@ -3,7 +3,8 @@
 // =========================================================================
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createTaperedRibbonGeometry } from './world_vfx.js';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
+import { createTaperedRibbonGeometry, afterimagePoolGroup, warmUpAfterimagePool } from './world_vfx.js';
 
 function createToonGradientMap() {
   const colors = new Uint8Array([
@@ -1427,62 +1428,257 @@ export function createMeltryllisModel() {
   const _tmpQ1 = new THREE.Quaternion();
   const _tmpQ2 = new THREE.Quaternion();
   const _tmpQ3 = new THREE.Quaternion();
-  const activeAfterimages = [];
 
-  function spawnAfterimage(targetScene, colorHex = 0x6366f1, duration = 0.38) {
-    if (!targetScene) return;
-    proceduralGroup.updateMatrixWorld(true);
-    const ghostMat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.48,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide
+  // =========================================================================
+  // [AFTERIMAGE OBJECT POOL] 閃避殘影預載物件池 ＋ 零配置姿勢複製（Zero-Allocation）
+  // 嚴禁於閃避當下呼叫 clone() 或 new Material()，開局載入完成即完成 Shader Warm-up
+  // =========================================================================
+  const AFTERIMAGE_POOL_SIZE = 3;
+  const glbAfterimagePools = { 1: null, 3: null };
+  const glbPoolCursor = { 1: 0, 3: 0 };
+  let procAfterimagePool = null;
+  let procPoolCursor = 0;
+
+  function buildProceduralAfterimagePool() {
+    if (procAfterimagePool) return;
+    const srcNodes = [];
+    proceduralGroup.traverse(obj => {
+      if (obj.isMesh && (obj.material === outlineMat || (obj.material && obj.material.side === THREE.BackSide))) return;
+      srcNodes.push(obj);
     });
-    const ghost = proceduralGroup.clone(true);
-    ghost.visible = true;
-    const toRemove = [];
-    ghost.traverse(obj => {
-      if (obj.isMesh) {
-        if (obj.material === outlineMat || (obj.material && obj.material.side === THREE.BackSide)) {
+
+    const pool = [];
+    for (let i = 0; i < AFTERIMAGE_POOL_SIZE; i++) {
+      const ghostMat = new THREE.MeshBasicMaterial({
+        color: 0x6366f1,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const ghostRoot = proceduralGroup.clone(true);
+      ghostRoot.visible = false;
+
+      const toRemove = [];
+      const dstNodes = [];
+      ghostRoot.traverse(obj => {
+        if (obj.isMesh && (obj.material === outlineMat || (obj.material && obj.material.side === THREE.BackSide))) {
           toRemove.push(obj);
-        } else {
+          return;
+        }
+        if (obj.isMesh) {
           obj.material = ghostMat;
           obj.castShadow = false;
           obj.receiveShadow = false;
+          obj.frustumCulled = false;
           obj.renderOrder = 4;
         }
+        dstNodes.push(obj);
+      });
+      for (let r = 0; r < toRemove.length; r++) {
+        if (toRemove[r].parent) toRemove[r].parent.remove(toRemove[r]);
       }
+
+      const nodePairs = [];
+      const count = Math.min(srcNodes.length, dstNodes.length);
+      for (let n = 0; n < count; n++) {
+        nodePairs.push({ src: srcNodes[n], dst: dstNodes[n] });
+      }
+
+      afterimagePoolGroup.add(ghostRoot);
+      pool.push({
+        isGlb: false,
+        root: ghostRoot,
+        mat: ghostMat,
+        nodePairs,
+        active: false,
+        life: 0,
+        maxLife: 0.36,
+        baseOpacity: 0.48
+      });
+    }
+    procAfterimagePool = pool;
+    warmUpAfterimagePool(pool);
+  }
+  buildProceduralAfterimagePool();
+
+  function buildGlbAfterimagePool(stage, rig) {
+    if (!rig || glbAfterimagePools[stage]) return;
+    const srcBones = [];
+    rig.stageContainer.traverse(obj => {
+      if (obj.isBone || obj.type === 'Bone') srcBones.push(obj);
     });
-    toRemove.forEach(o => { if (o.parent) o.parent.remove(o); });
-    ghost.position.copy(root.position);
-    ghost.rotation.copy(root.rotation);
-    targetScene.add(ghost);
-    activeAfterimages.push({
-      mesh: ghost,
-      mat: ghostMat,
-      scene: targetScene,
-      life: duration,
-      maxLife: duration,
-      baseOpacity: 0.48
-    });
+
+    const pool = [];
+    for (let i = 0; i < AFTERIMAGE_POOL_SIZE; i++) {
+      const ghostMat = new THREE.MeshBasicMaterial({
+        color: 0x6366f1,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const ghostRoot = cloneSkeleton(rig.stageContainer);
+      ghostRoot.visible = false;
+      const ghostPelvisPivot = ghostRoot.children[0] || null;
+
+      const dstBones = [];
+      const dstBoneByName = new Map();
+      const skeletons = [];
+      const toRemove = [];
+
+      ghostRoot.traverse(obj => {
+        if (obj.isBone || obj.type === 'Bone') {
+          dstBones.push(obj);
+          if (obj.name && !dstBoneByName.has(obj.name)) dstBoneByName.set(obj.name, obj);
+        } else if (obj.isSkinnedMesh) {
+          obj.material = ghostMat;
+          obj.castShadow = false;
+          obj.receiveShadow = false;
+          obj.frustumCulled = false;
+          obj.renderOrder = 4;
+          if (obj.skeleton && !skeletons.includes(obj.skeleton)) {
+            skeletons.push(obj.skeleton);
+          }
+        } else if (obj.isMesh) {
+          // 排除非骨架蒙皮的薄紗外掛網格，讓殘影維持極致輕量
+          toRemove.push(obj);
+        }
+      });
+      for (let r = 0; r < toRemove.length; r++) {
+        if (toRemove[r].parent) toRemove[r].parent.remove(toRemove[r]);
+      }
+
+      const bonePairs = [];
+      for (let bi = 0; bi < srcBones.length; bi++) {
+        const srcB = srcBones[bi];
+        let dstB = dstBones[bi];
+        if (!dstB || (srcB.name && dstB.name !== srcB.name)) {
+          dstB = dstBoneByName.get(srcB.name);
+        }
+        if (dstB) {
+          bonePairs.push({ src: srcB, dst: dstB });
+        }
+      }
+
+      afterimagePoolGroup.add(ghostRoot);
+      pool.push({
+        isGlb: true,
+        root: ghostRoot,
+        pelvisPivot: ghostPelvisPivot,
+        mat: ghostMat,
+        bonePairs,
+        skeletons,
+        active: false,
+        life: 0,
+        maxLife: 0.36,
+        baseOpacity: 0.46
+      });
+    }
+
+    glbAfterimagePools[stage] = pool;
+    warmUpAfterimagePool(pool);
+  }
+
+  function acquirePoolSlot(pool, cursorObj, key) {
+    for (let i = 0; i < pool.length; i++) {
+      if (!pool[i].active) return pool[i];
+    }
+    const idx = key !== null ? cursorObj[key] : procPoolCursor;
+    const slot = pool[idx % pool.length];
+    if (key !== null) cursorObj[key] = (idx + 1) % pool.length;
+    else procPoolCursor = (idx + 1) % pool.length;
+    return slot;
+  }
+
+  function spawnAfterimage(_targetScene, colorHex = 0x6366f1, duration = 0.36) {
+    const rig = getActiveGlbRig();
+    const glbPool = rig ? glbAfterimagePools[currentAscension] : null;
+
+    if (rig && glbPool) {
+      const slot = acquirePoolSlot(glbPool, glbPoolCursor, currentAscension);
+      slot.root.position.copy(root.position);
+      slot.root.rotation.copy(root.rotation);
+      slot.root.scale.copy(root.scale);
+
+      if (slot.pelvisPivot && rig.pelvisPivot) {
+        slot.pelvisPivot.position.copy(rig.pelvisPivot.position);
+        slot.pelvisPivot.rotation.order = rig.pelvisPivot.rotation.order || 'XYZ';
+        slot.pelvisPivot.rotation.copy(rig.pelvisPivot.rotation);
+        slot.pelvisPivot.scale.copy(rig.pelvisPivot.scale);
+      }
+
+      const pairs = slot.bonePairs;
+      for (let i = 0; i < pairs.length; i++) {
+        const pair = pairs[i];
+        pair.dst.position.copy(pair.src.position);
+        pair.dst.quaternion.copy(pair.src.quaternion);
+        pair.dst.scale.copy(pair.src.scale);
+      }
+
+      slot.root.visible = true;
+      slot.root.updateMatrixWorld(true);
+      const skels = slot.skeletons;
+      for (let s = 0; s < skels.length; s++) {
+        skels[s].update();
+      }
+
+      slot.mat.color.setHex(colorHex);
+      slot.mat.opacity = slot.baseOpacity;
+      slot.active = true;
+      slot.life = duration;
+      slot.maxLife = duration;
+      return;
+    }
+
+    if (procAfterimagePool) {
+      const slot = acquirePoolSlot(procAfterimagePool, null, null);
+      slot.root.position.copy(root.position);
+      slot.root.rotation.copy(root.rotation);
+      slot.root.scale.copy(root.scale);
+
+      const pairs = slot.nodePairs;
+      for (let i = 0; i < pairs.length; i++) {
+        const pair = pairs[i];
+        pair.dst.position.copy(pair.src.position);
+        pair.dst.quaternion.copy(pair.src.quaternion);
+        pair.dst.scale.copy(pair.src.scale);
+      }
+
+      slot.root.visible = true;
+      slot.root.updateMatrixWorld(true);
+      slot.mat.color.setHex(colorHex);
+      slot.mat.opacity = slot.baseOpacity;
+      slot.active = true;
+      slot.life = duration;
+      slot.maxLife = duration;
+    }
+  }
+
+  function updatePoolSlots(pool, dt) {
+    if (!pool) return;
+    for (let i = 0; i < pool.length; i++) {
+      const slot = pool[i];
+      if (!slot.active) continue;
+      slot.life -= dt;
+      if (slot.life <= 0) {
+        slot.life = 0;
+        slot.active = false;
+        slot.mat.opacity = 0;
+        slot.root.visible = false;
+      } else {
+        const ratio = slot.life / slot.maxLife;
+        slot.mat.opacity = slot.baseOpacity * ratio * ratio;
+      }
+    }
   }
 
   function updateAfterimages(dt) {
-    for (let i = activeAfterimages.length - 1; i >= 0; i--) {
-      const a = activeAfterimages[i];
-      a.life -= dt;
-      const ratio = Math.max(0, a.life / a.maxLife);
-      a.mat.opacity = a.baseOpacity * Math.pow(ratio, 1.25);
-      const s = 1.0 + (1 - ratio) * 0.045;
-      a.mesh.scale.setScalar(s);
-      if (a.life <= 0) {
-        a.scene.remove(a.mesh);
-        a.mat.dispose();
-        activeAfterimages.splice(i, 1);
-      }
-    }
+    updatePoolSlots(glbAfterimagePools[1], dt);
+    updatePoolSlots(glbAfterimagePools[3], dt);
+    updatePoolSlots(procAfterimagePool, dt);
   }
 
   function getActiveGlbRig() {
@@ -2430,6 +2626,12 @@ export function createMeltryllisModel() {
 
         syncActiveModel();
         syncGlbPoseFromProcedural();
+        // 模型載入完成即預建 3 組共用殘影物件池並執行 Shader Warm-up
+        buildGlbAfterimagePool(targetStage, glbRigs[targetStage]);
+        if (targetStage === 1 && !glbRigs[3] && !glbLoading[3] && !glbFailed[3]) {
+          // 靈基 1 就緒後於背景預載靈基 3 與其殘影池，開局即雙靈基零卡幀
+          setTimeout(() => loadAscensionGlb(3), 120);
+        }
       },
       undefined,
       (err) => {

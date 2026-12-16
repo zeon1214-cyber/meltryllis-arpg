@@ -46,6 +46,37 @@ const rimLight = new THREE.DirectionalLight(0x66e3ff, 1.0);
 rimLight.position.set(-10, 10, -12);
 scene.add(rimLight);
 
+// 閃避殘影預載物件池共用容器與開局著色器預編譯（Shader Warm-up），徹底消除首次閃避卡幀
+export const afterimagePoolGroup = new THREE.Group();
+afterimagePoolGroup.name = 'AfterimageObjectPoolGroup';
+scene.add(afterimagePoolGroup);
+
+export function warmUpAfterimagePool(slots) {
+  if (!slots || slots.length === 0) return;
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (!slot || !slot.root) continue;
+    slot.root.visible = true;
+    if (slot.mat) slot.mat.opacity = 0.001;
+    slot.root.updateMatrixWorld(true);
+    if (slot.skeletons) {
+      for (let s = 0; s < slot.skeletons.length; s++) {
+        slot.skeletons[s].update();
+      }
+    }
+  }
+  // 於模型載入完成當下預編譯 SkinnedMesh + MeshBasicMaterial 半透明著色器
+  try {
+    renderer.compile(scene, camera);
+  } catch (e) {}
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (!slot || !slot.root) continue;
+    slot.root.visible = false;
+    if (slot.mat) slot.mat.opacity = 0;
+  }
+}
+
 // =========================================================================
 // [1] 賽璐珞階調與外輪廓描邊共用工具
 // =========================================================================
