@@ -5,14 +5,16 @@ import * as THREE from 'three';
 import { CONFIG, SoundFX, showBanner, setBossMusicMode, setDifficulty } from './config_audio.js';
 import {
   scene, camera, renderer, composer, dirLight, starField,
-  applyFloorTheme, isWorldWalkable, isCorridorRampCell, isPositionClearOfObstacles,
+  applyFloorTheme, cycleSceneTheme, getCurrentThemeInfo,
+  isWorldWalkable, isCorridorRampCell, isPositionClearOfObstacles,
   getGroundHeightAt, getCurrentPlatformSpawnPos, resetDynamicStageWorld,
   moveEntitySafely, updateWorldChunks,
   activeBridgeEntrancePos, sakuraShards, healingFountains, clearSakuraShards,
   DualBladeTrail, npTornado, spawnCrossGlint,
   spawnSlashWave, spawnShockwave, spawnSparks,
   spawnWaterFountainVFX, clearBlackHoles, spawnDamageNumber, updateVFXAndProjectiles,
-  spawnDenseMistCloud
+  spawnDenseMistCloud, spawnAscensionTransformVFX, spawnSkillEFollowVFX,
+  spawnSkillEFollowAsc1VFX, spawnIceSkateTrack
 } from './world_vfx.js';
 import { createMeltryllisModel } from './player_melt.js';
 import {
@@ -22,78 +24,193 @@ import {
   updateEnemiesAndBoss
 } from './enemies.js';
 
-const SAVE_STORAGE_KEY = 'meltryllis_ccc_arpg_save_v28';
+const SAVE_STORAGE_KEY = 'meltryllis_ccc_arpg_save_v29';
 
 const TALENT_POOL = [
+  // ================= 金色邊框：技能解鎖 ／ 進化卡 =================
   {
-    id: 'skill_e_lv2',
-    tag: 'SKILL EVOLVE // E技能強化',
+    id: 'unlock_skill_e',
+    rarity: 'gold',
+    maxRank: 1,
+    tag: 'SKILL UNLOCK // 技能習得',
     icon: '🔥',
-    title: '灼燒臟腑 Lv.2',
-    desc: '解鎖靈基專屬連段：靈基1空中5連下刺／靈基3後空翻藍光飛踢。'
+    title: '習得技能：E 灼燒臟腑',
+    desc: '解鎖 E 技能「灼燒臟腑」：向前躍起發動高速突進膝刺，衝破敵陣並附帶 60% 減傷霸體。',
+    requires: (p) => !p.unlockedSkills.e
   },
   {
-    id: 'blade_reach',
-    tag: 'OFFENSE // 刃足延伸',
-    icon: '⚔️',
-    title: '利維坦巨刃延伸',
-    desc: '普攻與技能判定範圍擴大 18%，刀光斬擊體積大幅提升。'
+    id: 'unlock_skill_r',
+    rarity: 'gold',
+    maxRank: 1,
+    tag: 'SKILL UNLOCK // 技能習得',
+    icon: '🌀',
+    title: '習得技能：R 黑天鵝迴旋',
+    desc: '解鎖 R 技能「黑天鵝迴旋」：靈基 1 牽引旋風多段斬擊／靈基 3 捕捉繞圈高速連舞。',
+    requires: (p) => !p.unlockedSkills.r
+  },
+  {
+    id: 'unlock_skill_f',
+    rarity: 'gold',
+    maxRank: 1,
+    tag: 'SKILL UNLOCK // 技能習得',
+    icon: '💧',
+    title: '習得技能：F 完全流體／嗜虐體質',
+    desc: '解鎖 F 技能：靈基 1 展開 55% 減傷護盾與回魔加速；靈基 3 切換為疊層增傷「嗜虐體質」。',
+    requires: (p) => !p.unlockedSkills.f
+  },
+  {
+    id: 'skill_e_evolve',
+    rarity: 'gold',
+    maxRank: 1,
+    tag: 'SKILL EVOLVE // E 技能進化',
+    icon: '🌊',
+    title: 'E 技能進化：雙重踏舞・連段派生',
+    desc: 'E 膝刺後 2.5 秒內再按 E 或左鍵發動專屬二段派生：一破「凌空躍頂・交替重踩」高爆發處決／三破「空中迴旋雙刃斬＋水波衝擊波」！',
+    requires: (p) => p.unlockedSkills.e
+  },
+  {
+    id: 'skill_r_evolve',
+    rarity: 'gold',
+    maxRank: 1,
+    tag: 'SKILL EVOLVE // R 技能進化',
+    icon: '🌪️',
+    title: 'R 技能進化：深海旋渦牽引',
+    desc: '黑天鵝迴旋的牽引範圍與吸力大幅擴大 +55%，且旋轉與終結段傷害提升 +25%。',
+    requires: (p) => p.unlockedSkills.r
+  },
+  {
+    id: 'skill_f_evolve',
+    rarity: 'gold',
+    maxRank: 1,
+    tag: 'SKILL EVOLVE // F 技能進化',
+    icon: '💎',
+    title: 'F 技能進化：流體共鳴延長',
+    desc: '完全流體／嗜虐體質的持續時間由 8 秒延長至 13 秒，發動時額外回復 150 點 HP。',
+    requires: (p) => p.unlockedSkills.f
+  },
+
+  // ================= 紫色邊框：特殊機制卡 =================
+  {
+    id: 'dodge_reset_q',
+    rarity: 'purple',
+    maxRank: 1,
+    tag: 'SPECIAL // 特殊機制',
+    icon: '⚡',
+    title: '極限舞步・魔劍重置',
+    desc: '觸發 Shift 完美閃避（子彈時間）時，立即重置 Q「魔劍吉賽爾」冷卻時間並回復 35 點 MP。',
+    requires: () => true
+  },
+  {
+    id: 'asc_shockwave',
+    rarity: 'purple',
+    maxRank: 1,
+    tag: 'SPECIAL // 特殊機制',
+    icon: '💫',
+    title: '靈基轉換・激流爆破',
+    desc: '按 [1] / [3] 切換靈基姿態的變身瞬間，向周身 7.2m 釋放激流水波衝擊，造成高額範圍傷害與強擊退。',
+    requires: () => true
+  },
+  {
+    id: 'np_overdrive',
+    rarity: 'purple',
+    maxRank: 1,
+    tag: 'SPECIAL // 特殊機制',
+    icon: '🎶',
+    title: '弁財天共振・寶具昇華',
+    desc: '寶具「弁財天五弦琵琶」全段傷害提升 +35%，施放結束後立即回滿 MP 並回復 25% 最大 HP。',
+    requires: () => true
   },
   {
     id: 'aqua_echo',
-    tag: 'COMBO // 水波追擊',
-    icon: '🌊',
+    rarity: 'purple',
+    maxRank: 1,
+    tag: 'SPECIAL // 特殊機制',
+    icon: '🗡️',
     title: '五弦水波追擊',
-    desc: '普攻第 4 段終結技額外釋放一道穿透水刃波，造成範圍傷害。'
+    desc: '普攻第 4 段終結技額外釋放一道穿透水刃波，對前方範圍敵人追加高額傷害。',
+    requires: () => true
+  },
+
+  // ================= 藍色邊框：可疊加基礎屬性卡 =================
+  {
+    id: 'atk_boost',
+    rarity: 'blue',
+    maxRank: 99,
+    tag: 'STAT UP // 基礎屬性',
+    icon: '⚔️',
+    title: '聖杯魔力灌注',
+    desc: '所有普攻、技能與寶具造成的攻擊力永久提升 +18%（可無限疊加）。',
+    requires: () => true
   },
   {
     id: 'cdr_haste',
-    tag: 'SKILL // 演算加速',
-    icon: '⚡',
+    rarity: 'blue',
+    maxRank: 99,
+    tag: 'STAT UP // 基礎屬性',
+    icon: '⏱️',
     title: '高速演算迴路',
-    desc: '主動技能（Q / E / R / F）冷卻時間縮短 14%。'
-  },
-  {
-    id: 'np_efficiency',
-    tag: 'NP // 魔力吸收',
-    icon: '💠',
-    title: '受虐體質・魔力吸收',
-    desc: '攻擊命中敵人獲得的 NP 寶具能量提升 +30%。'
-  },
-  {
-    id: 'ballet_tempo',
-    tag: 'AGILITY // 芭蕾律動',
-    icon: '🩰',
-    title: '罪惡芭蕾步法',
-    desc: '基礎移動速度 +12%，普攻連段出手速度加快 10%。'
-  },
-  {
-    id: 'melt_drain',
-    tag: 'SUSTAIN // 蜜汁溶解',
-    icon: '💧',
-    title: '蜜汁溶解吸收',
-    desc: '每次攻擊命中敵人回復 10 點 HP，擊破敵人額外回復 50 點 HP。'
-  },
-  {
-    id: 'crit_edge',
-    tag: 'CRITICAL // 致命暴擊',
-    icon: '✨',
-    title: '加虐體質・致命刃',
-    desc: '暴擊機率 +15%，暴擊傷害倍率額外提升 +35%。'
+    desc: '所有主動技能（Q / E / R / F）冷卻時間縮短 15%（可疊加）。',
+    requires: () => true
   },
   {
     id: 'mp_flow',
-    tag: 'MANA // 魔力泉湧',
+    rarity: 'blue',
+    maxRank: 99,
+    tag: 'STAT UP // 基礎屬性',
     icon: '🔮',
     title: '深海魔力泉湧',
-    desc: '最大 MP 上限 +60，每秒 MP 自動回復速度提升 +45%。'
+    desc: '每秒 MP 自動回復速度提升 +40%，同時最大 MP 上限 +50 並立即補滿（可疊加）。',
+    requires: () => true
+  },
+  {
+    id: 'crit_edge',
+    rarity: 'blue',
+    maxRank: 99,
+    tag: 'STAT UP // 基礎屬性',
+    icon: '✨',
+    title: '加虐體質・致命刃',
+    desc: '暴擊機率 +15%，暴擊傷害倍率額外提升 +35%（可疊加）。',
+    requires: () => true
   },
   {
     id: 'saint_graph',
-    tag: 'DEFENSE // 靈基外殼',
+    rarity: 'blue',
+    maxRank: 99,
+    tag: 'STAT UP // 基礎屬性',
     icon: '🛡️',
     title: '靈基外殼強化',
-    desc: '最大 HP 上限 +300 並立即回復，受到的所有傷害降低 10%。'
+    desc: '最大 HP 上限 +300 並立即回復，受到的所有傷害降低 10%（可疊加）。',
+    requires: () => true
+  },
+  {
+    id: 'ballet_tempo',
+    rarity: 'blue',
+    maxRank: 99,
+    tag: 'STAT UP // 基礎屬性',
+    icon: '🩰',
+    title: '罪惡芭蕾步法',
+    desc: '基礎移動速度 +12%，普攻連段出手速度加快 10%（可疊加）。',
+    requires: () => true
+  },
+  {
+    id: 'blade_reach',
+    rarity: 'blue',
+    maxRank: 99,
+    tag: 'STAT UP // 基礎屬性',
+    icon: '📐',
+    title: '利維坦巨刃延伸',
+    desc: '普攻與技能判定範圍擴大 18%，刀光斬擊體積同步提升（可疊加）。',
+    requires: () => true
+  },
+  {
+    id: 'melt_drain',
+    rarity: 'blue',
+    maxRank: 99,
+    tag: 'STAT UP // 基礎屬性',
+    icon: '🩸',
+    title: '蜜汁溶解吸收',
+    desc: '每次攻擊命中敵人回復 10 點 HP，擊破敵人額外回復 50 點 HP（可疊加）。',
+    requires: () => true
   }
 ];
 
@@ -429,16 +546,41 @@ const player = {
   buffType: 'shield', // 'shield' (靈基1) | 'sadistic' (靈基3)
   sadisticStacks: 0,
   ascSwitchCooldown: 0,
+  invulnTimer: 0,
+  hurtFlashTimer: 0,
+  hurtKnockDir: new THREE.Vector3(0, 0, -1),
+  hurtKnockDist: 1.0,
+  pendingAscStage: null,
+  ascSwapped: false,
   npCenter: new THREE.Vector3(),
   npData: null,
   lockedTarget: null,
+  unlockedSkills: { q: true, e: false, r: false, f: false },
+  midBossKills: 0,
+  skillEComboTimer: 0,
+  skillEFollowFlags: null,
+  skillEFollowAsc1Data: null,
+  dashAfterimageCount: 0,
+  skateTrackTimer: 0,
   talents: {}
+};
+
+const shiftState = {
+  down: false,
+  holdTime: 0,
+  isSkating: false,
+  earlyDodgeTimer: 0
 };
 
 let isTalentModalOpen = false;
 let isAudioModalOpen = false;
 let isGameStarted = false;
 let titleBgIndex = 0;
+let pendingTalentPicks = 0;
+let forceUnlockEOnNextModal = false;
+let currentTalentPicks = [];
+let pendingMidBossRewardTimer = 0;
+let floorBossRewardGranted = false;
 
 function toggleTitleBg() {
   titleBgIndex = (titleBgIndex + 1) % 2;
@@ -496,6 +638,13 @@ if (btnGameStart) {
     SoundFX.playNoblePhantasm();
     VoiceFX.play('battleStart');
     showBanner('SE.RA.PH // 迷宮探索開始', '往平台深處探索前進，善用 Shift 完美閃避反擊！', 2400, false);
+    if (pendingTalentPicks > 0) {
+      setTimeout(() => {
+        if (isGameStarted && !isTalentModalOpen && pendingTalentPicks > 0) {
+          openTalentSelectionModal();
+        }
+      }, 420);
+    }
   };
 }
 
@@ -508,9 +657,9 @@ function getTotalTalentCount() {
 }
 
 function getComputedStats() {
+  const atkRank = getTalentRank('atk_boost');
   const reachRank = getTalentRank('blade_reach');
   const cdrRank = getTalentRank('cdr_haste');
-  const npRank = getTalentRank('np_efficiency');
   const balletRank = getTalentRank('ballet_tempo');
   const drainRank = getTalentRank('melt_drain');
   const critRank = getTalentRank('crit_edge');
@@ -518,19 +667,68 @@ function getComputedStats() {
   const defRank = getTalentRank('saint_graph');
 
   return {
+    atkBoostMult: 1 + atkRank * 0.18,
     reachMult: 1 + reachRank * 0.18,
-    cdrMult: Math.pow(0.86, cdrRank),
-    npGainMult: 1 + npRank * 0.30,
+    cdrMult: Math.pow(0.85, cdrRank),
+    npGainMult: 1.0,
     moveSpeedMult: 1 + balletRank * 0.12,
     atkSpeedMult: Math.pow(0.90, balletRank),
     lifestealHit: drainRank * 10,
     lifestealKill: drainRank * 50,
     critChance: 0.12 + critRank * 0.15,
     critDamageMult: 1.65 + critRank * 0.35,
-    mpRegen: 9 * (1 + mpRank * 0.45),
-    dmgTakenMult: Math.pow(0.90, defRank)
+    mpRegen: 9 * (1 + mpRank * 0.40),
+    dmgTakenMult: Math.pow(0.90, defRank),
+    skillREvolved: getTalentRank('skill_r_evolve') > 0,
+    skillFEvolved: getTalentRank('skill_f_evolve') > 0,
+    npOverdrive: getTalentRank('np_overdrive') > 0
   };
 }
+
+function updateAcquiredTalentsUI() {
+  const body = document.getElementById('talent-list-body');
+  if (!body) return;
+  const rarityOrder = { gold: 0, purple: 1, blue: 2 };
+  const owned = TALENT_POOL
+    .filter(t => getTalentRank(t.id) > 0)
+    .sort((a, b) => (rarityOrder[a.rarity] ?? 9) - (rarityOrder[b.rarity] ?? 9));
+
+  if (owned.length === 0) {
+    body.innerHTML = '<div class="tl-empty">尚未獲得強化（擊敗中級 BOSS 或魔神柱觸發 3 選 1）</div>';
+    return;
+  }
+
+  body.innerHTML = owned.map(t => {
+    const rank = getTalentRank(t.id);
+    const rankTxt = t.maxRank === 1 ? '已習得' : `LV.${rank}`;
+    const rarityCls = t.rarity === 'gold' ? 'rarity-gold' : (t.rarity === 'purple' ? 'rarity-purple' : '');
+    return `
+      <div class="tl-item ${rarityCls}">
+        <div class="tl-item-top">
+          <span>${t.icon} ${t.title}</span>
+          <span class="tl-item-rank">${rankTxt}</span>
+        </div>
+        <div class="tl-item-desc">${t.desc}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+(function initTalentPopoverUI() {
+  const trigger = document.getElementById('talent-summary-trigger');
+  const popover = document.getElementById('talent-list-popover');
+  if (!trigger || !popover) return;
+  trigger.onclick = (e) => {
+    e.stopPropagation();
+    updateAcquiredTalentsUI();
+    popover.classList.toggle('open');
+  };
+  window.addEventListener('click', (e) => {
+    if (!e.target.closest('#talent-summary-wrap')) {
+      popover.classList.remove('open');
+    }
+  });
+})();
 
 function saveGameProgress() {
   try {
@@ -545,6 +743,8 @@ function saveGameProgress() {
       mp: player.mp,
       np: player.np,
       kills: player.kills,
+      midBossKills: player.midBossKills,
+      unlockedSkills: player.unlockedSkills,
       talents: player.talents
     };
     localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
@@ -554,7 +754,10 @@ function saveGameProgress() {
 function loadGameProgress() {
   try {
     const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-    if (!raw) return false;
+    if (!raw) {
+      updateAcquiredTalentsUI();
+      return false;
+    }
     const data = JSON.parse(raw);
     if (!data || typeof data.floor !== 'number') return false;
 
@@ -568,10 +771,19 @@ function loadGameProgress() {
     player.mp = Math.min(player.maxMp, data.mp || player.maxMp);
     player.np = data.np !== undefined ? data.np : 100;
     player.kills = data.kills || 0;
+    player.midBossKills = data.midBossKills || 0;
     player.talents = data.talents || {};
+    player.unlockedSkills = {
+      q: true,
+      e: !!(data.unlockedSkills && data.unlockedSkills.e) || getTalentRank('unlock_skill_e') > 0,
+      r: !!(data.unlockedSkills && data.unlockedSkills.r) || getTalentRank('unlock_skill_r') > 0,
+      f: !!(data.unlockedSkills && data.unlockedSkills.f) || getTalentRank('unlock_skill_f') > 0
+    };
 
     applyFloorTheme(floorState.floor);
+    syncThemeButtonLabel();
     switchAscension(player.ascension, false);
+    updateAcquiredTalentsUI();
     document.getElementById('floor-title').textContent = `FLOOR - ${String(floorState.floor).padStart(2, '0')}`;
     document.getElementById('lv-text').textContent = `LV.${player.level}`;
     document.getElementById('kill-val').textContent = player.kills;
@@ -586,29 +798,112 @@ document.getElementById('btn-reset-save').onclick = () => {
   window.location.reload();
 };
 
+function queueTalentPick(count = 1, forceUnlockE = false) {
+  pendingTalentPicks += Math.max(1, count);
+  if (forceUnlockE) forceUnlockEOnNextModal = true;
+  if (isGameStarted && !isTalentModalOpen) {
+    openTalentSelectionModal();
+  }
+}
+
+function buildTalentChoices(forceUnlockE) {
+  const eligible = TALENT_POOL.filter(t => {
+    const rank = getTalentRank(t.id);
+    if (rank >= (t.maxRank || 99)) return false;
+    if (typeof t.requires === 'function' && !t.requires(player)) return false;
+    return true;
+  });
+
+  const picks = [];
+  const usedIds = new Set();
+  const tryAdd = (card) => {
+    if (!card || usedIds.has(card.id)) return false;
+    usedIds.add(card.id);
+    picks.push(card);
+    return true;
+  };
+  const pickRandomFrom = (arr) => {
+    const pool = arr.filter(c => !usedIds.has(c.id));
+    if (pool.length === 0) return null;
+    return pool[Math.floor(Math.random() * pool.length)];
+  };
+
+  // 首次擊敗中級 BOSS 時必出「習得技能：E 灼燒臟腑」
+  if (forceUnlockE) {
+    const unlockE = eligible.find(t => t.id === 'unlock_skill_e');
+    tryAdd(unlockE);
+  }
+
+  const golds = eligible.filter(t => t.rarity === 'gold');
+  const purples = eligible.filter(t => t.rarity === 'purple');
+  const blues = eligible.filter(t => t.rarity === 'blue');
+
+  // 平衡抽選三類卡片：優先保證至少 1 張技能解鎖/進化金卡（若卡池仍有），搭配紫卡與藍卡
+  if (picks.length === 0 && golds.length > 0 && Math.random() < 0.82) {
+    tryAdd(pickRandomFrom(golds));
+  }
+  if (picks.length < 3 && purples.length > 0 && Math.random() < 0.65) {
+    tryAdd(pickRandomFrom(purples));
+  }
+  if (picks.length < 3 && blues.length > 0) {
+    tryAdd(pickRandomFrom(blues));
+  }
+
+  const remaining = eligible.filter(c => !usedIds.has(c.id)).sort(() => Math.random() - 0.5);
+  for (const c of remaining) {
+    if (picks.length >= 3) break;
+    tryAdd(c);
+  }
+
+  // 若非強制鎖定第 1 位，微幅打亂顯示順序；若強制包含 E 解鎖卡則保留鮮明位置
+  if (!forceUnlockE) {
+    picks.sort(() => Math.random() - 0.5);
+  }
+  return picks.slice(0, 3);
+}
+
 function openTalentSelectionModal() {
+  if (pendingTalentPicks <= 0) pendingTalentPicks = 1;
   isTalentModalOpen = true;
   isLeftMouseDown = false;
+  shiftState.down = false;
+  shiftState.holdTime = 0;
+  shiftState.isSkating = false;
+  shiftState.earlyDodgeTimer = 0;
   if (document.pointerLockElement === renderer.domElement) {
     document.exitPointerLock();
   }
 
-  const shuffled = [...TALENT_POOL].sort(() => Math.random() - 0.5);
-  const picks = shuffled.slice(0, 3);
+  const mustIncludeE = forceUnlockEOnNextModal;
+  forceUnlockEOnNextModal = false;
+  currentTalentPicks = buildTalentChoices(mustIncludeE);
+
+  const badge = document.getElementById('talent-queue-badge');
+  if (badge) {
+    if (pendingTalentPicks > 1) {
+      badge.style.display = 'inline-block';
+      badge.textContent = `剩餘靈基強化次數：${pendingTalentPicks}`;
+    } else {
+      badge.style.display = 'none';
+    }
+  }
 
   const row = document.getElementById('talent-cards-row');
   row.innerHTML = '';
 
-  picks.forEach(t => {
+  currentTalentPicks.forEach((t, idx) => {
     const curRank = getTalentRank(t.id);
+    const rarityClass = t.rarity === 'gold' ? 'rarity-gold' : (t.rarity === 'purple' ? 'rarity-purple' : 'rarity-blue');
+    const rankLabel = t.maxRank === 1 ? 'UNIQUE // 立即解鎖' : `LV.${curRank} ➔ LV.${curRank + 1}`;
     const card = document.createElement('div');
-    card.className = 'talent-card';
+    card.className = `talent-card ${rarityClass}`;
     card.innerHTML = `
+      <div class="talent-hotkey">[${idx + 1}]</div>
       <div class="talent-tag">${t.tag}</div>
       <div class="talent-icon">${t.icon}</div>
       <div class="talent-title">${t.title}</div>
       <div class="talent-desc">${t.desc}</div>
-      <div class="talent-rank">LV.${curRank} ➔ LV.${curRank + 1}</div>
+      <div class="talent-rank">${rankLabel}</div>
     `;
     card.onclick = () => selectTalent(t);
     row.appendChild(card);
@@ -618,34 +913,62 @@ function openTalentSelectionModal() {
 }
 
 function selectTalent(talent) {
+  if (!talent || !isTalentModalOpen) return;
   player.talents[talent.id] = (player.talents[talent.id] || 0) + 1;
 
-  if (talent.id === 'mp_flow') {
-    player.maxMp += 60;
+  if (talent.id === 'unlock_skill_e') {
+    player.unlockedSkills.e = true;
+  } else if (talent.id === 'unlock_skill_r') {
+    player.unlockedSkills.r = true;
+  } else if (talent.id === 'unlock_skill_f') {
+    player.unlockedSkills.f = true;
+  } else if (talent.id === 'mp_flow') {
+    player.maxMp += 50;
     player.mp = player.maxMp;
   } else if (talent.id === 'saint_graph') {
     player.maxHp += 300;
     player.hp = Math.min(player.maxHp, player.hp + 300);
   }
 
-  document.getElementById('talent-modal').classList.remove('show');
-  isTalentModalOpen = false;
+  pendingTalentPicks = Math.max(0, pendingTalentPicks - 1);
+  currentTalentPicks = [];
+  updateAcquiredTalentsUI();
+
   SoundFX.playSkillChime(660, 1320);
-  spawnShockwave(player.pos, 0xffd54f, 6.5, 0.5);
-  showBanner(`獲得天賦：${talent.title}`, `LV.${player.talents[talent.id]} // 進度已自動存檔`, 2200, false);
+  const waveColor = talent.rarity === 'gold' ? 0xfbbf24 : (talent.rarity === 'purple' ? 0xc084fc : 0x38bdf8);
+  spawnShockwave(player.pos, waveColor, 6.5, 0.5);
+  const subLabel = talent.maxRank === 1
+    ? 'SPECIAL UNLOCK // 進度已自動存檔'
+    : `LV.${player.talents[talent.id]} // 進度已自動存檔`;
+  showBanner(`獲得強化：${talent.title}`, subLabel, 2200, false);
   saveGameProgress();
+
+  if (pendingTalentPicks > 0) {
+    openTalentSelectionModal();
+  } else {
+    document.getElementById('talent-modal').classList.remove('show');
+    isTalentModalOpen = false;
+  }
 }
+
+const CAM_MIN_POLAR_ANGLE = Math.PI / 4.5; // 約 40° 仰角極限（允許大幅度向上仰望巨型神像與天幕）
+const CAM_MAX_UPWARD_PITCH = Math.PI * 0.5 - CAM_MIN_POLAR_ANGLE;
+const DEFAULT_CAM_DISTANCE = 11.0;
+const DEFAULT_CAM_PITCH = 0.04;
 
 const camState = {
   yaw: 0,
-  pitch: 0.34,
-  distance: 4.8,
+  pitch: DEFAULT_CAM_PITCH,
+  distance: DEFAULT_CAM_DISTANCE,
+  minPolarAngle: CAM_MIN_POLAR_ANGLE,
   inspectMode: false,
   isDragging: false,
   lastX: 0,
   lastY: 0,
   shake: 0
 };
+camera.fov = 58;
+camera.updateProjectionMatrix();
 
 function cycleLockOnTarget() {
   const candidates = enemies
@@ -724,17 +1047,35 @@ function toggleInspectCamera() {
   if (camState.inspectMode) {
     player.lockedTarget = null;
     camState.yaw = player.yaw + Math.PI - 0.25;
-    camState.pitch = 0.14;
-    camState.distance = 2.05;
+    camState.pitch = 0.12;
+    camState.distance = 2.35;
     btn.textContent = '[C] 返回戰鬥視角';
   } else {
     camState.yaw = player.yaw;
-    camState.pitch = 0.34;
-    camState.distance = 4.8;
+    camState.pitch = DEFAULT_CAM_PITCH;
+    camState.distance = DEFAULT_CAM_DISTANCE;
     btn.textContent = '[C] 角色特寫';
   }
 }
 document.getElementById('btn-cam-inspect').onclick = toggleInspectCamera;
+
+function syncThemeButtonLabel() {
+  const btn = document.getElementById('btn-cycle-theme');
+  if (!btn) return;
+  const { index, theme } = getCurrentThemeInfo();
+  const shortName = theme.name.split(' // ')[0];
+  btn.textContent = `✦ 切換場景主題 (${index + 1}/4 ${shortName})`;
+}
+const btnCycleTheme = document.getElementById('btn-cycle-theme');
+if (btnCycleTheme) {
+  btnCycleTheme.onclick = () => {
+    const { theme } = cycleSceneTheme();
+    syncThemeButtonLabel();
+    SoundFX.playSkillChime(580, 960);
+    showBanner(theme.name, theme.sub, 2000, false);
+  };
+}
+syncThemeButtonLabel();
 
 const keys = {};
 let isLeftMouseDown = false;
@@ -768,7 +1109,7 @@ function openDevFloorPanel() {
         </button>
       </div>
       <div style="font-size:11px; color:#94a3b8;">
-        提示：套用後按 GAME START 即可直接從該樓層開始（3F 起櫻蠕蟲登場）
+        提示：套用後自動補發對應樓層數之靈基強化 3 選 1 次數，按 GAME START 立即測試
       </div>
     `;
     document.body.appendChild(devPanelEl);
@@ -777,9 +1118,20 @@ function openDevFloorPanel() {
       const targetFloor = Math.max(1, parseInt(document.getElementById('dev-floor-input').value, 10) || 1);
       floorState.floor = targetFloor;
       applyFloorTheme(targetFloor);
+      syncThemeButtonLabel();
       document.getElementById('floor-title').textContent = `FLOOR - ${String(targetFloor).padStart(2, '0')}`;
+      pendingTalentPicks = targetFloor;
+      if (!player.unlockedSkills.e) forceUnlockEOnNextModal = true;
       SoundFX.playSkillChime(880, 1760);
-      showBanner(`DEV: 已切換至 FLOOR - ${String(targetFloor).padStart(2, '0')}`, '點擊 GAME START 立即進入測試', 2000, false);
+      showBanner(
+        `DEV: 已切換至 FLOOR - ${String(targetFloor).padStart(2, '0')}`,
+        `自動補發 ${targetFloor} 次靈基強化 3 選 1 // 按 GAME START 開始挑選`,
+        2400,
+        false
+      );
+      if (isGameStarted && !isTalentModalOpen) {
+        openTalentSelectionModal();
+      }
     };
   }
   devPanelEl.style.display = 'block';
@@ -798,7 +1150,17 @@ window.addEventListener('keydown', e => {
 });
 
 window.addEventListener('keydown', e => {
-  if (!isGameStarted || isTalentModalOpen || isAudioModalOpen || player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0) return;
+  if (isTalentModalOpen) {
+    if (e.key === '1' || e.key === '2' || e.key === '3') {
+      const pickIdx = parseInt(e.key, 10) - 1;
+      if (currentTalentPicks[pickIdx]) {
+        e.preventDefault();
+        selectTalent(currentTalentPicks[pickIdx]);
+      }
+    }
+    return;
+  }
+  if (!isGameStarted || isAudioModalOpen || player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0) return;
   if (e.code === 'Tab') {
     e.preventDefault();
     cycleLockOnTarget();
@@ -806,7 +1168,17 @@ window.addEventListener('keydown', e => {
   }
   const k = e.key.toLowerCase();
   keys[k] = true;
-  if (k === 'shift') startDash();
+  if (k === 'shift') {
+    if (!e.repeat && !shiftState.down) {
+      shiftState.down = true;
+      shiftState.holdTime = 0;
+      shiftState.isSkating = false;
+      // 按下瞬間即開啟極限閃避反應窗，確保點按閃避零延遲、長按轉滑冰不耗冷卻
+      if (player.dashCooldown <= 0 && !isBusy(true)) {
+        shiftState.earlyDodgeTimer = 0.20;
+      }
+    }
+  }
   if (k === 'q') triggerSkillQ();
   if (k === 'e') triggerSkillE();
   if (k === 'r') triggerSkillR();
@@ -818,11 +1190,23 @@ window.addEventListener('keydown', e => {
   if (k === '3') switchAscension(3, true);
   if (k === 'm') SoundFX.toggleMute();
 });
-window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+window.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  keys[k] = false;
+  if (k === 'shift' && shiftState.down) {
+    const wasTap = shiftState.holdTime <= 0.18 && !shiftState.isSkating;
+    shiftState.down = false;
+    shiftState.holdTime = 0;
+    shiftState.isSkating = false;
+    if (wasTap && isGameStarted && !isTalentModalOpen && !isAudioModalOpen) {
+      startDash();
+    }
+  }
+});
 
 window.addEventListener('mousedown', e => {
   if (!isGameStarted || isTalentModalOpen || isAudioModalOpen || player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0) return;
-  if (e.target.tagName === 'BUTTON' || e.target.closest('.talent-card') || e.target.closest('#audio-modal')) return;
+  if (e.target.tagName === 'BUTTON' || e.target.closest('.talent-card') || e.target.closest('#audio-modal') || e.target.closest('#talent-summary-wrap')) return;
   if (e.button === 0) {
     isLeftMouseDown = true;
     triggerNormalAttack();
@@ -837,12 +1221,12 @@ window.addEventListener('mousemove', e => {
   if (!isGameStarted || isTalentModalOpen || isAudioModalOpen || player.state === 'npMeltout') return;
   if (document.pointerLockElement === renderer.domElement) {
     camState.yaw -= e.movementX * 0.0038;
-    camState.pitch = Math.max(-0.08, Math.min(1.15, camState.pitch + e.movementY * 0.0032));
+    camState.pitch = Math.max(-CAM_MAX_UPWARD_PITCH, Math.min(1.12, camState.pitch + e.movementY * 0.0032));
     return;
   }
   if (!camState.isDragging) return;
   camState.yaw -= (e.clientX - camState.lastX) * 0.0065;
-  camState.pitch = Math.max(-0.08, Math.min(1.15, camState.pitch + (e.clientY - camState.lastY) * 0.005));
+  camState.pitch = Math.max(-CAM_MAX_UPWARD_PITCH, Math.min(1.12, camState.pitch + (e.clientY - camState.lastY) * 0.005));
   camState.lastX = e.clientX;
   camState.lastY = e.clientY;
 });
@@ -854,17 +1238,24 @@ window.addEventListener('mouseup', e => {
 window.addEventListener('blur', () => {
   isLeftMouseDown = false;
   camState.isDragging = false;
+  shiftState.down = false;
+  shiftState.holdTime = 0;
+  shiftState.isSkating = false;
+  shiftState.earlyDodgeTimer = 0;
 });
 window.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('wheel', e => {
   if (!isGameStarted || isTalentModalOpen || isAudioModalOpen || player.state === 'npMeltout') return;
-  camState.distance = Math.max(1.25, Math.min(11.0, camState.distance + e.deltaY * 0.004));
+  camState.distance = Math.max(1.5, Math.min(24.0, camState.distance + e.deltaY * 0.008));
 });
 
 // 支援「動作取消（Action Cancel）」：allowCancelAttack = true 時可中斷普攻直接施放技能
 function isBusy(allowCancelAttack = false) {
   if (player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0) return true;
-  if (player.state === 'npMeltout' || player.state === 'perfectDodge' || player.state === 'perfectCounter') return true;
+  if (
+    player.state === 'npMeltout' || player.state === 'perfectDodge' ||
+    player.state === 'perfectCounter' || player.state === 'hurt' || player.state === 'ascSwitch'
+  ) return true;
   if (player.state.startsWith('skill') || player.state === 'dash') return true;
   if (!allowCancelAttack && player.state.startsWith('attack')) return true;
   return false;
@@ -894,6 +1285,7 @@ function autoFaceTarget(maxRange = 7.0) {
 function applyPlayerStun(duration = 1.35) {
   if (
     player.dyingTimer > 0 || player.respawnHoldTimer > 0 ||
+    player.invulnTimer > 0 || player.state === 'ascSwitch' ||
     player.state === 'npMeltout' || player.state === 'dash' ||
     player.state === 'perfectDodge' || player.state === 'perfectCounter' ||
     player.state === 'skillQ'
@@ -917,8 +1309,8 @@ function healPlayerFromFountain(hpAmt, mpAmt, fountainPos) {
   }
 }
 
-function takePlayerDamage(amount) {
-  // 完美閃避、完美反擊、寶具、技能Q 全程無敵
+function takePlayerDamage(amount, sourcePos = null) {
+  // 完美閃避、完美反擊、寶具、技能Q、靈基變身與受擊短暫無敵幀全程無敵
   // [靈基 1 魔劍吉賽爾] 舉起右膝架勢期間受擊 -> 觸發「魔劍反擊」並免傷增傷！
   if (player.state === 'skillQ' && player.ascension === 1 && player.skillQ_data && player.stateTimer < 0.55) {
     if (!player.skillQ_data.countered) {
@@ -934,14 +1326,17 @@ function takePlayerDamage(amount) {
 
   if (
     player.dyingTimer > 0 || player.respawnHoldTimer > 0 ||
+    player.invulnTimer > 0 || player.state === 'ascSwitch' ||
     player.state === 'npMeltout' || player.state === 'perfectDodge' ||
     player.state === 'perfectCounter' || player.state === 'skillQ'
   ) return;
 
-  // 在滑步或寬裕判定窗內閃避攻擊 -> 觸發【完美閃避】
-  if (player.state === 'dash' || player.dodgeWindowTimer > 0) {
+  // 在滑步、寬裕判定窗或點按 Shift 瞬間閃避攻擊 -> 觸發【完美閃避】
+  if (player.state === 'dash' || player.dodgeWindowTimer > 0 || shiftState.earlyDodgeTimer > 0) {
     if (player.perfectDodgeCooldown <= 0) {
       player.dodgeWindowTimer = 0;
+      shiftState.earlyDodgeTimer = 0;
+      shiftState.isSkating = false;
       player.state = 'perfectDodge';
       player.stateTimer = 0;
       player.stateDuration = 1.05;
@@ -952,10 +1347,19 @@ function takePlayerDamage(amount) {
       SoundFX.playSkillChime(880, 1760);
       spawnShockwave(player.pos, 0x80f4ff, 7.5, 0.5);
       spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 18, 0x80f4ff, 8, 5);
-      showBanner('PERFECT DODGE!', '子彈時間啟動 // 按下 [滑鼠左鍵] 發動完美反擊！', 1600, false);
+      if (getTalentRank('dodge_reset_q') > 0) {
+        player.cooldowns.q = 0;
+        player.mp = Math.min(player.maxMp, player.mp + 35);
+        spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 'Q RESET +35MP', '#e879f9', true);
+        showBanner('PERFECT DODGE!', '極限舞步發動：Q 冷卻重置 & +35 MP // 左鍵發動完美反擊！', 1800, false);
+      } else {
+        showBanner('PERFECT DODGE!', '子彈時間啟動 // 按下 [滑鼠左鍵] 發動完美反擊！', 1600, false);
+      }
     }
     return;
   }
+
+  if (amount <= 0) return;
 
   const stats = getComputedStats();
   let buffMult = 1.0;
@@ -966,14 +1370,57 @@ function takePlayerDamage(amount) {
   const skillEArmor = player.state.startsWith('skillE') ? 0.40 : 1.0;
   const finalDmg = Math.max(1, Math.round(amount * buffMult * skillEArmor * stats.dmgTakenMult));
   player.hp = Math.max(0, player.hp - finalDmg);
-  if (player.hp > 0) VoiceFX.play('hurt', false);
   camState.shake = 0.24;
   spawnDamageNumber(player.pos, `-${finalDmg}`, '#ff4d6d', false);
+
+  if (player.hp > 0) {
+    VoiceFX.play('hurt', false);
+    // 短暫受擊無敵幀與閃爍回饋
+    player.invulnTimer = 0.55;
+    player.hurtFlashTimer = 0.55;
+
+    // 非霸體大招期間觸發 0.25s 受擊後退與硬直（Hitstun & Knockback）
+    const hasSuperArmor = player.stunTimer > 0 || player.state.startsWith('skillE') || player.state === 'skillR';
+    if (!hasSuperArmor) {
+      let awayDir = null;
+      if (sourcePos) {
+        awayDir = new THREE.Vector3(player.pos.x - sourcePos.x, 0, player.pos.z - sourcePos.z);
+      } else {
+        let nearest = null;
+        let minD = 14;
+        for (const en of enemies) {
+          if (en.hp <= 0 || en.dyingTimer > 0) continue;
+          const d = player.pos.distanceTo(en.group.position);
+          if (d < minD) { minD = d; nearest = en; }
+        }
+        if (nearest) {
+          awayDir = new THREE.Vector3(player.pos.x - nearest.group.position.x, 0, player.pos.z - nearest.group.position.z);
+        }
+      }
+      if (!awayDir || awayDir.lengthSq() < 0.0001) {
+        awayDir = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+      } else {
+        awayDir.normalize();
+      }
+
+      player.hurtKnockDir.copy(awayDir);
+      player.hurtKnockDist = 1.0; // 平滑後退約 1.0 單位（0.8 ~ 1.2 範圍內）
+      player.state = 'hurt';
+      player.stateTimer = 0;
+      player.stateDuration = 0.25;
+      player.comboStep = 0;
+      player.queuedNextAttack = false;
+      spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.05, 0)), 10, 0xff4d6d, 5.5, 3.2);
+    }
+  }
 
   // 角色 HP 歸零：啟動 3 秒「英靈退去」金色霧氣與白光靈基解體演出
   if (player.hp <= 0) {
     player.dyingTimer = 3.0;
     player.stunTimer = 0;
+    player.invulnTimer = 0;
+    player.hurtFlashTimer = 0;
+    melt.setHitFlash(0);
     melt.tips.stunAura.visible = false;
     isLeftMouseDown = false;
     SoundFX.playServantDissolve(false);
@@ -991,7 +1438,8 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
   const sadisticMult = (player.buffTimer > 0 && player.buffType === 'sadistic')
     ? (1 + player.sadisticStacks * 0.04)
     : 1.0;
-  const dmg = Math.round(baseDmg * player.atkMult * stanceAtkMult * sadisticMult * critFactor);
+  const npOverdriveMult = (player.state === 'npMeltout' && stats.npOverdrive) ? 1.35 : 1.0;
+  const dmg = Math.round(baseDmg * player.atkMult * stats.atkBoostMult * stanceAtkMult * sadisticMult * npOverdriveMult * critFactor);
 
   // 靈基 3 開啟「嗜虐體質」時，每次攻擊命中疊加攻擊力（上限 10 層 = +40%）
   if (player.buffTimer > 0 && player.buffType === 'sadistic' && player.sadisticStacks < 10) {
@@ -1041,12 +1489,65 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
 
     // 一般小怪與中級 Boss 啟動 0.42 秒霧氣碎裂消散動畫
     if (en.dyingTimer <= 0) {
-      if (en.isMidBoss) VoiceFX.play('victory', true);
+      if (en.isMidBoss) {
+        VoiceFX.play('victory', true);
+        player.midBossKills++;
+        pendingMidBossRewardTimer = 0.55;
+        if (player.midBossKills === 1 && !player.unlockedSkills.e) {
+          forceUnlockEOnNextModal = true;
+        }
+      }
       en.dyingTimer = 0.42;
       if (stats.lifestealKill > 0) {
         player.hp = Math.min(player.maxHp, player.hp + stats.lifestealKill);
       }
     }
+  }
+}
+
+function triggerSkillEFollow() {
+  player.skillEComboTimer = 0;
+  autoFaceTarget(12.0);
+  VoiceFX.play('skillE');
+
+  if (player.ascension === 1) {
+    // [靈基 1 專屬單體高爆發處決技] 凌空躍頂・交替重踩
+    let target = null;
+    if (player.lockedTarget && player.lockedTarget.hp > 0 && !(player.lockedTarget.dyingTimer > 0)) {
+      target = player.lockedTarget;
+    } else {
+      let minD = 13.0;
+      for (const en of enemies) {
+        if (en.hp <= 0 || en.dyingTimer > 0) continue;
+        const d = player.pos.distanceTo(en.group.position);
+        if (d < minD) { minD = d; target = en; }
+      }
+    }
+    const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+    const fallbackPos = player.pos.clone().addScaledVector(fwd, 3.2);
+    fallbackPos.y = getGroundHeightAt(fallbackPos.x, fallbackPos.z);
+
+    player.state = 'skillE_follow_asc1';
+    player.stateTimer = 0;
+    player.stateDuration = 1.48;
+    player.invulnTimer = Math.max(player.invulnTimer, 1.35);
+    player.skillEFollowAsc1Data = {
+      target,
+      startPos: player.pos.clone(),
+      targetPos: target ? target.group.position.clone() : fallbackPos,
+      stomps: [false, false, false, false],
+      finalSlam: false
+    };
+    SoundFX.playSkillChime(580, 1320);
+    showBanner('凌空躍頂・交替重踩！', '一破專屬處決派生 // 4 連刃足重踩 ➔ 雙足下墜衝擊波', 1600, false);
+  } else {
+    // [靈基 3 專屬範圍控場技] 空中迴旋雙刃斬 ＋ 廣域下劈水波衝擊波
+    player.state = 'skillE_follow';
+    player.stateTimer = 0;
+    player.stateDuration = 0.95;
+    player.skillEFollowFlags = { spin1: false, spin2: false, slam: false };
+    SoundFX.playSkillChime(680, 1420);
+    showBanner('雙重踏舞・連段派生！', '三破範圍派生 // 空中迴旋雙刃斬 ➔ 下劈水波衝擊波', 1400, false);
   }
 }
 
@@ -1064,6 +1565,12 @@ function triggerNormalAttack() {
     autoFaceTarget(10.0);
     SoundFX.playSkillChime(740, 1480);
     showBanner('JUST COUNTER!', '完美反擊・刃足貫穿刺擊！', 1400, false);
+    return;
+  }
+
+  // E 技能二段派生窗口內按滑鼠左鍵 -> 直接銜接二段派生技
+  if (player.skillEComboTimer > 0 && getTalentRank('skill_e_evolve') > 0 && !isBusy(true)) {
+    triggerSkillEFollow();
     return;
   }
 
@@ -1092,21 +1599,27 @@ function startAttackStep(step) {
 }
 
 function startDash() {
-  if (player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 || player.dashCooldown > 0 || player.state === 'npMeltout') return;
+  if (
+    player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 ||
+    player.dashCooldown > 0 || player.state === 'npMeltout' ||
+    player.state === 'hurt' || player.state === 'ascSwitch'
+  ) return;
   player.state = 'dash';
   player.stateTimer = 0;
   player.stateDuration = CONFIG.DASH_DURATION;
   player.dashCooldown = CONFIG.DASH_COOLDOWN;
   player.dodgeWindowTimer = 0.42;
+  player.dashAfterimageCount = 1;
   player.comboStep = 0;
+  melt.spawnAfterimage(scene, 0x6366f1, 0.36);
   SoundFX.playSlash(780, 0.12);
   spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.4, 0)), 8, 0x5ce1e6, 4, 2);
 }
 
 function triggerSkillQ() {
-  VoiceFX.play('skillQ')
   const stats = getComputedStats();
   if (isBusy(true) || player.cooldowns.q > 0 || player.mp < 35) return;
+  VoiceFX.play('skillQ');
   player.mp -= 35;
   player.cooldowns.q = 5.0 * stats.cdrMult;
   player.state = 'skillQ';
@@ -1122,9 +1635,18 @@ function triggerSkillQ() {
 }
 
 function triggerSkillE() {
-  VoiceFX.play('skillE');
+  if (!player.unlockedSkills.e) {
+    showBanner('尚未習得此技能', '擊敗中級 BOSS 或魔神柱取得「習得技能：E 灼燒臟腑」', 1500, false);
+    return;
+  }
+  // 二段派生窗口內再次按下 E（即使 E 冷卻中亦無需額外耗魔）-> 立即發動二段派生！
+  if (player.skillEComboTimer > 0 && getTalentRank('skill_e_evolve') > 0 && !isBusy(true)) {
+    triggerSkillEFollow();
+    return;
+  }
   const stats = getComputedStats();
   if (isBusy(true) || player.cooldowns.e > 0 || player.mp < 50) return;
+  VoiceFX.play('skillE');
   player.mp -= 50;
   player.cooldowns.e = 6.5 * stats.cdrMult;
   player.state = 'skillE';
@@ -1136,9 +1658,13 @@ function triggerSkillE() {
 }
 
 function triggerSkillR() {
-  VoiceFX.play('skillR');
+  if (!player.unlockedSkills.r) {
+    showBanner('尚未習得此技能', '透過靈基強化 3 選 1 取得「習得技能：R 黑天鵝迴旋」', 1500, false);
+    return;
+  }
   const stats = getComputedStats();
   if (isBusy(true) || player.cooldowns.r > 0 || player.mp < 65) return;
+  VoiceFX.play('skillR');
   player.mp -= 65;
   player.cooldowns.r = 8.5 * stats.cdrMult;
   player.state = 'skillR';
@@ -1156,12 +1682,20 @@ function triggerSkillR() {
 }
 
 function triggerSkillF() {
-  VoiceFX.play('skillF');
+  if (!player.unlockedSkills.f) {
+    showBanner('尚未習得此技能', '透過靈基強化 3 選 1 取得「習得技能：F 完全流體／嗜虐體質」', 1500, false);
+    return;
+  }
   const stats = getComputedStats();
   if (isBusy(true) || player.cooldowns.f > 0 || player.mp < 40) return;
+  VoiceFX.play('skillF');
   player.mp -= 40;
   player.cooldowns.f = 12.0 * stats.cdrMult;
-  player.buffTimer = 8.0;
+  player.buffTimer = stats.skillFEvolved ? 13.0 : 8.0;
+  if (stats.skillFEvolved) {
+    player.hp = Math.min(player.maxHp, player.hp + 150);
+    spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), '+150 HP', '#34d399', false);
+  }
   player.state = 'skillF';
   player.stateTimer = 0;
   player.stateDuration = 0.48;
@@ -1173,7 +1707,7 @@ function triggerSkillF() {
     SoundFX.playSkillChime(740, 1480);
     spawnShockwave(player.pos, 0xff2a85, 5.2, 0.48);
     spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 22, 0xff66c4, 7, 5);
-    showBanner('嗜虐體質展開', '每次命中提升攻擊力（最高+40%），但受創略增 25%', 2000, false);
+    showBanner('嗜虐體質展開', `每次命中提升攻擊力（最高+40%），持續 ${player.buffTimer.toFixed(0)} 秒`, 2000, false);
   } else {
     player.buffType = 'shield';
     player.sadisticStacks = 0;
@@ -1181,13 +1715,17 @@ function triggerSkillF() {
     SoundFX.playSkillChime(587, 1174);
     spawnShockwave(player.pos, 0xffd54f, 4.5, 0.48);
     spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 20, 0xffd54f, 6, 5);
-    showBanner('律動光盾展開', '獲得 55% 減傷護盾並加速 MP 回復', 1800, false);
+    showBanner('完全流體展開', `獲得 55% 減傷護盾並加速 MP 回復，持續 ${player.buffTimer.toFixed(0)} 秒`, 1800, false);
   }
 }
 
 function triggerNoblePhantasm() {
+  if (
+    player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 ||
+    player.state === 'npMeltout' || player.state === 'ascSwitch' || player.state === 'hurt' ||
+    player.np < 100
+  ) return;
   VoiceFX.play('np', true);
-  if (player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 || player.state === 'npMeltout' || player.np < 100) return;
   player.np = 0;
   player.state = 'npMeltout';
   player.stateTimer = 0;
@@ -1270,6 +1808,7 @@ function initFloorStageState() {
   floorState.shardRespawnKillsNeeded = 0;
   floorState.bossSpawned = false;
   floorState.bossDefeated = false;
+  floorBossRewardGranted = false;
   floorState.exitPortalPos = null;
   exitPortalGroup.visible = false;
   clearSakuraShards();
@@ -1293,7 +1832,12 @@ function advanceToNextFloor() {
   player.mp = player.maxMp;
   player.np = Math.min(100, player.np + 50);
 
-  applyFloorTheme(floorState.floor);
+  const prevThemeIdx = getCurrentThemeInfo().index;
+  const newTheme = applyFloorTheme(floorState.floor);
+  syncThemeButtonLabel();
+  if (getCurrentThemeInfo().index !== prevThemeIdx && newTheme) {
+    showBanner(newTheme.name, newTheme.sub, 2600, false);
+  }
 
   for (const en of enemies) scene.remove(en.group);
   enemies.length = 0;
@@ -1310,7 +1854,6 @@ function advanceToNextFloor() {
   saveGameProgress();
 
   VoiceFX.play('battleStart');
-  openTalentSelectionModal();
 }
 
 const minimapCanvas = document.getElementById('minimap');
@@ -1466,11 +2009,21 @@ function updateHUD() {
   document.getElementById('np-slot').classList.toggle('ready', npReady);
 
   ['q', 'e', 'r', 'f'].forEach(k => {
+    const slot = document.getElementById(`slot-${k}`);
+    const unlocked = !!player.unlockedSkills[k];
+    if (slot) slot.classList.toggle('locked', !unlocked);
     const ov = document.getElementById(`cd-${k}`);
     const cd = player.cooldowns[k];
-    if (cd > 0) { ov.style.opacity = '1'; ov.textContent = cd.toFixed(1); }
+    if (unlocked && cd > 0) { ov.style.opacity = '1'; ov.textContent = cd.toFixed(1); }
     else ov.style.opacity = '0';
   });
+  const slotE = document.getElementById('slot-e');
+  const badgeE = document.getElementById('badge-e-combo');
+  const eComboReady = player.unlockedSkills.e && player.skillEComboTimer > 0 && getTalentRank('skill_e_evolve') > 0;
+  if (slotE) slotE.classList.toggle('combo-ready', eComboReady);
+  if (badgeE && eComboReady) {
+    badgeE.textContent = `派生 ${player.skillEComboTimer.toFixed(1)}s`;
+  }
   document.getElementById('slot-f').classList.toggle('active-buff', player.buffTimer > 0);
 
   const comboBox = document.getElementById('combo-box');
@@ -1484,24 +2037,7 @@ function updateHUD() {
   }
 }
 
-function switchAscension(stage, shouldSave = true) {
-  if (stage === player.ascension && shouldSave) return;
-  if (shouldSave && player.ascSwitchCooldown > 0) return;
-  if (shouldSave) {
-    VoiceFX.play('ascSwitch');
-    player.ascSwitchCooldown = 1.2;
-    player.buffTimer = 0;
-    player.sadisticStacks = 0;
-    melt.tips.shieldAura.visible = false;
-    SoundFX.playSkillChime(stage === 3 ? 660 : 440, stage === 3 ? 1320 : 880);
-    spawnShockwave(player.pos, stage === 3 ? 0x80f4ff : 0x3b82f6, 4.8, 0.4);
-    showBanner(
-      stage === 3 ? '姿態切換：白紗晶刃（靈巧型）' : '姿態切換：黑藍刃裝（重裝型）',
-      stage === 3 ? '攻速/移速提升・普攻附帶中距離水刃波・F鍵：嗜虐體質' : '普攻傷害提升・強擊退・F鍵：律動光盾',
-      2000,
-      false
-    );
-  }
+function applyAscensionVisuals(stage) {
   player.ascension = stage;
   melt.setAscension(stage);
   document.getElementById('btn-asc1').classList.toggle('active', stage === 1);
@@ -1510,7 +2046,40 @@ function switchAscension(stage, shouldSave = true) {
   if (portraitEl) {
     portraitEl.src = stage === 3 ? './melt_asc3.png' : './melt_asc1.png';
   }
-  if (shouldSave) saveGameProgress();
+}
+
+function switchAscension(stage, shouldSave = true) {
+  const targetStage = stage === 3 ? 3 : 1;
+  if (!shouldSave) {
+    applyAscensionVisuals(targetStage);
+    return;
+  }
+
+  if (targetStage === player.ascension && !player.pendingAscStage) return;
+  if (player.ascSwitchCooldown > 0) return;
+  if (
+    player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 ||
+    player.state === 'npMeltout' || player.state === 'ascSwitch'
+  ) return;
+
+  // 靈基切換演出：2.5s 防連按冷卻 + 0.65s 芭蕾高速旋轉（720°）無敵演出 + 水波法陣與螺旋水花特效
+  player.ascSwitchCooldown = 2.5;
+  player.invulnTimer = Math.max(player.invulnTimer, 0.65);
+  player.state = 'ascSwitch';
+  player.stateTimer = 0;
+  player.stateDuration = 0.65;
+  player.pendingAscStage = targetStage;
+  player.ascSwapped = false;
+  player.buffTimer = 0;
+  player.sadisticStacks = 0;
+  player.comboStep = 0;
+  player.queuedNextAttack = false;
+  isLeftMouseDown = false;
+  melt.tips.shieldAura.visible = false;
+
+  VoiceFX.play('ascSwitch');
+  SoundFX.playSkillChime(targetStage === 3 ? 660 : 440, targetStage === 3 ? 1320 : 880);
+  spawnAscensionTransformVFX(player.pos, targetStage);
 }
 document.getElementById('btn-asc1').onclick = () => switchAscension(1, true);
 document.getElementById('btn-asc3').onclick = () => switchAscension(3, true);
@@ -1640,7 +2209,30 @@ function animate() {
   }
 
   if (player.dashCooldown > 0) player.dashCooldown -= dt;
-  if (player.ascSwitchCooldown > 0) player.ascSwitchCooldown -= dt;
+  if (player.ascSwitchCooldown > 0) player.ascSwitchCooldown = Math.max(0, player.ascSwitchCooldown - dt);
+  if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
+  if (player.skillEComboTimer > 0) player.skillEComboTimer = Math.max(0, player.skillEComboTimer - dt);
+  if (shiftState.earlyDodgeTimer > 0) shiftState.earlyDodgeTimer = Math.max(0, shiftState.earlyDodgeTimer - dt);
+  if (pendingMidBossRewardTimer > 0) {
+    pendingMidBossRewardTimer -= dt;
+    if (pendingMidBossRewardTimer <= 0) {
+      pendingMidBossRewardTimer = 0;
+      queueTalentPick(1, forceUnlockEOnNextModal);
+    }
+  }
+  if (floorState.bossDefeated && !floorBossRewardGranted) {
+    floorBossRewardGranted = true;
+    queueTalentPick(1, false);
+  }
+  if (player.hurtFlashTimer > 0) {
+    player.hurtFlashTimer = Math.max(0, player.hurtFlashTimer - dt);
+    const pulse = player.hurtFlashTimer > 0
+      ? (0.35 + 0.65 * Math.abs(Math.sin(clock.elapsedTime * 28))) * Math.min(1, player.hurtFlashTimer / 0.25)
+      : 0;
+    melt.setHitFlash(pulse);
+  } else {
+    melt.setHitFlash(0);
+  }
   ['q', 'e', 'r', 'f'].forEach(k => { if (player.cooldowns[k] > 0) player.cooldowns[k] = Math.max(0, player.cooldowns[k] - dt); });
   if (player.comboResetTimer > 0) {
     player.comboResetTimer -= dt;
@@ -1665,6 +2257,18 @@ function animate() {
   }
   const hasMoveInput = inX !== 0 || inZ !== 0;
 
+  // 長按 Shift 超過 0.18 秒不放 + 方向鍵移動 -> 進入花式滑冰高速奔跑模式（不消耗閃避冷卻）
+  if (shiftState.down && player.respawnHoldTimer <= 0 && player.stunTimer <= 0 && !isBusy()) {
+    shiftState.holdTime += dt;
+    if (shiftState.holdTime > 0.18 && hasMoveInput) {
+      shiftState.isSkating = true;
+    } else if (!hasMoveInput) {
+      shiftState.isSkating = false;
+    }
+  } else if (!shiftState.down) {
+    shiftState.isSkating = false;
+  }
+
   const camForward = new THREE.Vector3(Math.sin(camState.yaw), 0, Math.cos(camState.yaw));
   const camRight = new THREE.Vector3(Math.cos(camState.yaw), 0, -Math.sin(camState.yaw));
   const moveDir = new THREE.Vector3().addScaledVector(camForward, inZ).addScaledVector(camRight, inX);
@@ -1681,9 +2285,81 @@ function animate() {
     player.state = 'stunned';
     player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
 
+  } else if (player.state === 'hurt') {
+    player.stateTimer += dt;
+    const p = Math.min(1, player.stateTimer / Math.max(0.01, player.stateDuration));
+    // 沿攻擊反方向平滑減速擊退（總位移約 1.0 單位，並透過 moveEntitySafely 防止穿牆）
+    const knockSpd = (2 * player.hurtKnockDist / Math.max(0.01, player.stateDuration)) * (1 - p);
+    moveEntitySafely(
+      player.pos,
+      player.hurtKnockDir.x * knockSpd * dt,
+      player.hurtKnockDir.z * knockSpd * dt
+    );
+    if (player.stateTimer >= player.stateDuration) {
+      player.state = hasMoveInput ? 'run' : 'idle';
+    }
+
+  } else if (player.state === 'ascSwitch') {
+    player.stateTimer += dt;
+    player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
+
+    // 旋轉至 0.32s（光影最盛瞬間）無縫切換靈基模型與頭像，並補上高潮閃光
+    if (!player.ascSwapped && player.stateTimer >= 0.32 && player.pendingAscStage !== null) {
+      player.ascSwapped = true;
+      const newStage = player.pendingAscStage;
+      applyAscensionVisuals(newStage);
+      SoundFX.playSkillChime(newStage === 3 ? 880 : 580, newStage === 3 ? 1760 : 1160);
+      spawnCrossGlint(
+        player.pos.clone().add(new THREE.Vector3(0, 1.3, 0)),
+        newStage === 3 ? 0xe0f2fe : 0x3b82f6,
+        5.4,
+        0.42
+      );
+      spawnShockwave(player.pos, newStage === 3 ? 0x7dd3fc : 0x1d4ed8, 5.8, 0.42);
+      if (getTalentRank('asc_shockwave') > 0) {
+        camState.shake = 0.34;
+        SoundFX.playHit(true);
+        spawnShockwave(player.pos, newStage === 3 ? 0xe0f2fe : 0x38bdf8, 10.5 * stats.reachMult, 0.55);
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 26, newStage === 3 ? 0xe0f2fe : 0x60a5fa, 10, 7);
+        for (const en of [...enemies]) {
+          if (en.dyingTimer > 0) continue;
+          if (player.pos.distanceTo(en.group.position) < 7.2 * stats.reachMult) {
+            const toEn = en.group.position.clone().sub(player.pos).setY(0);
+            const pushDir = toEn.lengthSq() > 0.01 ? toEn.normalize() : new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+            damageEnemy(en, 280, pushDir.multiplyScalar(16.0), '#7dd3fc', true, 10);
+          }
+        }
+      }
+      showBanner(
+        newStage === 3 ? '姿態切換：白紗晶刃（靈巧型）' : '姿態切換：黑藍刃裝（重裝型）',
+        newStage === 3 ? '攻速/移速提升・普攻附帶中距離水刃波・F鍵：嗜虐體質' : '普攻傷害提升・強擊退・F鍵：完全流體',
+        2000,
+        false
+      );
+      saveGameProgress();
+    }
+
+    if (player.stateTimer >= player.stateDuration) {
+      player.pendingAscStage = null;
+      player.state = hasMoveInput ? 'run' : 'idle';
+    }
+
   } else if (player.state === 'dash') {
     player.stateTimer += dt;
     moveEntitySafely(player.pos, Math.sin(player.yaw) * CONFIG.DASH_SPEED * dt, Math.cos(player.yaw) * CONFIG.DASH_SPEED * dt);
+    const dashP = Math.min(1, player.stateTimer / Math.max(0.01, player.stateDuration));
+    // 閃避路徑上共生成 3 道漸隱藍紫殘影（起點 1 道 + 34% 第 2 道 + 68% 第 3 道）
+    if (dashP >= 0.34 && player.dashAfterimageCount === 1) {
+      player.dashAfterimageCount = 2;
+      melt.root.position.copy(player.pos);
+      melt.root.rotation.y = player.yaw;
+      melt.spawnAfterimage(scene, 0x7c3aed, 0.36);
+    } else if (dashP >= 0.68 && player.dashAfterimageCount === 2) {
+      player.dashAfterimageCount = 3;
+      melt.root.position.copy(player.pos);
+      melt.root.rotation.y = player.yaw;
+      melt.spawnAfterimage(scene, 0x38bdf8, 0.36);
+    }
     if (player.stateTimer >= player.stateDuration) player.state = hasMoveInput ? 'run' : 'idle';
 
   } else if (player.state === 'perfectDodge') {
@@ -1826,14 +2502,184 @@ function animate() {
       }
     }
     if (player.stateTimer >= player.stateDuration) {
-      player.state = player.ascension === 1 ? 'skillE_asc1' : 'skillE_asc3';
-      player.stateTimer = 0;
-      player.stateDuration = player.ascension === 1 ? 2.25 : 2.55;
-      player.tickTimer = 0;
-      player.skillImpactDone = false;
-      player.skillE_stompFlags = null;
-      player.skillE_hitFlags = null;
-      autoFaceTarget(8.5);
+      if (getTalentRank('skill_e_evolve') > 0) {
+        player.skillEComboTimer = 2.5;
+        SoundFX.playSkillChime(780, 1180);
+      }
+      player.state = hasMoveInput ? 'run' : 'idle';
+    }
+
+  } else if (player.state === 'skillE_follow') {
+    // [灼燒臟腑・二段派生：雙重踏舞・連段派生] 總長 0.95 秒
+    // 0.00 ~ 0.56：空中迴旋雙刃斬（雙段範圍水花斬擊）
+    // 0.56 ~ 0.80：下劈水波衝擊波（高額範圍傷害＋擊退＋前方水刃波）
+    player.stateTimer += dt;
+    const pTime = player.stateTimer;
+    if (!player.skillEFollowFlags) {
+      player.skillEFollowFlags = { spin1: false, spin2: false, slam: false };
+    }
+
+    if (pTime < 0.56) {
+      moveEntitySafely(player.pos, Math.sin(player.yaw) * 7.2 * dt, Math.cos(player.yaw) * 7.2 * dt);
+      if (Math.random() < 0.72) {
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 2, 0x7dd3fc, 6.5, 4.5);
+      }
+      if (!player.skillEFollowFlags.spin1 && pTime >= 0.22) {
+        player.skillEFollowFlags.spin1 = true;
+        camState.shake = 0.22;
+        SoundFX.playSlash(760, 0.14);
+        spawnSkillEFollowVFX(player.pos, player.yaw, 'spin', stats.reachMult);
+        for (const en of [...enemies]) {
+          if (en.dyingTimer > 0) continue;
+          if (Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z) < (en.isBoss ? 6.0 : 5.0) * stats.reachMult) {
+            damageEnemy(en, 165, null, '#7dd3fc', false, 6);
+          }
+        }
+      }
+      if (!player.skillEFollowFlags.spin2 && pTime >= 0.45) {
+        player.skillEFollowFlags.spin2 = true;
+        camState.shake = 0.26;
+        SoundFX.playSlash(880, 0.14);
+        spawnSkillEFollowVFX(player.pos, player.yaw + Math.PI * 0.5, 'spin', stats.reachMult);
+        for (const en of [...enemies]) {
+          if (en.dyingTimer > 0) continue;
+          if (Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z) < (en.isBoss ? 6.2 : 5.2) * stats.reachMult) {
+            damageEnemy(en, 185, null, '#bae6fd', true, 7);
+          }
+        }
+      }
+    } else if (pTime < 0.80) {
+      moveEntitySafely(player.pos, Math.sin(player.yaw) * 11.5 * dt, Math.cos(player.yaw) * 11.5 * dt);
+      if (!player.skillEFollowFlags.slam && pTime >= 0.71) {
+        player.skillEFollowFlags.slam = true;
+        camState.shake = 0.50;
+        player.hitStopTimer = 0.058;
+        SoundFX.playHit(true);
+        spawnSkillEFollowVFX(player.pos, player.yaw, 'slam', stats.reachMult);
+        spawnWaterWaveProjectile(player.pos, player.yaw, false, 220, stats.reachMult * 1.15);
+
+        const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+        const slamCenter = player.pos.clone().addScaledVector(fwd, 1.4);
+        for (const en of [...enemies]) {
+          if (en.dyingTimer > 0) continue;
+          const d = Math.hypot(slamCenter.x - en.group.position.x, slamCenter.z - en.group.position.z);
+          if (d < (en.isBoss ? 7.2 : 6.4) * stats.reachMult) {
+            const toEn = en.group.position.clone().sub(player.pos).setY(0);
+            const pushDir = toEn.lengthSq() > 0.01 ? toEn.normalize() : fwd;
+            damageEnemy(en, 370, pushDir.multiplyScalar(17.5), '#38bdf8', true, 16);
+          }
+        }
+      }
+    }
+
+    if (player.stateTimer >= player.stateDuration) {
+      player.skillEFollowFlags = null;
+      player.state = hasMoveInput ? 'run' : 'idle';
+    }
+
+  } else if (player.state === 'skillE_follow_asc1') {
+    // [靈基 1 專屬 E 二段派生：凌空躍頂・交替重踩] 總長 1.48 秒
+    // 0.00 ~ 0.24: 前空翻躍上目標頭頂上方
+    // 0.24 ~ 0.88: 空中快速 4 次左右交替垂直重踩（0.32 / 0.48 / 0.64 / 0.80）
+    // 0.88 ~ 1.08: 微頓蓄力
+    // 1.08 ~ 1.28: 雙足垂直下墜重踏衝擊波（1.20 命中）
+    player.stateTimer += dt;
+    const pTime = player.stateTimer;
+    const d1 = player.skillEFollowAsc1Data;
+    if (d1) {
+      const aliveTarget = d1.target && d1.target.hp > 0 && !(d1.target.dyingTimer > 0) && enemies.includes(d1.target);
+      if (aliveTarget) {
+        d1.targetPos.copy(d1.target.group.position);
+      }
+
+      if (pTime < 0.24) {
+        // 平滑躍向目標頭頂位置（略偏向玩家側 0.38m，兼顧視覺對位與安全落地）
+        const sub = Math.min(1, pTime / 0.24);
+        const ease = 1 - Math.pow(1 - sub, 2);
+        const toStart = d1.startPos.clone().sub(d1.targetPos).setY(0);
+        if (toStart.lengthSq() > 0.01) toStart.normalize();
+        const destX = d1.targetPos.x + toStart.x * 0.38;
+        const destZ = d1.targetPos.z + toStart.z * 0.38;
+        const nx = d1.startPos.x + (destX - d1.startPos.x) * ease;
+        const nz = d1.startPos.z + (destZ - d1.startPos.z) * ease;
+        if (isWorldWalkable(nx, nz)) {
+          player.pos.x = nx;
+          player.pos.z = nz;
+          player.pos.y = getGroundHeightAt(nx, nz);
+        }
+        player.yaw = Math.atan2(d1.targetPos.x - d1.startPos.x, d1.targetPos.z - d1.startPos.z);
+
+      } else if (pTime < 0.88) {
+        // 空中跟隨目標位置微調，進行 4 次左右刀刃高跟交替重踩
+        if (aliveTarget) {
+          const nx = player.pos.x + (d1.targetPos.x - player.pos.x) * Math.min(1, dt * 8);
+          const nz = player.pos.z + (d1.targetPos.z - player.pos.z) * Math.min(1, dt * 8);
+          if (isWorldWalkable(nx, nz)) {
+            player.pos.x = nx;
+            player.pos.z = nz;
+            player.pos.y = getGroundHeightAt(nx, nz);
+          }
+        }
+        const stompTimes = [0.32, 0.48, 0.64, 0.80];
+        for (let i = 0; i < 4; i++) {
+          if (!d1.stomps[i] && pTime >= stompTimes[i]) {
+            d1.stomps[i] = true;
+            camState.shake = 0.24;
+            player.hitStopTimer = 0.036;
+            SoundFX.playHit(true);
+            const strikeSpot = new THREE.Vector3(
+              d1.targetPos.x,
+              player.pos.y + (aliveTarget && d1.target.isBoss ? 2.1 : 1.25),
+              d1.targetPos.z
+            );
+            spawnSkillEFollowAsc1VFX(strikeSpot, 'stomp', i);
+
+            // 單體處決主目標高額爆發，並對緊鄰敵人造成輕量濺射
+            const hitColor = i % 2 === 0 ? '#7dd3fc' : '#e879f9';
+            if (aliveTarget) {
+              damageEnemy(d1.target, 185, null, hitColor, true, 6);
+            }
+            for (const en of [...enemies]) {
+              if (en.dyingTimer > 0 || en === d1.target) continue;
+              const d = Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z);
+              if (d < (en.isBoss ? 3.8 : 2.9) * stats.reachMult) {
+                damageEnemy(en, aliveTarget ? 115 : 185, null, hitColor, !aliveTarget, 4);
+              }
+            }
+          }
+        }
+
+      } else if (pTime < 1.08) {
+        // 高空微頓蓄力：雙刃尖端聚能藍紫電火花
+        if (Math.random() < 0.82) {
+          spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 2.5, 0)), 2, Math.random() < 0.5 ? 0x818cf8 : 0x38bdf8, 5.2, 3.2);
+        }
+
+      } else if (pTime < 1.28) {
+        // 雙足垂直下墜重踏衝擊波落地！
+        if (!d1.finalSlam && pTime >= 1.20) {
+          d1.finalSlam = true;
+          camState.shake = 0.54;
+          player.hitStopTimer = 0.068;
+          SoundFX.playHit(true);
+          spawnSkillEFollowAsc1VFX(player.pos, 'slam', 4);
+          for (const en of [...enemies]) {
+            if (en.dyingTimer > 0) continue;
+            const d = Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z);
+            if (d < (en.isBoss ? 6.0 : 4.9) * stats.reachMult) {
+              const toEn = en.group.position.clone().sub(player.pos).setY(0);
+              const pushDir = toEn.lengthSq() > 0.01 ? toEn.normalize() : new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+              const isPrimary = (en === d1.target);
+              damageEnemy(en, isPrimary ? 460 : 340, pushDir.multiplyScalar(16.5), '#c084fc', true, 18);
+            }
+          }
+        }
+      }
+    }
+
+    if (player.stateTimer >= player.stateDuration) {
+      player.skillEFollowAsc1Data = null;
+      player.state = hasMoveInput ? 'run' : 'idle';
     }
   
   } else if (player.state === 'skillE_asc1') {
@@ -2036,13 +2882,15 @@ function animate() {
 
     if (player.ascension === 1) {
       // ---------- 靈基 1：原地旋轉吸引 5 段傷害 ----------
+      const rPullMult = stats.skillREvolved ? 1.55 : 1.0;
+      const rDmgMult = stats.skillREvolved ? 1.25 : 1.0;
       for (const en of enemies) {
         if (en.isBoss || en.isMidBoss || en.kind === 'demonScale' || en.dyingTimer > 0) continue;
         const toCenter = player.pos.clone().sub(en.group.position).setY(0);
         const d = toCenter.length();
-        if (d > 1.4 && d < 7.6 * stats.reachMult) {
+        if (d > 1.4 && d < 7.6 * stats.reachMult * rPullMult) {
           toCenter.normalize();
-          moveEntitySafely(en.group.position, toCenter.x * 6.2 * dt, toCenter.z * 6.2 * dt, 0.6);
+          moveEntitySafely(en.group.position, toCenter.x * 6.2 * rPullMult * dt, toCenter.z * 6.2 * rPullMult * dt, 0.6);
         }
       }
 
@@ -2053,11 +2901,11 @@ function animate() {
           player.tickTimer -= hitInterval;
           rd.hitsDone++;
           SoundFX.playSlash(660 + rd.hitsDone * 45, 0.10);
-          spawnShockwave(player.pos, 0x38bdf8, 4.6 * stats.reachMult, 0.28);
+          spawnShockwave(player.pos, 0x38bdf8, 4.6 * stats.reachMult * (stats.skillREvolved ? 1.25 : 1.0), 0.28);
           for (const en of [...enemies]) {
             if (en.dyingTimer > 0) continue;
-            if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.0 : 4.0) * stats.reachMult) {
-              damageEnemy(en, 78, null, '#93c5fd', false, 4);
+            if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.0 : 4.0) * stats.reachMult * (stats.skillREvolved ? 1.22 : 1.0)) {
+              damageEnemy(en, Math.round(78 * rDmgMult), null, '#93c5fd', false, 4);
             }
           }
         }
@@ -2069,25 +2917,38 @@ function animate() {
         SoundFX.playHit(true);
         const flashPos = player.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
         spawnCrossGlint(flashPos, 0xe0f7ff, 6.2, 0.55);
-        spawnShockwave(player.pos, 0x80f4ff, 7.6 * stats.reachMult, 0.45);
+        spawnShockwave(player.pos, 0x80f4ff, 7.6 * stats.reachMult * (stats.skillREvolved ? 1.25 : 1.0), 0.45);
         spawnSparks(flashPos, 20, 0xe0f7ff, 7.5, 4.5);
 
         for (const en of [...enemies]) {
           if (en.dyingTimer > 0) continue;
-          if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.6 : 4.8) * stats.reachMult) {
+          if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.6 : 4.8) * stats.reachMult * (stats.skillREvolved ? 1.22 : 1.0)) {
             const toEn = en.group.position.clone().sub(player.pos).setY(0);
             const dir = toEn.lengthSq() > 0.01 ? toEn.normalize() : new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
-            damageEnemy(en, 240, dir.multiplyScalar(17.5), '#e0f7ff', true, 12);
+            damageEnemy(en, Math.round(240 * rDmgMult), dir.multiplyScalar(17.5), '#e0f7ff', true, 12);
           }
         }
       }
     } else {
       // ---------- 靈基 3：向前旋轉捕捉敵人 -> 繞圈 7 段傷害 -> Ending Pose 後跳 ----------
+      const rPullMult = stats.skillREvolved ? 1.55 : 1.0;
+      const rDmgMult = stats.skillREvolved ? 1.25 : 1.0;
+      if (stats.skillREvolved) {
+        for (const en of enemies) {
+          if (en.isBoss || en.isMidBoss || en.kind === 'demonScale' || en.dyingTimer > 0) continue;
+          const toCenter = player.pos.clone().sub(en.group.position).setY(0);
+          const d = toCenter.length();
+          if (d > 1.6 && d < 8.4 * stats.reachMult) {
+            toCenter.normalize();
+            moveEntitySafely(en.group.position, toCenter.x * 5.8 * dt, toCenter.z * 5.8 * dt, 0.6);
+          }
+        }
+      }
       if (!rd.capturedTarget && p < 0.28) {
         moveEntitySafely(player.pos, Math.sin(player.yaw) * 18.5 * dt, Math.cos(player.yaw) * 18.5 * dt);
         for (const en of enemies) {
           if (en.hp <= 0 || en.dyingTimer > 0) continue;
-          if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 4.2 : 3.0)) {
+          if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 4.2 : 3.0) * (stats.skillREvolved ? 1.25 : 1.0)) {
             rd.capturedTarget = en;
             rd.orbitAngle = Math.atan2(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z);
             break;
@@ -2115,11 +2976,11 @@ function animate() {
           player.tickTimer -= hitInterval;
           rd.hitsDone++;
           SoundFX.playSlash(740 + rd.hitsDone * 35, 0.09);
-          spawnShockwave(player.pos, 0x38bdf8, 4.0 * stats.reachMult, 0.24);
+          spawnShockwave(player.pos, 0x38bdf8, 4.0 * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0), 0.24);
           for (const en of [...enemies]) {
             if (en.dyingTimer > 0) continue;
-            if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 4.8 : 3.8) * stats.reachMult) {
-              damageEnemy(en, 68, null, '#80f4ff', false, 3);
+            if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 4.8 : 3.8) * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0)) {
+              damageEnemy(en, Math.round(68 * rDmgMult), null, '#80f4ff', false, 3);
             }
           }
         }
@@ -2130,11 +2991,11 @@ function animate() {
           player.hitStopTimer = 0.045;
           SoundFX.playHit(true);
           spawnCrossGlint(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 0xe0f7ff, 5.4, 0.48);
-          spawnShockwave(player.pos, 0x38bdf8, 6.2 * stats.reachMult, 0.42);
+          spawnShockwave(player.pos, 0x38bdf8, 6.2 * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0), 0.42);
           for (const en of [...enemies]) {
             if (en.dyingTimer > 0) continue;
-            if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.2 : 4.2) * stats.reachMult) {
-              damageEnemy(en, 260, null, '#e0f7ff', true, 12);
+            if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.2 : 4.2) * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0)) {
+              damageEnemy(en, Math.round(260 * rDmgMult), null, '#e0f7ff', true, 12);
             }
           }
         }
@@ -2365,6 +3226,13 @@ function animate() {
     if (player.stateTimer >= player.stateDuration && player.npFreezeTimer <= 0) {
       npTornado.setVisible(false);
       player.npData = null;
+      if (stats.npOverdrive) {
+        const healAmt = Math.round(player.maxHp * 0.25);
+        player.hp = Math.min(player.maxHp, player.hp + healAmt);
+        player.mp = player.maxMp;
+        spawnShockwave(player.pos, 0xfde047, 7.2, 0.55);
+        spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), `MP MAX / +${healAmt} HP`, '#fde047', true);
+      }
       player.state = hasMoveInput ? 'run' : 'idle';
     }
 
@@ -2438,17 +3306,34 @@ function animate() {
     }
   } else {
     if (hasMoveInput) {
-      player.state = 'run';
       const targetYaw = Math.atan2(moveDir.x, moveDir.z);
       let diff = targetYaw - player.yaw;
       while (diff < -Math.PI) diff += Math.PI * 2;
       while (diff > Math.PI) diff -= Math.PI * 2;
-      player.yaw += diff * Math.min(1, dt * 15);
       const stanceMoveMult = player.ascension === 3 ? 1.15 : 1.0;
-      const spd = CONFIG.MOVE_SPEED * stats.moveSpeedMult * stanceMoveMult * (player.buffTimer > 0 ? 1.22 : 1.0);
-      moveEntitySafely(player.pos, moveDir.x * spd * dt, moveDir.z * spd * dt);
+
+      if (shiftState.isSkating) {
+        // [長按 Shift 花式滑冰奔跑] 1.75 倍高速滑行 + 持續冰痕軌跡與冰晶粒子（不消耗閃避冷卻）
+        player.state = 'skate';
+        player.yaw += diff * Math.min(1, dt * 11);
+        const spd = CONFIG.MOVE_SPEED * stats.moveSpeedMult * stanceMoveMult * 1.75 * (player.buffTimer > 0 ? 1.12 : 1.0);
+        moveEntitySafely(player.pos, moveDir.x * spd * dt, moveDir.z * spd * dt);
+        player.skateTrackTimer -= dt;
+        if (player.skateTrackTimer <= 0) {
+          player.skateTrackTimer = 0.045;
+          const activeFootSide = Math.sin(clock.elapsedTime * 2.9) >= 0 ? 1 : -1;
+          spawnIceSkateTrack(player.pos, player.yaw, activeFootSide);
+        }
+      } else {
+        player.state = 'run';
+        player.skateTrackTimer = 0;
+        player.yaw += diff * Math.min(1, dt * 15);
+        const spd = CONFIG.MOVE_SPEED * stats.moveSpeedMult * stanceMoveMult * (player.buffTimer > 0 ? 1.22 : 1.0);
+        moveEntitySafely(player.pos, moveDir.x * spd * dt, moveDir.z * spd * dt);
+      }
     } else {
       player.state = 'idle';
+      player.skateTrackTimer = 0;
       player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
       if (player.lockedTarget && player.lockedTarget.hp > 0 && !(player.lockedTarget.dyingTimer > 0)) {
         const targetYaw = Math.atan2(
@@ -2488,7 +3373,7 @@ function animate() {
   const animProgress = player.stateDuration > 0 ? Math.min(1, player.stateTimer / player.stateDuration) : 0;
   melt.updateAnimation(player.npFreezeTimer > 0 ? 0 : dt, player.state, animProgress);
 
-  const activeTrail = player.respawnHoldTimer <= 0 && player.stunTimer <= 0 && isBusy();
+  const activeTrail = player.respawnHoldTimer <= 0 && player.stunTimer <= 0 && player.state !== 'hurt' && isBusy();
   trailR.update(melt.tips.bladeTipR, melt.tips.bladeMidR, activeTrail);
   trailL.update(melt.tips.bladeTipL, melt.tips.bladeMidL, activeTrail && player.state !== 'attack1');
 
@@ -2600,12 +3485,22 @@ function animate() {
     }
 
     const targetDist = camState.distance;
+    const isLookingUp = camState.pitch < 0;
+    const upAngle = isLookingUp ? -camState.pitch : 0;
+    const horizDist = isLookingUp
+      ? targetDist * Math.cos(upAngle * 0.55)
+      : targetDist * Math.cos(camState.pitch);
+    const camOffY = isLookingUp
+      ? Math.max(0.42, (camState.inspectMode ? 0.85 : 0.72) - upAngle * 0.34)
+      : Math.sin(camState.pitch) * targetDist + (camState.inspectMode ? 0.85 : 0.72);
+
     const camOffset = new THREE.Vector3(
-      -Math.sin(camState.yaw) * Math.cos(camState.pitch) * targetDist,
-      Math.sin(camState.pitch) * targetDist + (camState.inspectMode ? 0.85 : 0.55),
-      -Math.cos(camState.yaw) * Math.cos(camState.pitch) * targetDist
+      -Math.sin(camState.yaw) * horizDist,
+      camOffY,
+      -Math.cos(camState.yaw) * horizDist
     );
     const desiredCamPos = player.pos.clone().add(camOffset);
+    desiredCamPos.y = Math.max(player.pos.y + 0.38, desiredCamPos.y);
     if (camState.shake > 0) {
       desiredCamPos.x += (Math.random() - 0.5) * camState.shake;
       desiredCamPos.y += (Math.random() - 0.5) * camState.shake;
@@ -2613,11 +3508,17 @@ function animate() {
     }
     camera.position.lerp(desiredCamPos, Math.min(1, dt * 12));
 
-    if (player.lockedTarget && player.lockedTarget.hp > 0 && !camState.inspectMode) {
+    // 計算注視高度：一般戰鬥略為仰視遠景；玩家向上抬頭時平滑抬高視線至天空神像與天幕
+    const baseLookY = camState.inspectMode
+      ? 1.28
+      : (targetDist > 8.0 ? 2.15 : (targetDist < 2.8 ? 1.32 : 1.45));
+    const upwardLookLift = isLookingUp ? Math.tan(upAngle) * horizDist : 0;
+    const lookY = baseLookY + upwardLookLift;
+
+    if (player.lockedTarget && player.lockedTarget.hp > 0 && !camState.inspectMode && !isLookingUp) {
       const midLook = player.pos.clone().lerp(player.lockedTarget.group.position, 0.25);
-      camera.lookAt(midLook.x, player.pos.y + 1.25, midLook.z);
+      camera.lookAt(midLook.x, player.pos.y + Math.min(lookY, 1.85), midLook.z);
     } else {
-      const lookY = targetDist < 2.6 ? 1.32 : 1.15;
       camera.lookAt(player.pos.x, player.pos.y + lookY, player.pos.z);
     }
   }

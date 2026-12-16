@@ -161,6 +161,53 @@
       border-color: #ffd54f;
       box-shadow: 0 0 16px rgba(255, 213, 79, 0.75);
     }
+    .skill-slot.locked {
+      border-color: rgba(148, 163, 184, 0.45);
+      filter: grayscale(0.85) brightness(0.62);
+    }
+    .skill-slot.combo-ready {
+      border-color: #fde047;
+      box-shadow: 0 0 22px rgba(253, 224, 71, 0.95), inset 0 0 14px rgba(251, 191, 36, 0.55);
+      animation: comboGlow 0.55s infinite alternate;
+    }
+    @keyframes comboGlow {
+      from { transform: scale(1); }
+      to { transform: scale(1.07); }
+    }
+    .lock-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      background: rgba(4, 9, 22, 0.72);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      pointer-events: none;
+    }
+    .skill-slot.locked .lock-overlay { display: flex; }
+    .lock-overlay .lock-icon { font-size: 20px; line-height: 1; opacity: 0.92; }
+    .lock-overlay .lock-txt { font-size: 9px; font-weight: 800; color: #cbd5e1; letter-spacing: 0.6px; }
+    .combo-badge {
+      position: absolute;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 7;
+      padding: 1px 6px;
+      border-radius: 9px;
+      background: linear-gradient(90deg, #f59e0b, #fde047);
+      color: #1e1304;
+      font-size: 10px;
+      font-weight: 900;
+      letter-spacing: 0.5px;
+      white-space: nowrap;
+      box-shadow: 0 0 10px rgba(253, 224, 71, 0.9);
+      display: none;
+      pointer-events: none;
+    }
+    .skill-slot.combo-ready .combo-badge { display: block; }
     .skill-slot img.skill-img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .skill-slot .skill-key {
       position: absolute;
@@ -499,46 +546,166 @@
       text-shadow: 0 0 18px rgba(92, 225, 230, 0.85);
     }
     .talent-modal-header p { font-size: 13px; color: #ff80b5; letter-spacing: 2px; margin-top: 6px; }
-    #talent-cards-row { display: flex; gap: 20px; max-width: 920px; padding: 0 20px; }
+    #talent-queue-badge {
+      display: none;
+      margin-top: 8px;
+      padding: 4px 14px;
+      border-radius: 14px;
+      background: rgba(251, 191, 36, 0.18);
+      border: 1px solid #fbbf24;
+      color: #fef08a;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 1px;
+    }
+    #talent-cards-row { display: flex; gap: 20px; max-width: 960px; padding: 0 20px; flex-wrap: wrap; justify-content: center; }
     .talent-card {
-      width: 265px;
-      background: linear-gradient(160deg, rgba(14, 34, 76, 0.95), rgba(28, 16, 56, 0.95));
-      border: 1px solid rgba(92, 225, 230, 0.55);
-      border-radius: 10px;
-      padding: 22px 18px;
+      position: relative;
+      width: 278px;
+      background: linear-gradient(160deg, rgba(12, 26, 62, 0.96), rgba(22, 16, 52, 0.96));
+      border: 2px solid rgba(56, 189, 248, 0.75);
+      border-radius: 12px;
+      padding: 24px 18px 18px;
       text-align: center;
       cursor: pointer;
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.72), inset 0 0 18px rgba(56, 189, 248, 0.14);
       transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
     }
+    .talent-card.rarity-gold {
+      background: linear-gradient(160deg, rgba(58, 38, 12, 0.96), rgba(26, 18, 44, 0.96));
+      border-color: #fbbf24;
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.75), 0 0 20px rgba(251, 191, 36, 0.35), inset 0 0 22px rgba(253, 224, 71, 0.16);
+    }
+    .talent-card.rarity-gold .talent-tag {
+      background: rgba(251, 191, 36, 0.22);
+      color: #fde047;
+      border-color: rgba(253, 224, 71, 0.65);
+    }
+    .talent-card.rarity-purple {
+      background: linear-gradient(160deg, rgba(46, 16, 78, 0.96), rgba(18, 16, 52, 0.96));
+      border-color: #c084fc;
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.75), 0 0 18px rgba(192, 132, 252, 0.35), inset 0 0 20px rgba(192, 132, 252, 0.16);
+    }
+    .talent-card.rarity-purple .talent-tag {
+      background: rgba(192, 132, 252, 0.22);
+      color: #e9d5ff;
+      border-color: rgba(216, 180, 254, 0.65);
+    }
+    .talent-card.rarity-blue {
+      background: linear-gradient(160deg, rgba(12, 34, 78, 0.96), rgba(16, 20, 52, 0.96));
+      border-color: #38bdf8;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.72), 0 0 16px rgba(56, 189, 248, 0.3), inset 0 0 18px rgba(56, 189, 248, 0.14);
+    }
     .talent-card:hover {
-      transform: translateY(-8px) scale(1.03);
-      border-color: #ffd54f;
-      box-shadow: 0 12px 32px rgba(92, 225, 230, 0.45), 0 0 18px rgba(255, 213, 79, 0.55);
+      transform: translateY(-9px) scale(1.035);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.8), 0 0 26px rgba(253, 224, 71, 0.65);
+    }
+    .talent-hotkey {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(4, 12, 28, 0.88);
+      border: 1px solid rgba(186, 230, 253, 0.65);
+      color: #fef08a;
+      font-size: 11px;
+      font-weight: 900;
+      font-family: monospace;
     }
     .talent-tag {
       display: inline-block;
       font-size: 10px;
       font-weight: 800;
-      letter-spacing: 1.5px;
+      letter-spacing: 1.2px;
       padding: 3px 10px;
       border-radius: 12px;
       background: rgba(92, 225, 230, 0.18);
-      color: #5ce1e6;
-      border: 1px solid rgba(92, 225, 230, 0.4);
+      color: #7cebff;
+      border: 1px solid rgba(92, 225, 230, 0.45);
       margin-bottom: 12px;
     }
     .talent-icon { font-size: 38px; margin-bottom: 10px; }
     .talent-title { font-size: 17px; font-weight: 800; color: #ffffff; margin-bottom: 8px; }
-    .talent-desc { font-size: 13px; color: #b8dcff; line-height: 1.55; min-height: 42px; margin-bottom: 14px; }
+    .talent-desc { font-size: 12.5px; color: #dbeafe; line-height: 1.55; min-height: 54px; margin-bottom: 14px; }
     .talent-rank {
       font-size: 11px;
       font-weight: 800;
       color: #ffd54f;
       font-family: monospace;
       padding-top: 8px;
-      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      border-top: 1px solid rgba(255, 255, 255, 0.14);
     }
+
+    /* 左上角靈基強化清單懸停／點擊檢視視窗 */
+    #talent-summary-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      cursor: pointer;
+    }
+    #talent-summary-trigger {
+      font-size: 11px;
+      color: #93c5fd;
+      padding: 3px 6px;
+      border-radius: 4px;
+      border: 1px solid rgba(92, 225, 230, 0.35);
+      background: rgba(14, 30, 66, 0.72);
+      transition: all 0.15s;
+    }
+    #talent-summary-trigger:hover {
+      border-color: #fde047;
+      color: #ffffff;
+    }
+    #talent-list-popover {
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      width: 332px;
+      max-height: 360px;
+      overflow-y: auto;
+      background: rgba(7, 16, 38, 0.96);
+      border: 1.5px solid rgba(125, 211, 252, 0.65);
+      border-radius: 10px;
+      padding: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85);
+      display: none;
+      z-index: 60;
+      text-align: left;
+    }
+    #talent-summary-wrap:hover #talent-list-popover,
+    #talent-list-popover.open {
+      display: block;
+    }
+    .tl-head {
+      font-size: 11px;
+      font-weight: 800;
+      color: #fde047;
+      letter-spacing: 1px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+      padding-bottom: 6px;
+      margin-bottom: 8px;
+    }
+    .tl-item {
+      padding: 6px 8px;
+      margin-bottom: 6px;
+      border-radius: 6px;
+      background: rgba(18, 34, 72, 0.72);
+      border-left: 3px solid #38bdf8;
+    }
+    .tl-item.rarity-gold { border-left-color: #fbbf24; background: rgba(62, 42, 16, 0.45); }
+    .tl-item.rarity-purple { border-left-color: #c084fc; background: rgba(50, 20, 78, 0.45); }
+    .tl-item-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 800;
+      color: #f8fafc;
+    }
+    .tl-item-rank { font-family: monospace; color: #fde047; font-size: 11px; }
+    .tl-item-desc { font-size: 11px; color: #bae6fd; margin-top: 2px; line-height: 1.4; }
+    .tl-empty { font-size: 12px; color: #94a3b8; text-align: center; padding: 10px 4px; }
 
     #controls-bar {
       position: fixed;
@@ -908,8 +1075,17 @@
       <button id="btn-cam-inspect" class="hud-btn">[C] 角色特寫</button>
       <button id="btn-free-look" class="hud-btn">[V] 滑鼠自由視角</button>
     </div>
+    <div class="ctrl-row" style="margin-top:5px;">
+      <button id="btn-cycle-theme" class="hud-btn">✦ 切換場景主題 (1/4 廢棄之踵)</button>
+    </div>
     <div class="ctrl-row" style="margin-top:6px; justify-content:space-between; align-items:center;">
-      <span style="font-size:11px; color:#93c5fd;">靈基強化：<b id="talent-count-text" style="color:#fde047;">0 項</b></span>
+      <div id="talent-summary-wrap" title="點擊或懸停檢視已獲得強化">
+        <span id="talent-summary-trigger">靈基強化：<b id="talent-count-text" style="color:#fde047;">0 項</b> ▾</span>
+        <div id="talent-list-popover">
+          <div class="tl-head">SAINT GRAPH // 已獲得強化清單</div>
+          <div id="talent-list-body"><div class="tl-empty">尚未獲得強化（擊敗中級 BOSS 或魔神柱觸發 3 選 1）</div></div>
+        </div>
+      </div>
       <button id="btn-open-audio" class="hud-btn" style="flex:0 0 auto; padding:3px 8px; font-size:11px;">⚙ 音訊</button>
       <button id="btn-reset-save" class="hud-btn danger" style="padding:3px 8px; font-size:11px;">重置存檔</button>
     </div>
@@ -971,7 +1147,8 @@
   <div id="talent-modal">
     <div class="talent-modal-header">
       <h2>SAINT GRAPH ENHANCEMENT // 靈基再臨強化</h2>
-      <p>選擇一項強化天賦以應對更深層的櫻迷宮</p>
+      <p>選擇一項強化天賦（滑鼠點擊或按鍵盤 1 / 2 / 3）</p>
+      <div id="talent-queue-badge">剩餘強化次數：1</div>
     </div>
     <div id="talent-cards-row"></div>
   </div>
@@ -990,22 +1167,26 @@
       <span class="skill-name">魔劍吉賽爾</span>
       <div class="cd-overlay" id="cd-q"></div>
     </div>
-    <div class="skill-slot" id="slot-e">
+    <div class="skill-slot locked" id="slot-e">
       <img class="skill-img" src="./skill_e.png" alt="灼燒臟腑" />
       <span class="skill-key">E</span><span class="skill-cost">50</span>
       <span class="skill-name">灼燒臟腑</span>
+      <div class="combo-badge" id="badge-e-combo">派生!</div>
+      <div class="lock-overlay"><span class="lock-icon">🔒</span><span class="lock-txt">未習得</span></div>
       <div class="cd-overlay" id="cd-e"></div>
     </div>
-    <div class="skill-slot" id="slot-r">
+    <div class="skill-slot locked" id="slot-r">
       <img class="skill-img" src="./skill_r.png" alt="黑天鵝旋轉" />
       <span class="skill-key">R</span><span class="skill-cost">65</span>
       <span class="skill-name">黑天鵝旋轉</span>
+      <div class="lock-overlay"><span class="lock-icon">🔒</span><span class="lock-txt">未習得</span></div>
       <div class="cd-overlay" id="cd-r"></div>
     </div>
-    <div class="skill-slot" id="slot-f">
+    <div class="skill-slot locked" id="slot-f">
       <img class="skill-img" src="./skill_f.png" alt="完全流體" />
       <span class="skill-key">F</span><span class="skill-cost">40</span>
       <span class="skill-name" id="name-f">完全流體</span>
+      <div class="lock-overlay"><span class="lock-icon">🔒</span><span class="lock-txt">未習得</span></div>
       <div class="cd-overlay" id="cd-f"></div>
     </div>
     <div id="np-slot" class="ready">

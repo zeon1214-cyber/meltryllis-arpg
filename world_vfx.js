@@ -1,5 +1,5 @@
 // =========================================================================
-// [MODULE: WORLD & VFX v25] 褐色樹幹獨立樹木 + 障礙物避讓查詢 + 樓梯入口引導座標
+// [MODULE: WORLD & VFX v26] SE.RA.PH 4 階段 360° 遠景天幕 + 外部天空盒優先載入 + 金色蓮池
 // =========================================================================
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -10,9 +10,9 @@ import { CONFIG, FLOOR_THEMES, SoundFX } from './config_audio.js';
 
 export const scene = new THREE.Scene();
 scene.background = new THREE.Color(FLOOR_THEMES[0].bg);
-scene.fog = new THREE.FogExp2(FLOOR_THEMES[0].fog, 0.0115);
+scene.fog = new THREE.FogExp2(FLOOR_THEMES[0].fog, FLOOR_THEMES[0].fogDensity || 0.0088);
 
-export const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 260);
+export const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 520);
 export const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -31,7 +31,8 @@ const bloomPass = new UnrealBloomPass(
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 
-scene.add(new THREE.HemisphereLight(0xf2f8ff, 0x2a457a, 1.32));
+const hemiLight = new THREE.HemisphereLight(0xf2f8ff, 0x2a457a, 1.32);
+scene.add(hemiLight);
 export const dirLight = new THREE.DirectionalLight(0xfffcf8, 1.25);
 dirLight.position.set(12, 28, 16);
 dirLight.castShadow = true;
@@ -728,54 +729,912 @@ function buildDeepSeaBackdrop() {
 buildDeepSeaBackdrop();
 
 // =========================================================================
+// [3B] SE.RA.PH 4 階段 360° 環形遠景天幕（外部 assets/sky/*.jpg 優先 + 程式繪製回退）
+//      以及各主題專屬 3D 遠景裝飾（廢棄立方體山丘／櫻花瓣／中樞光帶／金色蓮池外環）
+// =========================================================================
+// 放大並將 360° 全景天幕垂直中心上抬 +22 單位，讓巨型神像上半身、天守閣頂與大日佛環落於黃金仰視區
+const SKY_DOME_Y_OFFSET = 22;
+const skyDomeGeo = new THREE.SphereGeometry(255, 56, 32);
+skyDomeGeo.scale(-1, 1, 1);
+const skyDomeMat = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  fog: false,
+  depthWrite: false
+});
+const skyDomeMesh = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+skyDomeMesh.renderOrder = -10;
+skyDomeMesh.frustumCulled = false;
+skyDomeMesh.position.set(0, SKY_DOME_Y_OFFSET, 0);
+scene.add(skyDomeMesh);
+
+// =========================================================================
+// [3C] 實體不透明地面下層基底遮罩（depthWrite = true，徹底杜絕俯視穿透見底穿幫）
+// =========================================================================
+const underFloorTexCache = new Map();
+function createUnderFloorBaseTexture(themeId) {
+  if (underFloorTexCache.has(themeId)) return underFloorTexCache.get(themeId);
+
+  const s = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = s;
+  canvas.height = s;
+  const ctx = canvas.getContext('2d');
+
+  if (themeId === 'heel') {
+    // Theme 1：深藍海床岩石與數據微粒基底
+    ctx.fillStyle = '#041229';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 65; i++) {
+      const rx = (i * 97) % s;
+      const ry = (i * 151) % s;
+      const rr = 26 + (i % 5) * 18;
+      const g = ctx.createRadialGradient(rx, ry, 4, rx, ry, rr);
+      g.addColorStop(0, i % 2 === 0 ? 'rgba(18, 56, 112, 0.72)' : 'rgba(8, 28, 62, 0.85)');
+      g.addColorStop(1, 'rgba(4, 18, 41, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(rx, ry, rr, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < s; i += 64) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, s); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(s, i); ctx.stroke();
+    }
+    for (let p = 0; p < 160; p++) {
+      const px = (p * 173) % s;
+      const py = (p * 109) % s;
+      ctx.fillStyle = p % 3 === 0 ? 'rgba(125, 211, 252, 0.55)' : 'rgba(56, 189, 248, 0.35)';
+      ctx.fillRect(px, py, 3, 3);
+    }
+  } else if (themeId === 'castle') {
+    // Theme 2：暗紅木質與深色夜水波平台基底
+    ctx.fillStyle = '#180914';
+    ctx.fillRect(0, 0, s, s);
+    // 暗紅漆木板紋理與深夜水波反光
+    for (let y = 0; y < s; y += 32) {
+      ctx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(48, 16, 30, 0.82)' : 'rgba(26, 14, 34, 0.86)';
+      ctx.fillRect(0, y, s, 30);
+      ctx.fillStyle = 'rgba(12, 26, 56, 0.45)';
+      ctx.fillRect(0, y + 30, s, 2);
+    }
+    ctx.strokeStyle = 'rgba(103, 232, 249, 0.18)';
+    ctx.lineWidth = 2;
+    for (let w = 0; w < 14; w++) {
+      const wy = (w * 37) % s;
+      ctx.beginPath();
+      for (let x = 0; x <= s; x += 16) {
+        const dy = Math.sin((x / s) * Math.PI * 4 + w) * 6;
+        if (x === 0) ctx.moveTo(x, wy + dy);
+        else ctx.lineTo(x, wy + dy);
+      }
+      ctx.stroke();
+    }
+  } else if (themeId === 'body') {
+    // Theme 3：深邃藍紫電子數據雲霧底層
+    ctx.fillStyle = '#0c1232';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 48; i++) {
+      const cx = (i * 113) % s;
+      const cy = (i * 179) % s;
+      const cr = 44 + (i % 4) * 26;
+      const g = ctx.createRadialGradient(cx, cy, 6, cx, cy, cr);
+      g.addColorStop(0, i % 2 === 0 ? 'rgba(79, 70, 229, 0.34)' : 'rgba(56, 189, 248, 0.28)');
+      g.addColorStop(1, 'rgba(12, 18, 50, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(165, 243, 252, 0.22)';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < s; i += 64) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, s); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(s, i); ctx.stroke();
+    }
+  } else {
+    // Theme 4：不透明金色雲海、蓮池水面與金色數據基底
+    ctx.fillStyle = '#5c3307';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 56; i++) {
+      const cx = (i * 127) % s;
+      const cy = (i * 83) % s;
+      const cr = 36 + (i % 5) * 20;
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, cr);
+      g.addColorStop(0, i % 2 === 0 ? 'rgba(253, 224, 71, 0.48)' : 'rgba(217, 119, 6, 0.55)');
+      g.addColorStop(1, 'rgba(92, 51, 7, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.28)';
+    ctx.lineWidth = 2;
+    for (let w = 0; w < 12; w++) {
+      const wy = (w * 43) % s;
+      ctx.beginPath();
+      for (let x = 0; x <= s; x += 16) {
+        const dy = Math.sin((x / s) * Math.PI * 4 + w) * 5;
+        if (x === 0) ctx.moveTo(x, wy + dy);
+        else ctx.lineTo(x, wy + dy);
+      }
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.24)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < s; i += 64) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, s); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(s, i); ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.needsUpdate = true;
+  underFloorTexCache.set(themeId, tex);
+  return tex;
+}
+
+// 改為每個獨立生成的房間平台各自附帶貼合長寬與 Y 軸高度的不透明底板，避免爬升樓梯時高度錯位穿幫
+const underFloorMat = new THREE.MeshStandardMaterial({
+  map: createUnderFloorBaseTexture('heel'),
+  color: 0xffffff,
+  transparent: false,
+  opacity: 1.0,
+  depthWrite: true,
+  roughness: 0.72,
+  metalness: 0.12,
+  emissive: new THREE.Color(0x09244f),
+  emissiveIntensity: 0.45
+});
+const roomFloorPlatesGroup = new THREE.Group();
+scene.add(roomFloorPlatesGroup);
+
+const skyTexLoader = new THREE.TextureLoader();
+const proceduralSkyCache = new Map();
+const externalSkyCache = new Map();
+const externalSkyTried = new Set();
+
+function createSeraphSkyPanoramaTexture(themeId) {
+  if (proceduralSkyCache.has(themeId)) return proceduralSkyCache.get(themeId);
+
+  const w = 2048;
+  const h = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const horizonY = h * 0.52;
+
+  if (themeId === 'heel') {
+    // [Theme 1｜廢棄之踵 Bottom Heel] 深海暗藍穹頂 + 海面穿透光束 + 遠方弧形數據網格 + 發光青藍立方體山丘
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+    bgGrad.addColorStop(0.00, '#072a5e');
+    bgGrad.addColorStop(0.18, '#051c42');
+    bgGrad.addColorStop(0.48, '#04122b');
+    bgGrad.addColorStop(0.62, '#030d21');
+    bgGrad.addColorStop(1.00, '#010712');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 頂部海面波紋光暈與穿透光束（God Rays）
+    const surfaceGlow = ctx.createRadialGradient(w * 0.5, 0, 20, w * 0.5, 0, w * 0.48);
+    surfaceGlow.addColorStop(0.0, 'rgba(125, 211, 252, 0.55)');
+    surfaceGlow.addColorStop(0.45, 'rgba(56, 189, 248, 0.22)');
+    surfaceGlow.addColorStop(1.0, 'rgba(5, 24, 54, 0)');
+    ctx.fillStyle = surfaceGlow;
+    ctx.fillRect(0, 0, w, h * 0.45);
+
+    ctx.save();
+    for (let i = 0; i < 24; i++) {
+      const rx = (i / 24) * w + (Math.sin(i * 4.3) * 35);
+      const rw = 26 + (i % 5) * 18;
+      const tilt = -110 + (i % 7) * 34;
+      const rayGrad = ctx.createLinearGradient(rx, 0, rx + tilt, horizonY + 90);
+      rayGrad.addColorStop(0.0, 'rgba(147, 233, 255, 0.26)');
+      rayGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.09)');
+      rayGrad.addColorStop(1.0, 'rgba(14, 116, 144, 0)');
+      ctx.fillStyle = rayGrad;
+      ctx.beginPath();
+      ctx.moveTo(rx - rw * 0.4, 0);
+      ctx.lineTo(rx + rw * 0.4, 0);
+      ctx.lineTo(rx + tilt + rw * 1.9, horizonY + 90);
+      ctx.lineTo(rx + tilt - rw * 0.9, horizonY + 90);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 遠方弧形藍色數據網格
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.lineWidth = 1.6;
+    for (let y = 90; y <= horizonY + 140; y += 44) {
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 32) {
+        const arcOff = Math.sin((x / w) * Math.PI * 4) * 16;
+        if (x === 0) ctx.moveTo(x, y + arcOff);
+        else ctx.lineTo(x, y + arcOff);
+      }
+      ctx.stroke();
+    }
+    for (let x = 0; x < w; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 70);
+      ctx.quadraticCurveTo(x + Math.sin(x * 0.01) * 40, horizonY * 0.65, x, horizonY + 120);
+      ctx.stroke();
+    }
+
+    // 360° 堆疊發光的青藍色立方體廢棄物山丘
+    for (let layer = 0; layer < 3; layer++) {
+      const baseY = horizonY + 25 + layer * 28;
+      const cubeCount = 65 - layer * 10;
+      for (let i = 0; i < cubeCount; i++) {
+        const cx = ((i * 97 + layer * 313) % w);
+        const hillH = 42 + Math.abs(Math.sin((cx / w) * Math.PI * 6 + layer * 1.4)) * (135 - layer * 28);
+        const cw = 26 + ((i * 17) % 34);
+        const ch = 22 + ((i * 29) % 38);
+        const stackN = Math.max(1, Math.floor(hillH / (ch * 0.72)));
+        for (let s = 0; s < stackN; s++) {
+          const bx = cx + Math.sin(s * 2.1 + i) * 14;
+          const by = baseY - s * (ch * 0.75) - ch;
+          const glow = layer === 2 ? 0.85 : (layer === 1 ? 0.55 : 0.34);
+          ctx.fillStyle = `rgba(${10 + layer * 8}, ${48 + layer * 26}, ${96 + layer * 36}, ${0.58 + layer * 0.14})`;
+          ctx.fillRect(bx, by, cw, ch);
+          ctx.strokeStyle = `rgba(103, 232, 249, ${glow})`;
+          ctx.lineWidth = layer === 2 ? 2.2 : 1.3;
+          ctx.strokeRect(bx, by, cw, ch);
+          if ((i + s) % 3 === 0) {
+            ctx.fillStyle = `rgba(56, 189, 248, ${0.22 + glow * 0.25})`;
+            ctx.fillRect(bx + 4, by + 4, cw - 8, 5);
+          }
+        }
+      }
+    }
+
+    // 地平線深海冷霧與上升氣泡光點
+    const fogBand = ctx.createLinearGradient(0, horizonY - 60, 0, horizonY + 140);
+    fogBand.addColorStop(0.0, 'rgba(6, 26, 62, 0)');
+    fogBand.addColorStop(0.5, 'rgba(14, 90, 165, 0.35)');
+    fogBand.addColorStop(1.0, 'rgba(3, 14, 34, 0.88)');
+    ctx.fillStyle = fogBand;
+    ctx.fillRect(0, horizonY - 60, w, 200);
+
+    for (let b = 0; b < 140; b++) {
+      const bx = (b * 173.7) % w;
+      const by = (b * 89.3) % (h * 0.72);
+      const r = 1.5 + (b % 5) * 1.4;
+      ctx.fillStyle = 'rgba(165, 243, 252, 0.55)';
+      ctx.beginPath();
+      ctx.arc(bx, by, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+  } else if (themeId === 'castle') {
+    // [Theme 2｜和風電腦都市] 深藍海底夜空 + 日式天守閣剪影 + 霓虹摩天輪 + 遠方青白發光女性身軀剪影 + 櫻花瓣
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+    bgGrad.addColorStop(0.00, '#040d24');
+    bgGrad.addColorStop(0.32, '#091f4d');
+    bgGrad.addColorStop(0.54, '#0f3972');
+    bgGrad.addColorStop(0.70, '#081e44');
+    bgGrad.addColorStop(1.00, '#030b1f');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 細緻電腦星點與斜向水光
+    for (let i = 0; i < 240; i++) {
+      const sx = (i * 211.3) % w;
+      const sy = (i * 97.1) % (horizonY - 20);
+      ctx.fillStyle = i % 4 === 0 ? 'rgba(255, 160, 220, 0.72)' : 'rgba(165, 243, 252, 0.68)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.2 + (i % 3) * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 遠方地平線浮現半透明青白發光女性身軀剪影（SE.RA.PH 巨神像）
+    const figX = w * 0.50;
+    const figHalo = ctx.createRadialGradient(figX, horizonY - 90, 20, figX, horizonY - 90, 320);
+    figHalo.addColorStop(0.0, 'rgba(224, 249, 255, 0.65)');
+    figHalo.addColorStop(0.45, 'rgba(56, 189, 248, 0.28)');
+    figHalo.addColorStop(1.0, 'rgba(14, 52, 108, 0)');
+    ctx.fillStyle = figHalo;
+    ctx.beginPath();
+    ctx.arc(figX, horizonY - 90, 320, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(210, 247, 255, 0.34)';
+    ctx.strokeStyle = 'rgba(224, 252, 255, 0.72)';
+    ctx.lineWidth = 3;
+    // 頭頸
+    ctx.beginPath();
+    ctx.ellipse(figX, horizonY - 255, 26, 32, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    // 優雅雙肩、腰身與延展雙臂剪影
+    ctx.beginPath();
+    ctx.moveTo(figX - 18, horizonY - 224);
+    ctx.bezierCurveTo(figX - 95, horizonY - 205, figX - 185, horizonY - 120, figX - 240, horizonY + 30);
+    ctx.lineTo(figX - 145, horizonY + 30);
+    ctx.bezierCurveTo(figX - 98, horizonY - 68, figX - 65, horizonY - 115, figX - 52, horizonY - 132);
+    ctx.bezierCurveTo(figX - 60, horizonY - 60, figX - 92, horizonY - 5, figX - 115, horizonY + 45);
+    ctx.lineTo(figX + 115, horizonY + 45);
+    ctx.bezierCurveTo(figX + 92, horizonY - 5, figX + 60, horizonY - 60, figX + 52, horizonY - 132);
+    ctx.bezierCurveTo(figX + 65, horizonY - 115, figX + 98, horizonY - 68, figX + 145, horizonY + 30);
+    ctx.lineTo(figX + 240, horizonY + 30);
+    ctx.bezierCurveTo(figX + 185, horizonY - 120, figX + 95, horizonY - 205, figX + 18, horizonY - 224);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    // 巨大霓虹摩天輪剪影（於多處遠景出現）
+    [w * 0.24, w * 0.78].forEach((wx, wi) => {
+      const wy = horizonY - (wi === 0 ? 115 : 90);
+      const wr = wi === 0 ? 118 : 88;
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(wx, wy, wr, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(244, 114, 182, 0.72)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(wx, wy, wr * 0.72, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.42)';
+      ctx.lineWidth = 1.6;
+      for (let s = 0; s < 16; s++) {
+        const a = (s / 16) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(wx + Math.cos(a) * wr, wy + Math.sin(a) * wr);
+        ctx.stroke();
+        ctx.fillStyle = s % 2 === 0 ? '#fde047' : '#67e8f9';
+        ctx.fillRect(wx + Math.cos(a) * wr - 4, wy + Math.sin(a) * wr - 4, 8, 8);
+      }
+      // 支架
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(wx, wy); ctx.lineTo(wx - wr * 0.48, horizonY + 55);
+      ctx.moveTo(wx, wy); ctx.lineTo(wx + wr * 0.48, horizonY + 55);
+      ctx.stroke();
+    });
+
+    // 日式天守閣剪影與亮青窗燈（環繞 360°）
+    for (let c = 0; c < 11; c++) {
+      const cx = (c / 11) * w + 40;
+      if (Math.abs(cx - figX) < 165) continue;
+      const tiers = 3 + (c % 2);
+      let curY = horizonY + 38;
+      let curW = 105 + (c % 3) * 28;
+      for (let t = 0; t < tiers; t++) {
+        const th = 32 - t * 3;
+        ctx.fillStyle = '#071a3d';
+        ctx.fillRect(cx - curW * 0.42, curY - th, curW * 0.84, th);
+        // 窗戶霓虹光
+        ctx.fillStyle = t % 2 === 0 ? 'rgba(125, 249, 255, 0.85)' : 'rgba(253, 224, 71, 0.80)';
+        for (let wx = -curW * 0.30; wx <= curW * 0.30; wx += 14) {
+          ctx.fillRect(cx + wx - 3, curY - th + 10, 6, 10);
+        }
+        // 翹角屋簷
+        ctx.fillStyle = '#0c2c66';
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(cx - curW * 0.64, curY - th + 3);
+        ctx.quadraticCurveTo(cx - curW * 0.45, curY - th - 6, cx - curW * 0.34, curY - th - 15);
+        ctx.lineTo(cx + curW * 0.34, curY - th - 15);
+        ctx.quadraticCurveTo(cx + curW * 0.45, curY - th - 6, cx + curW * 0.64, curY - th + 3);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        curY -= (th + 12);
+        curW *= 0.72;
+      }
+    }
+
+    // 飄落粉櫻花瓣光點
+    for (let p = 0; p < 120; p++) {
+      const px = (p * 197.3) % w;
+      const py = 80 + ((p * 73.9) % (horizonY + 60));
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(p * 0.7);
+      ctx.fillStyle = 'rgba(255, 168, 214, 0.82)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 5.5, 2.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+  } else if (themeId === 'body') {
+    // [Theme 3｜中樞軀幹領域] 巨型青白發光女性身軀環繞空間 + 流動光帶 + 銀白冰藍電腦格線
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+    bgGrad.addColorStop(0.00, '#091b3a');
+    bgGrad.addColorStop(0.28, '#173d70');
+    bgGrad.addColorStop(0.50, '#59a6e0');
+    bgGrad.addColorStop(0.64, '#1b477d');
+    bgGrad.addColorStop(1.00, '#07152e');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 環繞全景的巨型青白發光女性身軀光影（雙側面與正前方宏大身軀輪廓）
+    [w * 0.25, w * 0.75].forEach((cx, idx) => {
+      const torsoGlow = ctx.createRadialGradient(cx, horizonY - 50, 30, cx, horizonY - 50, 420);
+      torsoGlow.addColorStop(0.0, 'rgba(240, 250, 255, 0.72)');
+      torsoGlow.addColorStop(0.45, 'rgba(125, 211, 252, 0.34)');
+      torsoGlow.addColorStop(1.0, 'rgba(15, 42, 84, 0)');
+      ctx.fillStyle = torsoGlow;
+      ctx.beginPath();
+      ctx.arc(cx, horizonY - 50, 420, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(240, 252, 255, 0.78)';
+      ctx.fillStyle = 'rgba(219, 244, 255, 0.28)';
+      ctx.lineWidth = 4;
+      // 鎖骨、胸腹與修長腰臀剪影（巨神體內電腦空間）
+      ctx.beginPath();
+      ctx.moveTo(cx - 260, horizonY - 340);
+      ctx.bezierCurveTo(cx - 170, horizonY - 210, cx - 125, horizonY - 120, cx - 108, horizonY - 20);
+      ctx.bezierCurveTo(cx - 145, horizonY + 80, cx - 220, horizonY + 180, cx - 260, horizonY + 300);
+      ctx.lineTo(cx + 260, horizonY + 300);
+      ctx.bezierCurveTo(cx + 220, horizonY + 180, cx + 145, horizonY + 80, cx + 108, horizonY - 20);
+      ctx.bezierCurveTo(cx + 125, horizonY - 120, cx + 170, horizonY - 210, cx + 260, horizonY - 340);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+
+      // 內部電腦光脈線條
+      ctx.strokeStyle = idx === 0 ? 'rgba(186, 230, 253, 0.65)' : 'rgba(248, 250, 252, 0.65)';
+      ctx.lineWidth = 2;
+      for (let r = -3; r <= 3; r++) {
+        ctx.beginPath();
+        ctx.moveTo(cx + r * 36, horizonY - 310);
+        ctx.bezierCurveTo(cx + r * 22, horizonY - 80, cx + r * 42, horizonY + 60, cx + r * 58, horizonY + 280);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+
+    // 橫貫 360° 的銀白與冰藍流動光帶
+    for (let rib = 0; rib < 10; rib++) {
+      const baseY = 170 + rib * 68;
+      const amp = 32 + (rib % 3) * 22;
+      const ribGrad = ctx.createLinearGradient(0, baseY - amp, 0, baseY + amp);
+      ribGrad.addColorStop(0.0, 'rgba(248, 250, 252, 0)');
+      ribGrad.addColorStop(0.5, rib % 2 === 0 ? 'rgba(224, 247, 255, 0.52)' : 'rgba(125, 211, 252, 0.44)');
+      ribGrad.addColorStop(1.0, 'rgba(56, 189, 248, 0)');
+      ctx.strokeStyle = ribGrad;
+      ctx.lineWidth = 10 + (rib % 3) * 8;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 24) {
+        const y = baseY + Math.sin((x / w) * Math.PI * 4 + rib * 0.9) * amp;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // 細緻六角電腦網格
+    ctx.strokeStyle = 'rgba(240, 249, 255, 0.16)';
+    ctx.lineWidth = 1.2;
+    for (let y = 80; y < h - 80; y += 52) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+    for (let x = 0; x < w; x += 80) {
+      ctx.beginPath(); ctx.moveTo(x, 60); ctx.lineTo(x, h - 60); ctx.stroke();
+    }
+
+  } else {
+    // [Theme 4｜魔性菩薩・金色蓮花天國] 萬丈金光放射狀天空盒 + 祥雲 + 懸浮魔性菩薩巨大剪影 + 石柱剪影
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+    bgGrad.addColorStop(0.00, '#fff7cc');
+    bgGrad.addColorStop(0.24, '#facc15');
+    bgGrad.addColorStop(0.50, '#f59e0b');
+    bgGrad.addColorStop(0.68, '#b45309');
+    bgGrad.addColorStop(1.00, '#451a03');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 萬丈金光放射狀光束（以中央魔性菩薩為光源）
+    const sunX = w * 0.5;
+    const sunY = horizonY - 125;
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, 20, sunX, sunY, 720);
+    sunGlow.addColorStop(0.0, 'rgba(255, 255, 245, 0.98)');
+    sunGlow.addColorStop(0.28, 'rgba(254, 240, 138, 0.75)');
+    sunGlow.addColorStop(0.65, 'rgba(245, 158, 11, 0.25)');
+    sunGlow.addColorStop(1.0, 'rgba(180, 83, 9, 0)');
+    ctx.fillStyle = sunGlow;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.save();
+    const rayCount = 48;
+    for (let i = 0; i < rayCount; i++) {
+      const a0 = (i / rayCount) * Math.PI * 2;
+      const a1 = a0 + (Math.PI / rayCount) * 0.65;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 251, 214, 0.34)' : 'rgba(253, 224, 71, 0.18)';
+      ctx.beginPath();
+      ctx.moveTo(sunX, sunY);
+      ctx.lineTo(sunX + Math.cos(a0) * 1400, sunY + Math.sin(a0) * 1400);
+      ctx.lineTo(sunX + Math.cos(a1) * 1400, sunY + Math.sin(a1) * 1400);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 層疊金色祥雲
+    for (let c = 0; c < 34; c++) {
+      const cx = (c * 149 + 60) % w;
+      const cy = 110 + (c % 6) * 62;
+      const cw = 90 + (c % 4) * 45;
+      const ch = 22 + (c % 3) * 12;
+      const cloudGrad = ctx.createLinearGradient(cx, cy - ch, cx, cy + ch);
+      cloudGrad.addColorStop(0.0, 'rgba(255, 253, 232, 0.72)');
+      cloudGrad.addColorStop(1.0, 'rgba(245, 158, 11, 0.12)');
+      ctx.fillStyle = cloudGrad;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, cw, ch, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx - cw * 0.45, cy + 6, cw * 0.55, ch * 0.72, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + cw * 0.45, cy + 6, cw * 0.55, ch * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 遠方石柱剪影（環繞聖殿外圈）
+    for (let p = 0; p < 18; p++) {
+      const px = (p / 18) * w;
+      if (Math.abs(px - sunX) < 230) continue;
+      const pw = 24 + (p % 3) * 10;
+      const ph = 155 + (p % 4) * 45;
+      ctx.fillStyle = 'rgba(120, 53, 15, 0.62)';
+      ctx.fillRect(px - pw * 0.5, horizonY + 45 - ph, pw, ph);
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.58)';
+      ctx.fillRect(px - pw * 0.68, horizonY + 45 - ph - 8, pw * 1.36, 10);
+      ctx.fillRect(px - pw * 0.42, horizonY + 45 - ph, 4, ph);
+    }
+
+    // 遠方中央懸浮發光的「魔性菩薩」巨大剪影與多層佛光背環
+    ctx.save();
+    [225, 178, 128].forEach((r, idx) => {
+      ctx.strokeStyle = idx === 0 ? 'rgba(255, 251, 220, 0.85)' : 'rgba(253, 224, 71, 0.75)';
+      ctx.lineWidth = idx === 0 ? 5 : 3;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, r, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+    // 菩薩雙角頭冠、頭部、多臂蓮華印與坐蓮剪影
+    ctx.fillStyle = 'rgba(255, 252, 232, 0.90)';
+    ctx.strokeStyle = 'rgba(217, 119, 6, 0.75)';
+    ctx.lineWidth = 3;
+    // 魔性雙角冠飾
+    ctx.beginPath();
+    ctx.moveTo(sunX - 18, sunY - 122);
+    ctx.quadraticCurveTo(sunX - 78, sunY - 188, sunX - 38, sunY - 216);
+    ctx.quadraticCurveTo(sunX - 40, sunY - 165, sunX - 6, sunY - 135);
+    ctx.moveTo(sunX + 18, sunY - 122);
+    ctx.quadraticCurveTo(sunX + 78, sunY - 188, sunX + 38, sunY - 216);
+    ctx.quadraticCurveTo(sunX + 40, sunY - 165, sunX + 6, sunY - 135);
+    ctx.fill(); ctx.stroke();
+    // 頭與身軀
+    ctx.beginPath();
+    ctx.ellipse(sunX, sunY - 102, 26, 32, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(sunX - 16, sunY - 72);
+    ctx.bezierCurveTo(sunX - 78, sunY - 52, sunX - 165, sunY - 10, sunX - 210, sunY - 58);
+    ctx.bezierCurveTo(sunX - 145, sunY + 18, sunX - 75, sunY + 12, sunX - 46, sunY + 22);
+    ctx.bezierCurveTo(sunX - 70, sunY + 75, sunX - 120, sunY + 112, sunX - 150, sunY + 145);
+    ctx.lineTo(sunX + 150, sunY + 145);
+    ctx.bezierCurveTo(sunX + 120, sunY + 112, sunX + 70, sunY + 75, sunX + 46, sunY + 22);
+    ctx.bezierCurveTo(sunX + 75, sunY + 12, sunX + 145, sunY + 18, sunX + 210, sunY - 58);
+    ctx.bezierCurveTo(sunX + 165, sunY - 10, sunX + 78, sunY - 52, sunX + 16, sunY - 72);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // 腳下巨大粉金蓮座
+    for (let lp = -4; lp <= 4; lp++) {
+      const lx = sunX + lp * 36;
+      const ly = sunY + 158 - Math.abs(lp) * 4;
+      ctx.fillStyle = lp % 2 === 0 ? 'rgba(249, 168, 212, 0.85)' : 'rgba(253, 224, 71, 0.82)';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, 36, 18, lp * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 地平線暖粉蓮霞光帶
+    const lotusMist = ctx.createLinearGradient(0, horizonY - 25, 0, horizonY + 120);
+    lotusMist.addColorStop(0.0, 'rgba(244, 114, 182, 0)');
+    lotusMist.addColorStop(0.45, 'rgba(251, 207, 232, 0.35)');
+    lotusMist.addColorStop(1.0, 'rgba(120, 53, 15, 0.65)');
+    ctx.fillStyle = lotusMist;
+    ctx.fillRect(0, horizonY - 25, w, 145);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  proceduralSkyCache.set(themeId, tex);
+  return tex;
+}
+
+// Theme 1 專屬 3D 遠景：發光青藍立方體廢棄山丘與深海光柱
+const heelPropsGroup = new THREE.Group();
+scene.add(heelPropsGroup);
+function buildHeel3DProps() {
+  const cubeGeo = new THREE.BoxGeometry(1, 1, 1);
+  const edgesGeo = new THREE.EdgesGeometry(cubeGeo);
+  const bodyMat = new THREE.MeshBasicMaterial({
+    color: 0x0c3d7a,
+    transparent: true,
+    opacity: 0.58
+  });
+  const edgeMat = new THREE.LineBasicMaterial({ color: 0x38bdf8 });
+
+  for (let i = 0; i < 42; i++) {
+    const ang = (i / 42) * Math.PI * 2;
+    const dist = 74 + (i % 4) * 10;
+    const stack = 1 + (i % 4);
+    for (let s = 0; s < stack; s++) {
+      const sz = 4.8 + ((i * 7 + s * 3) % 5) * 1.4;
+      const box = new THREE.Mesh(cubeGeo, bodyMat);
+      box.scale.set(sz, sz, sz);
+      box.position.set(
+        Math.cos(ang) * dist + Math.sin(s * 2 + i) * 3,
+        -6 + s * (sz * 0.85) + sz * 0.5,
+        Math.sin(ang) * dist + Math.cos(s * 2 + i) * 3
+      );
+      box.rotation.set((s % 2) * 0.14, ang + s * 0.4, 0);
+      const wire = new THREE.LineSegments(edgesGeo, edgeMat);
+      box.add(wire);
+      heelPropsGroup.add(box);
+    }
+  }
+  const rayMat = new THREE.MeshBasicMaterial({
+    color: 0x7dd3fc,
+    transparent: true,
+    opacity: 0.11,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  for (let r = 0; r < 10; r++) {
+    const ang = (r / 10) * Math.PI * 2;
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 6.2, 68, 8, 1, true), rayMat);
+    cone.position.set(Math.cos(ang) * 62, 26, Math.sin(ang) * 62);
+    cone.rotation.z = (r % 2 === 0 ? 1 : -1) * 0.18;
+    heelPropsGroup.add(cone);
+  }
+}
+buildHeel3DProps();
+
+// Theme 2 & Theme 4 共用漂浮花瓣粒子（Theme 2 粉櫻花瓣 / Theme 4 金粉蓮瓣）
+const petalCount = 180;
+const petalGeo = new THREE.BufferGeometry();
+const petalPos = new Float32Array(petalCount * 3);
+const petalSpeeds = new Float32Array(petalCount);
+for (let i = 0; i < petalCount; i++) {
+  petalPos[i * 3] = (Math.random() - 0.5) * 76;
+  petalPos[i * 3 + 1] = Math.random() * 24;
+  petalPos[i * 3 + 2] = (Math.random() - 0.5) * 76;
+  petalSpeeds[i] = 1.4 + Math.random() * 1.9;
+}
+petalGeo.setAttribute('position', new THREE.BufferAttribute(petalPos, 3));
+const sakuraPetalMat = new THREE.PointsMaterial({
+  color: 0xffa8d6,
+  size: 0.48,
+  transparent: true,
+  opacity: 0.88,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending
+});
+const sakuraPetalField = new THREE.Points(petalGeo, sakuraPetalMat);
+sakuraPetalField.visible = false;
+scene.add(sakuraPetalField);
+
+// Theme 3 專屬 3D 遠景：中樞軀幹領域的銀白與冰藍流動光帶
+const coreTorsoPropsGroup = new THREE.Group();
+coreTorsoPropsGroup.visible = false;
+scene.add(coreTorsoPropsGroup);
+const coreOrbitRings = [];
+function buildCoreTorso3DProps() {
+  for (let i = 0; i < 4; i++) {
+    const r = 64 + i * 11;
+    const torus = new THREE.Mesh(
+      new THREE.TorusGeometry(r, 0.35 + (i % 2) * 0.2, 8, 72),
+      new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xe0f2fe : 0x7dd3fc,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    torus.position.y = 10 + i * 7;
+    torus.rotation.x = Math.PI * 0.5 + (i % 2 === 0 ? 0.14 : -0.18);
+    torus.rotation.y = i * 0.6;
+    coreTorsoPropsGroup.add(torus);
+    coreOrbitRings.push({ mesh: torus, speed: (i % 2 === 0 ? 1 : -1) * (0.14 + i * 0.04) });
+  }
+}
+buildCoreTorso3DProps();
+
+// Theme 4 專屬 3D 裝飾：戰場外圍發光粉紅蓮花與碧綠蓮葉環
+const lotusPerimeterGroup = new THREE.Group();
+lotusPerimeterGroup.visible = false;
+scene.add(lotusPerimeterGroup);
+const lotusBlossoms = [];
+function buildGoldenLotusPerimeter() {
+  const leafMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x047857,
+    emissiveIntensity: 0.42,
+    roughness: 0.38,
+    side: THREE.DoubleSide
+  });
+  const petalOuterMat = new THREE.MeshStandardMaterial({
+    color: 0xf472b6,
+    emissive: 0xdb2777,
+    emissiveIntensity: 0.68,
+    roughness: 0.25,
+    side: THREE.DoubleSide
+  });
+  const petalInnerMat = new THREE.MeshStandardMaterial({
+    color: 0xfbcfe8,
+    emissive: 0xf472b6,
+    emissiveIntensity: 0.85,
+    roughness: 0.2,
+    side: THREE.DoubleSide
+  });
+  const coreGoldMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+  const leafGeo = new THREE.CircleGeometry(1, 18, 0.18, Math.PI * 1.88);
+  leafGeo.rotateX(-Math.PI / 2);
+  const petalGeoShape = new THREE.ConeGeometry(0.42, 1.35, 5);
+  petalGeoShape.translate(0, 0.65, 0);
+  const coreGeo = new THREE.SphereGeometry(0.36, 10, 8);
+
+  function createLotusCluster(scale = 1.0) {
+    const g = new THREE.Group();
+    // 碧綠蓮葉（主葉＋副葉）
+    const pad1 = new THREE.Mesh(leafGeo, leafMat);
+    pad1.scale.setScalar(2.6 * scale);
+    pad1.position.y = 0.06;
+    pad1.rotation.y = Math.random() * Math.PI * 2;
+    g.add(pad1);
+
+    const pad2 = new THREE.Mesh(leafGeo, leafMat);
+    pad2.scale.setScalar(1.75 * scale);
+    pad2.position.set(1.65 * scale, 0.03, 1.25 * scale);
+    pad2.rotation.y = Math.random() * Math.PI * 2;
+    g.add(pad2);
+
+    // 3 層綻放發光粉紅蓮瓣
+    const flower = new THREE.Group();
+    flower.position.y = 0.15;
+    const tiers = [
+      { count: 8, tilt: 1.08, s: 1.12 * scale, mat: petalOuterMat },
+      { count: 7, tilt: 0.72, s: 0.90 * scale, mat: petalInnerMat },
+      { count: 5, tilt: 0.38, s: 0.66 * scale, mat: petalInnerMat }
+    ];
+    tiers.forEach((tier, ti) => {
+      for (let k = 0; k < tier.count; k++) {
+        const ang = (k / tier.count) * Math.PI * 2 + ti * 0.4;
+        const pHolder = new THREE.Group();
+        pHolder.rotation.y = ang;
+        const pMesh = new THREE.Mesh(petalGeoShape, tier.mat);
+        pMesh.scale.set(tier.s, tier.s * 1.15, tier.s * 0.45);
+        pMesh.rotation.x = tier.tilt;
+        pHolder.add(pMesh);
+        flower.add(pHolder);
+      }
+    });
+    const core = new THREE.Mesh(coreGeo, coreGoldMat);
+    core.scale.setScalar(scale);
+    core.position.y = 0.35 * scale;
+    flower.add(core);
+    g.add(flower);
+    return { group: g, flower, baseY: 0, phase: Math.random() * Math.PI * 2 };
+  }
+
+  // 沿著標準 13x13 平台（半寬 52 單位）外圍 4 邊放置 28 朵發光蓮花與蓮葉，外加 4 個角落巨型主蓮
+  const edgeOffset = 54.0;
+  const steps = [-44, -29, -14, 0, 14, 29, 44];
+  const placements = [];
+  steps.forEach(s => {
+    placements.push({ x: s, z: -edgeOffset, sc: 1.25 + (Math.abs(s) % 3) * 0.18 });
+    placements.push({ x: s, z: edgeOffset, sc: 1.25 + (Math.abs(s) % 3) * 0.18 });
+    placements.push({ x: -edgeOffset, z: s, sc: 1.25 + (Math.abs(s) % 3) * 0.18 });
+    placements.push({ x: edgeOffset, z: s, sc: 1.25 + (Math.abs(s) % 3) * 0.18 });
+  });
+  [[-55, -55], [55, -55], [-55, 55], [55, 55]].forEach(([cx, cz]) => {
+    placements.push({ x: cx, z: cz, sc: 2.15 });
+  });
+
+  placements.forEach(p => {
+    const c = createLotusCluster(p.sc);
+    c.group.position.set(p.x, -0.15, p.z);
+    c.baseY = -0.15;
+    lotusPerimeterGroup.add(c.group);
+    lotusBlossoms.push(c);
+  });
+}
+buildGoldenLotusPerimeter();
+
+// =========================================================================
 // [4] 動態樓層階段架構（獨立樹木 + 障礙物碰撞查詢 + 樓梯入口引導座標）
 // =========================================================================
-export function createArcadeGridTexture(fillStyle = 'rgba(22, 92, 178, 0.62)') {
+export function createArcadeGridTexture(themeOrFill = FLOOR_THEMES[0]) {
+  const isObj = themeOrFill && typeof themeOrFill === 'object';
+  const themeId = isObj ? themeOrFill.id : 'heel';
+  const fillStyle = isObj ? themeOrFill.tileFill : themeOrFill;
+  const gridColor = isObj && themeOrFill.tileGrid ? themeOrFill.tileGrid : 'rgba(175, 242, 255, 0.42)';
+  const crossColor = isObj && themeOrFill.tileCross ? themeOrFill.tileCross : 'rgba(255, 110, 210, 0.72)';
+  const borderColor = isObj && themeOrFill.tileBorder ? themeOrFill.tileBorder : 'rgba(210, 250, 255, 0.96)';
+
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
 
+  // 先鋪設 100% 不透明實體底色，防止任何地板格穿透見底
+  const opaqueBases = {
+    heel: '#061a3b',
+    castle: '#1c0c18',
+    body: '#11193d',
+    bodhisattva: '#5e3508'
+  };
+  ctx.fillStyle = opaqueBases[themeId] || '#061a3b';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // 疊加各主題細緻地表基底質感（海床微粒／木紋夜水／藍紫數據雲／金色蓮池雲海）
+  if (themeId === 'castle') {
+    for (let y = 0; y < 512; y += 32) {
+      ctx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(56, 18, 34, 0.55)' : 'rgba(14, 24, 52, 0.45)';
+      ctx.fillRect(0, y, 512, 30);
+    }
+  } else if (themeId === 'bodhisattva') {
+    const g = ctx.createRadialGradient(256, 256, 20, 256, 256, 360);
+    g.addColorStop(0, 'rgba(251, 191, 36, 0.45)');
+    g.addColorStop(1, 'rgba(120, 53, 15, 0.25)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+  }
+
   ctx.fillStyle = fillStyle;
   ctx.fillRect(0, 0, 512, 512);
 
-  ctx.strokeStyle = 'rgba(175, 242, 255, 0.42)';
+  ctx.strokeStyle = gridColor;
   ctx.lineWidth = 2;
   for (let i = 128; i < 512; i += 128) {
     ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
   }
 
-  ctx.strokeStyle = 'rgba(255, 110, 210, 0.72)';
+  ctx.strokeStyle = crossColor;
   ctx.lineWidth = 4;
   ctx.beginPath(); ctx.moveTo(256, 0); ctx.lineTo(256, 512); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(0, 256); ctx.lineTo(512, 256); ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(210, 250, 255, 0.96)';
+  ctx.strokeStyle = borderColor;
   ctx.lineWidth = 6;
   ctx.strokeRect(3, 3, 506, 506);
 
-  return new THREE.CanvasTexture(canvas);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 export const sharedMaterials = {
   walkway: new THREE.MeshStandardMaterial({
-    map: createArcadeGridTexture(FLOOR_THEMES[0].tileFill),
-    transparent: true,
-    opacity: 0.92,
-    roughness: 0.25,
-    metalness: 0.15,
+    map: createArcadeGridTexture(FLOOR_THEMES[0]),
+    transparent: false,
+    opacity: 1.0,
+    depthWrite: true,
+    roughness: 0.28,
+    metalness: 0.16,
     emissive: new THREE.Color(FLOOR_THEMES[0].tileEmissive),
-    emissiveIntensity: 0.52
+    emissiveIntensity: 0.48
   }),
   rampMat: new THREE.MeshStandardMaterial({
     map: VFXTextures.smoothRamp,
-    transparent: true,
-    opacity: 0.96,
-    roughness: 0.18,
+    transparent: false,
+    opacity: 1.0,
+    depthWrite: true,
+    roughness: 0.20,
     metalness: 0.22,
     emissive: new THREE.Color(0x2563eb),
-    emissiveIntensity: 0.68
+    emissiveIntensity: 0.62
   }),
   marbleStone: new THREE.MeshToonMaterial({
     map: createStoneSurfaceTexture('#6c84a8', '#9ec2f0'),
@@ -832,15 +1691,116 @@ export const sharedMaterials = {
   })
 };
 
-export function applyFloorTheme(floorNum) {
-  const theme = FLOOR_THEMES[(floorNum - 1) % FLOOR_THEMES.length];
+let currentThemeIndex = 0;
+
+export function getThemeIndexForFloor(floorNum) {
+  const f = Math.max(1, floorNum || 1);
+  if (f <= 2) return 0; // Floor 1-2：廢棄之踵 Bottom Heel
+  if (f <= 4) return 1; // Floor 3-4：和風電腦都市
+  if (f <= 6) return 2; // Floor 5-6：中樞軀幹領域
+  return 3;             // Floor 7+ / Boss 決戰層：魔性菩薩・金色蓮花天國
+}
+
+export function getCurrentThemeInfo() {
+  return { index: currentThemeIndex, theme: FLOOR_THEMES[currentThemeIndex] };
+}
+
+function updateSkyDomeForTheme(themeIdx) {
+  const theme = FLOOR_THEMES[themeIdx];
+  // 1. 立即套用已快取的外部圖片或高解析度程式繪製全景，確保零破圖與零延遲
+  if (externalSkyCache.has(theme.id)) {
+    skyDomeMat.map = externalSkyCache.get(theme.id);
+    skyDomeMat.needsUpdate = true;
+    return;
+  }
+
+  skyDomeMat.map = createSeraphSkyPanoramaTexture(theme.id);
+  skyDomeMat.needsUpdate = true;
+
+  // 2. 優先嘗試非同步載入 ./assets/sky/<skyFile>，若存在則無縫替換原畫
+  if (!externalSkyTried.has(theme.id) && theme.skyFile) {
+    externalSkyTried.add(theme.id);
+    const url = `./assets/sky/${theme.skyFile}`;
+    skyTexLoader.load(
+      url,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        externalSkyCache.set(theme.id, tex);
+        if (currentThemeIndex === themeIdx) {
+          skyDomeMat.map = tex;
+          skyDomeMat.needsUpdate = true;
+        }
+      },
+      undefined,
+      () => {
+        // 圖片尚未放入 assets/sky/ 時靜默維持程式繪製遠景
+      }
+    );
+  }
+}
+
+export function applySceneThemeByIndex(themeIdx) {
+  const idx = ((themeIdx % FLOOR_THEMES.length) + FLOOR_THEMES.length) % FLOOR_THEMES.length;
+  currentThemeIndex = idx;
+  const theme = FLOOR_THEMES[idx];
+
   scene.background.setHex(theme.bg);
   scene.fog.color.setHex(theme.fog);
-  sharedMaterials.walkway.map = createArcadeGridTexture(theme.tileFill);
+  scene.fog.density = theme.fogDensity ?? 0.0082;
+
+  if (theme.hemiSky) hemiLight.color.setHex(theme.hemiSky);
+  if (theme.hemiGround) hemiLight.groundColor.setHex(theme.hemiGround);
+  if (theme.dirColor) dirLight.color.setHex(theme.dirColor);
+  if (theme.rimColor) rimLight.color.setHex(theme.rimColor);
+
+  if (sharedMaterials.walkway.map) sharedMaterials.walkway.map.dispose();
+  sharedMaterials.walkway.map = createArcadeGridTexture(theme);
   sharedMaterials.walkway.needsUpdate = true;
   sharedMaterials.walkway.emissive.setHex(theme.tileEmissive);
+  if (theme.rampEmissive) sharedMaterials.rampMat.emissive.setHex(theme.rampEmissive);
   sharedMaterials.barrierFill.color.setHex(theme.wallColor);
   sharedMaterials.barrierEdge.color.setHex(theme.wallEdge);
+
+  if (starField && starField.material && theme.starColor) {
+    starField.material.color.setHex(theme.starColor);
+  }
+
+  // 切換 360° 天幕貼圖（外部 assets/sky/*.jpg 優先）與實體不透明地面下層基底
+  updateSkyDomeForTheme(idx);
+  underFloorMat.map = createUnderFloorBaseTexture(theme.id);
+  const underEmissives = [0x09244f, 0x240b1c, 0x1a164a, 0x854d0e];
+  underFloorMat.emissive.setHex(underEmissives[idx] || 0x09244f);
+  underFloorMat.emissiveIntensity = idx === 3 ? 0.62 : 0.45;
+  underFloorMat.needsUpdate = true;
+
+  // 切換 4 階段專屬 3D 遠景與粒子氛圍
+  heelPropsGroup.visible = (idx === 0);
+  deepSeaSkyline.visible = (idx === 1);
+  coreTorsoPropsGroup.visible = (idx === 2);
+  lotusPerimeterGroup.visible = (idx === 3);
+
+  bubbleField.visible = (idx === 0 || idx === 1 || idx === 2);
+  if (bubbleField.material) {
+    bubbleField.material.color.setHex(idx === 2 ? 0xe0f2fe : (idx === 1 ? 0x93f5ff : 0x7dd3fc));
+    bubbleField.material.opacity = idx === 2 ? 0.65 : 0.85;
+  }
+
+  sakuraPetalField.visible = (idx === 1 || idx === 3);
+  sakuraPetalMat.color.setHex(idx === 3 ? 0xfde047 : 0xffa8d6);
+  sakuraPetalMat.size = idx === 3 ? 0.56 : 0.48;
+
+  return theme;
+}
+
+export function applyFloorTheme(floorNum) {
+  return applySceneThemeByIndex(getThemeIndexForFloor(floorNum));
+}
+
+export function cycleSceneTheme() {
+  const nextIdx = (currentThemeIndex + 1) % FLOOR_THEMES.length;
+  const theme = applySceneThemeByIndex(nextIdx);
+  return { index: nextIdx, theme };
 }
 
 const starCount = 340;
@@ -857,6 +1817,7 @@ export const starField = new THREE.Points(
   new THREE.PointsMaterial({ color: 0x80f4ff, size: 0.16, transparent: true, opacity: 0.72 })
 );
 scene.add(starField);
+applySceneThemeByIndex(0);
 
 const activeChunks = new Map();
 const floatingCrystals = [];
@@ -952,6 +1913,27 @@ function isRegionProtectedRoad(reg, gx, gz) {
   return false;
 }
 
+function rebuildRoomFloorPlates() {
+  while (roomFloorPlatesGroup.children.length > 0) {
+    const child = roomFloorPlatesGroup.children[0];
+    roomFloorPlatesGroup.remove(child);
+    if (child.geometry) child.geometry.dispose();
+  }
+  for (const reg of stageRegions) {
+    const width = (reg.maxGx - reg.minGx + 1) * CONFIG.CELL_SIZE;
+    const depth = (reg.maxGz - reg.minGz + 1) * CONFIG.CELL_SIZE;
+    const centerX = ((reg.minGx + reg.maxGx) * 0.5) * CONFIG.CELL_SIZE;
+    const centerZ = ((reg.minGz + reg.maxGz) * 0.5) * CONFIG.CELL_SIZE;
+    const plateGeo = new THREE.BoxGeometry(width, 0.34, depth);
+    const plateMesh = new THREE.Mesh(plateGeo, underFloorMat);
+    // 房間磚面為 [floorY - 0.24, floorY]，底板緊貼於 [floorY - 0.59, floorY - 0.25] 不穿模且完全防穿透
+    plateMesh.position.set(centerX, reg.floorY - 0.42, centerZ);
+    plateMesh.receiveShadow = true;
+    plateMesh.frustumCulled = false;
+    roomFloorPlatesGroup.add(plateMesh);
+  }
+}
+
 export function resetDynamicStageWorld() {
   stageRegions.length = 0;
   stageRampCells.clear();
@@ -967,6 +1949,7 @@ export function resetDynamicStageWorld() {
     floorY: 0,
     entryGx: 0, entryGz: 0
   });
+  rebuildRoomFloorPlates();
   rebuildAllChunks();
 }
 
@@ -981,6 +1964,7 @@ export function lockCurrentPlatformAndRetirePrevious() {
     stageRegions.shift();
   }
   activeBridgeEntrancePos = null;
+  rebuildRoomFloorPlates();
   rebuildAllChunks();
 }
 
@@ -1025,8 +2009,9 @@ export function unlockNextStageBridgeAndPlatform(playerPos) {
   const dir2 = turnOptions.length > 0 ? turnOptions[Math.floor(Math.random() * turnOptions.length)] : dir1;
   lastExitDir = { dx: dir2.dx, dz: dir2.dz };
 
-  const totalSteps = Math.abs(deltaY) >= 12 ? 24 : 18;
-  const turnStep = Math.floor(totalSteps * 0.55);
+  // 將平台間光橋／樓梯長度縮短約 40%（原 18/24 格 -> 11/15 格，並保持轉折步數 >= 7 確保兩房間零重疊）
+  const totalSteps = Math.abs(deltaY) >= 12 ? 15 : 11;
+  const turnStep = Math.max(7, Math.floor(totalSteps * 0.55));
 
   let cx = startGx;
   let cz = startGz;
@@ -1066,6 +2051,7 @@ export function unlockNextStageBridgeAndPlatform(playerPos) {
   stageRegions.push(newRegion);
   currentUnlockedStage = nextStageId;
 
+  rebuildRoomFloorPlates();
   rebuildAllChunks();
 
   return {
@@ -1583,8 +2569,21 @@ export function updateWorldChunks(playerX, playerZ, onChunkSpawnEnemies) {
     }
   }
 
-  deepSeaSkyline.position.set(playerX, currentStageFloorY, playerZ);
+  skyDomeMesh.position.set(playerX, currentStageFloorY + SKY_DOME_Y_OFFSET, playerZ);
+  heelPropsGroup.position.set(playerX, currentStageFloorY + 6, playerZ);
+  deepSeaSkyline.position.set(playerX, currentStageFloorY + 6, playerZ);
+  coreTorsoPropsGroup.position.set(playerX, currentStageFloorY + 8, playerZ);
   bubbleField.position.set(playerX, currentStageFloorY, playerZ);
+  sakuraPetalField.position.set(playerX, currentStageFloorY, playerZ);
+
+  const activeReg = stageRegions.length > 0 ? stageRegions[stageRegions.length - 1] : null;
+  if (activeReg) {
+    const stageCx = ((activeReg.minGx + activeReg.maxGx) * 0.5) * CONFIG.CELL_SIZE;
+    const stageCz = ((activeReg.minGz + activeReg.maxGz) * 0.5) * CONFIG.CELL_SIZE;
+    lotusPerimeterGroup.position.set(stageCx, activeReg.floorY, stageCz);
+  } else {
+    lotusPerimeterGroup.position.set(0, currentStageFloorY, 0);
+  }
 }
 
 // =========================================================================
@@ -2152,6 +3151,115 @@ export function spawnShockwave(pos, color = 0x8b5cf6, maxScale = 7.5, dur = 0.48
   }
 }
 
+export function spawnSkillEFollowVFX(pos, yaw, phase = 'spin', reachMult = 1.0) {
+  const gy = getGroundHeightAt(pos.x, pos.z);
+  const fwdX = Math.sin(yaw);
+  const fwdZ = Math.cos(yaw);
+
+  if (phase === 'spin') {
+    // 空中迴旋雙刃斬：雙層交錯水花劍氣弧光＋旋風光點＋凌空水環
+    const airPos = new THREE.Vector3(pos.x, gy + 1.35, pos.z);
+    spawnSlashWave(airPos, yaw, 0.36, 0x38bdf8, 1.55 * reachMult);
+    spawnSlashWave(airPos, yaw + Math.PI * 0.65, -0.34, 0xbae6fd, 1.45 * reachMult);
+    spawnSlashWave(airPos, yaw - Math.PI * 0.65, 0.22, 0x0ea5e9, 1.35 * reachMult);
+    spawnShockwave(new THREE.Vector3(pos.x, gy + 0.08, pos.z), 0x38bdf8, 6.2 * reachMult, 0.42);
+    spawnCrossGlint(new THREE.Vector3(pos.x, gy + 1.9, pos.z), 0xe0f2fe, 3.8, 0.34);
+    spawnSparks(new THREE.Vector3(pos.x, gy + 1.4, pos.z), 22, 0x7dd3fc, 9.2, 6.8);
+  } else {
+    // 下劈水波衝擊波：巨型多層水波擴散＋地裂水痕＋十字斬光＋飛濺水滴
+    const impactPos = new THREE.Vector3(pos.x + fwdX * 1.4, gy, pos.z + fwdZ * 1.4);
+    spawnSlashWave(new THREE.Vector3(impactPos.x, gy + 0.45, impactPos.z), yaw, Math.PI * 0.44, 0x38bdf8, 2.05 * reachMult);
+    spawnSlashWave(new THREE.Vector3(impactPos.x, gy + 0.35, impactPos.z), yaw + 0.22, -Math.PI * 0.40, 0xe0f2fe, 1.85 * reachMult);
+    spawnShockwave(impactPos, 0x38bdf8, 11.8 * reachMult, 0.62);
+    spawnShockwave(impactPos, 0xe0f2fe, 8.2 * reachMult, 0.48);
+    spawnGroundWaterScar(impactPos, 0x0ea5e9, 5.8 * reachMult, 1.95);
+    spawnCrossGlint(new THREE.Vector3(impactPos.x, gy + 1.15, impactPos.z), 0xffffff, 5.6, 0.45);
+    spawnSparks(new THREE.Vector3(impactPos.x, gy + 0.55, impactPos.z), 38, 0x38bdf8, 12.5, 11.5);
+    spawnSparks(new THREE.Vector3(impactPos.x, gy + 0.75, impactPos.z), 20, 0xe0f2fe, 9.5, 9.0);
+  }
+}
+
+// 靈基 1 專屬 E 二段派生特效：「凌空躍頂・交替重踩」藍紫十字斬擊火花與雙足垂直重踏衝擊波
+export function spawnSkillEFollowAsc1VFX(pos, phase = 'stomp', stompIndex = 0) {
+  const gy = getGroundHeightAt(pos.x, pos.z);
+  const strikeY = Math.max(gy + 0.75, pos.y);
+  const isOdd = stompIndex % 2 === 1;
+  const primaryHex = isOdd ? 0xa855f7 : 0x38bdf8;
+  const accentHex = isOdd ? 0xe879f9 : 0x818cf8;
+
+  if (phase === 'stomp') {
+    const impactSpot = new THREE.Vector3(pos.x, strikeY, pos.z);
+    spawnCrossGlint(impactSpot, primaryHex, 4.4, 0.30);
+    spawnCrossGlint(impactSpot, 0xffffff, 2.8, 0.22);
+    spawnSlashWave(new THREE.Vector3(pos.x, strikeY - 0.15, pos.z), stompIndex * 1.45, Math.PI * 0.42, primaryHex, 1.35);
+    spawnShockwave(new THREE.Vector3(pos.x, gy + 0.06, pos.z), accentHex, 4.6, 0.30);
+    spawnSparks(impactSpot, 18, primaryHex, 9.5, 6.2);
+    spawnSparks(impactSpot, 10, accentHex, 7.2, 4.8);
+  } else {
+    const groundSpot = new THREE.Vector3(pos.x, gy, pos.z);
+    spawnCrossGlint(new THREE.Vector3(pos.x, gy + 1.25, pos.z), 0xffffff, 7.2, 0.52);
+    spawnCrossGlint(new THREE.Vector3(pos.x, gy + 1.10, pos.z), 0x818cf8, 5.8, 0.56);
+    spawnShockwave(groundSpot, 0x6366f1, 11.2, 0.62);
+    spawnShockwave(groundSpot, 0x38bdf8, 8.0, 0.48);
+    spawnGroundWaterScar(groundSpot, 0x6366f1, 5.4, 1.85);
+    spawnSparks(new THREE.Vector3(pos.x, gy + 0.65, pos.z), 42, 0x818cf8, 12.8, 11.5);
+    spawnSparks(new THREE.Vector3(pos.x, gy + 0.80, pos.z), 24, 0x38bdf8, 10.2, 9.2);
+  }
+}
+
+// 花式滑冰高速移動：腳底刀刃於地面刻畫的發光冰痕軌跡與細碎冰晶
+const iceTrackGeo = new THREE.PlaneGeometry(0.16, 1.32);
+iceTrackGeo.rotateX(-Math.PI / 2);
+
+export function spawnIceSkateTrack(pos, yaw, sideSign = 1) {
+  const rightX = Math.cos(yaw);
+  const rightZ = -Math.sin(yaw);
+  const tx = pos.x + rightX * sideSign * 0.14;
+  const tz = pos.z + rightZ * sideSign * 0.14;
+  const gy = getGroundHeightAt(tx, tz);
+
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f7ff,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.55,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+
+  const group = new THREE.Group();
+  group.position.set(tx, gy + 0.045, tz);
+  group.rotation.y = yaw;
+
+  const coreMesh = new THREE.Mesh(iceTrackGeo, coreMat);
+  const glowMesh = new THREE.Mesh(iceTrackGeo, glowMat);
+  glowMesh.scale.set(2.3, 1.0, 1.15);
+  glowMesh.position.y = -0.008;
+  group.add(glowMesh, coreMesh);
+  scene.add(group);
+
+  activeVFX.push({
+    type: 'iceTrack',
+    mesh: group,
+    materials: [coreMat, glowMat],
+    life: 0.82,
+    maxLife: 0.82
+  });
+
+  if (Math.random() < 0.72) {
+    const sparkPos = new THREE.Vector3(tx, gy + 0.12, tz);
+    spawnSparks(sparkPos, 2, Math.random() < 0.5 ? 0xbae6fd : 0x38bdf8, 4.2, 2.4);
+  }
+}
+
 const upAxis = new THREE.Vector3(0, 1, 0);
 export function spawnSparks(pos, count = 10, color = 0x5ce1e6, speed = 6.5, upward = 3.5) {
   for (let i = 0; i < count; i++) {
@@ -2206,7 +3314,7 @@ export function spawnShapeshifterRibbonCage(targetPos, edgeHex = 0xfbbf24, damag
   SoundFX.playHit(true);
 
   if (playerPos && onPlayerHit && playerPos.distanceTo(targetPos) < 2.2) {
-    onPlayerHit(damage);
+    onPlayerHit(damage, targetPos);
   }
 
   activeVFX.push({ type: 'ribbonCage', mesh: cageGroup, materials: [ribbonMat], life: 0.6, maxLife: 0.6 });
@@ -2325,6 +3433,182 @@ export function spawnDemonEyeBeam(eyeObj, targetGroundPos, damage = 95, customSw
   });
 }
 
+export function spawnAscensionTransformVFX(pos, targetStage = 1) {
+  const isAsc3 = targetStage === 3;
+  // 一破：深海靛藍光效；三破：珍珠白與冰晶藍光效
+  const primaryHex = isAsc3 ? 0xf0f9ff : 0x1d4ed8;
+  const secondaryHex = isAsc3 ? 0x7dd3fc : 0x3b82f6;
+  const accentHex = isAsc3 ? 0x38bdf8 : 0x60a5fa;
+  const sparkHex = isAsc3 ? 0xffffff : 0x93c5fd;
+
+  const basePos = pos.clone();
+  const groundY = getGroundHeightAt(basePos.x, basePos.z);
+
+  // 1. 腳下發光水波法陣（雙層光環 + 六芒水紋 + 擴散光暈）
+  const circleGroup = new THREE.Group();
+  circleGroup.position.set(basePos.x, groundY + 0.08, basePos.z);
+  circleGroup.scale.set(0.25, 1, 0.25);
+
+  const circleGeos = [];
+  const circleMats = [];
+
+  const outerGeo = new THREE.RingGeometry(1.42, 1.74, 48);
+  outerGeo.rotateX(-Math.PI / 2);
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: secondaryHex,
+    transparent: true,
+    opacity: 0.95,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  circleGroup.add(new THREE.Mesh(outerGeo, outerMat));
+  circleGeos.push(outerGeo); circleMats.push(outerMat);
+
+  const innerGeo = new THREE.RingGeometry(0.92, 1.06, 36);
+  innerGeo.rotateX(-Math.PI / 2);
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: primaryHex,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  circleGroup.add(new THREE.Mesh(innerGeo, innerMat));
+  circleGeos.push(innerGeo); circleMats.push(innerMat);
+
+  const hexGeo = new THREE.RingGeometry(0.42, 1.38, 6);
+  hexGeo.rotateX(-Math.PI / 2);
+  const hexMat = new THREE.MeshBasicMaterial({
+    color: accentHex,
+    transparent: true,
+    opacity: 0.72,
+    wireframe: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const hexMesh = new THREE.Mesh(hexGeo, hexMat);
+  hexMesh.position.y = 0.02;
+  circleGroup.add(hexMesh);
+  circleGeos.push(hexGeo); circleMats.push(hexMat);
+
+  const glowDiscGeo = new THREE.CircleGeometry(1.65, 36);
+  glowDiscGeo.rotateX(-Math.PI / 2);
+  const glowDiscMat = new THREE.MeshBasicMaterial({
+    map: VFXTextures.shockRing,
+    color: primaryHex,
+    transparent: true,
+    opacity: 0.65,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  circleGroup.add(new THREE.Mesh(glowDiscGeo, glowDiscMat));
+  circleGeos.push(glowDiscGeo); circleMats.push(glowDiscMat);
+
+  scene.add(circleGroup);
+  activeVFX.push({
+    type: 'ascCircle',
+    mesh: circleGroup,
+    hexMesh,
+    geometries: circleGeos,
+    materials: circleMats,
+    life: 0.85,
+    maxLife: 0.85
+  });
+
+  // 2. 周身升起的螺旋水花光帶與水霧光柱
+  const spiralGroup = new THREE.Group();
+  spiralGroup.position.set(basePos.x, groundY, basePos.z);
+  const spiralGeos = [];
+  const spiralMats = [];
+
+  for (let s = 0; s < 3; s++) {
+    const startAng = (s / 3) * Math.PI * 2;
+    const pts = [];
+    for (let i = 0; i <= 26; i++) {
+      const t = i / 26;
+      const ang = startAng + t * Math.PI * 3.2;
+      const r = 1.02 - t * 0.44 + Math.sin(t * Math.PI) * 0.16;
+      pts.push(new THREE.Vector3(Math.cos(ang) * r, 0.06 + t * 2.38, Math.sin(ang) * r));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const tubeGeo = new THREE.TubeGeometry(curve, 36, s === 0 ? 0.055 : 0.036, 6, false);
+    const tubeMat = new THREE.MeshBasicMaterial({
+      color: s === 0 ? primaryHex : (s === 1 ? secondaryHex : accentHex),
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    spiralGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
+    spiralGeos.push(tubeGeo); spiralMats.push(tubeMat);
+  }
+
+  const veilCylGeo = new THREE.CylinderGeometry(0.68, 1.08, 2.25, 24, 1, true);
+  const veilCylMat = new THREE.MeshBasicMaterial({
+    color: secondaryHex,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const veilCyl = new THREE.Mesh(veilCylGeo, veilCylMat);
+  veilCyl.position.y = 1.15;
+  spiralGroup.add(veilCyl);
+  spiralGeos.push(veilCylGeo); spiralMats.push(veilCylMat);
+
+  scene.add(spiralGroup);
+  activeVFX.push({
+    type: 'ascSpiral',
+    mesh: spiralGroup,
+    geometries: spiralGeos,
+    materials: spiralMats,
+    life: 0.78,
+    maxLife: 0.78
+  });
+
+  // 3. 環繞上升的水珠與光粒
+  const orbCount = 24;
+  for (let i = 0; i < orbCount; i++) {
+    const isPearl = isAsc3 ? (i % 2 === 0) : (i % 3 === 0);
+    const orbGeo = new THREE.OctahedronGeometry(isPearl ? 0.075 : 0.055, 0);
+    const orbMat = new THREE.MeshBasicMaterial({
+      color: isPearl ? sparkHex : (i % 2 === 0 ? secondaryHex : accentHex),
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const orbMesh = new THREE.Mesh(orbGeo, orbMat);
+    const ang = (i / orbCount) * Math.PI * 2 + Math.random() * 0.4;
+    const radius = 0.65 + Math.random() * 0.52;
+    const startY = groundY + 0.08 + Math.random() * 0.45;
+    orbMesh.position.set(basePos.x + Math.cos(ang) * radius, startY, basePos.z + Math.sin(ang) * radius);
+    scene.add(orbMesh);
+
+    activeVFX.push({
+      type: 'ascOrb',
+      mesh: orbMesh,
+      geometries: [orbGeo],
+      materials: [orbMat],
+      centerX: basePos.x,
+      centerZ: basePos.z,
+      angle: ang,
+      angularVel: 6.8 + Math.random() * 3.8,
+      radius,
+      riseSpeed: 2.3 + Math.random() * 1.4,
+      life: 0.55 + Math.random() * 0.28,
+      maxLife: 0.83
+    });
+  }
+
+  spawnShockwave(new THREE.Vector3(basePos.x, groundY, basePos.z), secondaryHex, 5.2, 0.45);
+  spawnSparks(new THREE.Vector3(basePos.x, groundY + 0.9, basePos.z), 18, sparkHex, 5.8, 5.5);
+}
+
 export function spawnDamageNumber(worldPos, amount, color = '#80f4ff', isCrit = false) {
   const vec = worldPos.clone().add(new THREE.Vector3(0, 1.6, 0));
   vec.project(camera);
@@ -2351,8 +3635,34 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
   VFXTextures.scrollingPlasma.offset.y -= dt * 7.5;
   VFXTextures.ribbonRune.offset.y -= dt * 3.8;
 
-  if (ferrisWheelRim) {
+  if (ferrisWheelRim && deepSeaSkyline.visible) {
     ferrisWheelRim.rotation.z += dt * 0.14;
+  }
+  if (skyDomeMesh) {
+    skyDomeMesh.rotation.y += dt * (currentThemeIndex === 3 ? 0.012 : 0.008);
+  }
+  if (coreTorsoPropsGroup.visible) {
+    for (let i = 0; i < coreOrbitRings.length; i++) {
+      coreOrbitRings[i].mesh.rotation.z += dt * coreOrbitRings[i].speed;
+    }
+  }
+  if (lotusPerimeterGroup.visible) {
+    for (let i = 0; i < lotusBlossoms.length; i++) {
+      const lb = lotusBlossoms[i];
+      lb.group.position.y = lb.baseY + Math.sin(elapsedTime * 1.6 + lb.phase) * 0.16;
+      lb.flower.rotation.y += dt * 0.18;
+    }
+  }
+  if (sakuraPetalField.visible) {
+    const pAttr = petalGeo.attributes.position;
+    for (let i = 0; i < petalCount; i++) {
+      let py = pAttr.getY(i) - petalSpeeds[i] * dt;
+      if (py < 0.2) py = 23.5;
+      const px = pAttr.getX(i) + Math.sin(elapsedTime * 1.8 + i * 0.7) * 1.15 * dt;
+      const pz = pAttr.getZ(i) + Math.cos(elapsedTime * 1.4 + i * 0.5) * 0.85 * dt;
+      pAttr.setXYZ(i, px, py, pz);
+    }
+    pAttr.needsUpdate = true;
   }
 
   for (const f of healingFountains) {
@@ -2429,7 +3739,7 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
       bh.tickTimer += dt;
       if (bh.tickTimer >= 0.65) {
         bh.tickTimer = 0;
-        onPlayerHit(32);
+        onPlayerHit(32, bh.pos);
       }
     }
 
@@ -2489,7 +3799,7 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
     if (p.group.position.distanceTo(playerHeadTarget) < 1.15) {
       spawnShockwave(p.group.position, 0xff1e56, 3.4, 0.35);
       spawnSparks(p.group.position, 12, 0xffd166, 6, 4);
-      onPlayerHit(p.damage);
+      onPlayerHit(p.damage, p.group.position);
       scene.remove(p.group);
       enemyProjectiles.splice(i, 1);
       continue;
@@ -2513,7 +3823,7 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
 
     if (!bm.hasHit && playerPos.distanceTo(bm.endPos) < 1.35) {
       bm.hasHit = true;
-      onPlayerHit(bm.damage);
+      onPlayerHit(bm.damage, bm.endPos);
     }
 
     if (bm.life <= 0) {
@@ -2567,6 +3877,11 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
       const s = v.targetScale * (0.65 + (1 - ratio) * 0.35);
       v.mesh.scale.set(s, s, 1);
       v.mesh.material.opacity = Math.pow(ratio, 0.85) * 0.88;
+    } else if (v.type === 'iceTrack') {
+      const fade = Math.pow(ratio, 0.8);
+      v.materials[0].opacity = fade * 0.88;
+      v.materials[1].opacity = fade * 0.55;
+      v.mesh.scale.set(1 + (1 - ratio) * 0.45, 1, 1);
     } else if (v.type === 'spark') {
       v.mesh.position.addScaledVector(v.vel, dt);
       v.vel.y -= 14 * dt;
@@ -2582,9 +3897,36 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
       v.mesh.position.addScaledVector(v.vel, dt);
       v.mesh.scale.multiplyScalar(1 + dt * 0.85);
       v.mesh.material.opacity = ratio * v.baseOpacity;
+    } else if (v.type === 'ascCircle') {
+      const progress = 1 - ratio;
+      const expand = progress < 0.30 ? (0.25 + (progress / 0.30) * 0.90) : (1.15 + (progress - 0.30) * 0.28);
+      v.mesh.scale.set(expand, 1, expand);
+      v.mesh.rotation.y += dt * 3.8;
+      if (v.hexMesh) v.hexMesh.rotation.y -= dt * 7.2;
+      const alpha = progress < 0.38 ? Math.min(1, progress / 0.16) : Math.max(0, ratio / 0.62);
+      v.materials.forEach((m, idx) => { m.opacity = alpha * (idx === 3 ? 0.65 : 0.92); });
+    } else if (v.type === 'ascSpiral') {
+      const progress = 1 - ratio;
+      v.mesh.rotation.y += dt * 11.5;
+      v.mesh.position.y += dt * 0.35;
+      const sx = 0.72 + Math.sin(progress * Math.PI) * 0.42;
+      v.mesh.scale.set(sx, 0.65 + progress * 0.55, sx);
+      const alpha = Math.sin(progress * Math.PI);
+      v.materials.forEach((m, idx) => { m.opacity = alpha * (idx === 3 ? 0.36 : 0.90); });
+    } else if (v.type === 'ascOrb') {
+      v.angle += v.angularVel * dt;
+      v.radius += dt * 0.32;
+      v.mesh.position.x = v.centerX + Math.cos(v.angle) * v.radius;
+      v.mesh.position.z = v.centerZ + Math.sin(v.angle) * v.radius;
+      v.mesh.position.y += v.riseSpeed * dt;
+      v.mesh.rotation.y += dt * 8.0;
+      v.mesh.rotation.x += dt * 5.0;
+      v.mesh.scale.setScalar(0.5 + ratio * 0.8);
+      v.materials[0].opacity = Math.min(1, ratio * 1.35);
     }
 
     if (v.life <= 0) {
+      if (v.geometries) v.geometries.forEach(g => g.dispose());
       if (v.materials) v.materials.forEach(m => m.dispose());
       else if (v.mesh.material) v.mesh.material.dispose();
       scene.remove(v.mesh);

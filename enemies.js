@@ -1694,7 +1694,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
           if (onShake) onShake(0.58);
           spawnSlamImpactVFX(en.group.position, pm.arch.slamColor, slamRange * 2.0);
           if (dist < slamRange && Math.abs(player.pos.y - en.baseY) < 1.8) {
-            onPlayerHit(Math.round(((isBarbatosOrAmon ? 125 : 105) + (floorState.floor - 1) * 20) * diff.dmgMult));
+            onPlayerHit(Math.round(((isBarbatosOrAmon ? 125 : 105) + (floorState.floor - 1) * 20) * diff.dmgMult), en.group.position);
           }
         }
         continue;
@@ -1930,7 +1930,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
           en.attackDealt = true;
           spawnShockwave(en.group.position, m.variant.glow, 4.8, 0.38);
           SoundFX.playHit(true);
-          onPlayerHit(Math.round((72 + (floorState.floor - 1) * 16) * dmgMult));
+          onPlayerHit(Math.round((72 + (floorState.floor - 1) * 16) * dmgMult), en.group.position);
           const push = en.chargeDir.clone().multiplyScalar(2.4);
           moveEntitySafely(player.pos, push.x, push.z, 0.5);
         }
@@ -1954,7 +1954,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
             spawnShockwave(en.group.position, 0xffffff, 8.5, 0.45);
             spawnSparks(en.group.position.clone().add(new THREE.Vector3(0, 1.8, 0)), 26, m.variant.glow, 10, 6);
             if (dist < 7.8) {
-              onPlayerHit(Math.round(62 * dmgMult));
+              onPlayerHit(Math.round(62 * dmgMult), en.group.position);
               if (onPlayerStun) onPlayerStun(1.35);
             }
           }
@@ -1978,7 +1978,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
             spawnSparks(bitePos, 10, m.variant.glow, 5, 4);
             SoundFX.playSlash(420, 0.14);
             if (player.pos.distanceTo(bitePos) < (en.isMidBoss ? 2.6 : 2.1)) {
-              onPlayerHit(Math.round((50 + (floorState.floor - 1) * 14) * dmgMult));
+              onPlayerHit(Math.round((50 + (floorState.floor - 1) * 14) * dmgMult), en.group.position);
             }
           }
         }
@@ -2001,7 +2001,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
             spawnShockwave(en.group.position, m.variant.trim, 3.8, 0.35);
             SoundFX.playHit(true);
             if (player.pos.distanceTo(en.group.position) < (en.isMidBoss ? 3.5 : 2.9)) {
-              onPlayerHit(Math.round((64 + (floorState.floor - 1) * 16) * dmgMult));
+              onPlayerHit(Math.round((64 + (floorState.floor - 1) * 16) * dmgMult), en.group.position);
             }
           }
         }
@@ -2169,7 +2169,7 @@ if (en.kind === 'sakuraWorm') {
           const isDodging = player.state === 'dash' || player.dodgeWindowTimer > 0 || player.state === 'perfectDodge' || player.state === 'perfectCounter' || player.state === 'npMeltout';
           if (isDodging) {
             // 觸發完美閃避（免疫綑綁）
-            onPlayerHit(0);
+            onPlayerHit(0, en.group.position);
             en.attackState = 'none';
             en.attackCooldown = 1.6 * diff.cdMult;
           } else {
@@ -2206,7 +2206,7 @@ if (en.kind === 'sakuraWorm') {
           en.bindTickTimer = 0;
           SoundFX.playHit(false);
           spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), 8, 0xff66c4, 5, 4);
-          onPlayerHit(Math.round(36 * dmgMult));
+          onPlayerHit(Math.round(36 * dmgMult), en.group.position);
         }
 
         if (en.attackAnimTimer >= dur) {
@@ -2311,7 +2311,7 @@ if (en.kind === 'sakuraWorm') {
           SoundFX.playSlash(620, 0.12);
           spawnSlashWave(en.group.position, m.bodyGroup.rotation.y, 0.08, m.variant.trim, 2.25);
           if (dist < 4.6) {
-            onPlayerHit(Math.round(32 * dmgMult));
+            onPlayerHit(Math.round(32 * dmgMult), en.group.position);
           }
         }
 
@@ -2365,7 +2365,7 @@ if (en.kind === 'sakuraWorm') {
             SoundFX.playSlash(540, 0.14);
             spawnSlashWave(en.group.position, en.group.rotation.y, 0.25, m.variant.trim, 1.85);
             if (dist < reach) {
-              onPlayerHit(Math.round((46 + (floorState.floor - 1) * 12) * dmgMult));
+              onPlayerHit(Math.round((46 + (floorState.floor - 1) * 12) * dmgMult), en.group.position);
               const push = toPlayer.clone().normalize().multiplyScalar(3.4);
               moveEntitySafely(player.pos, push.x, push.z, 0.5);
             }
@@ -2382,7 +2382,7 @@ if (en.kind === 'sakuraWorm') {
             SoundFX.playSlash(660, 0.16);
             spawnSlashWave(en.group.position, en.group.rotation.y, -0.35, m.variant.edge, 2.15);
             if (dist < reach + 0.5) {
-              onPlayerHit(Math.round((58 + (floorState.floor - 1) * 14) * dmgMult));
+              onPlayerHit(Math.round((58 + (floorState.floor - 1) * 14) * dmgMult), en.group.position);
               const push = toPlayer.clone().normalize().multiplyScalar(5.8);
               moveEntitySafely(player.pos, push.x, push.z, 0.5);
             }

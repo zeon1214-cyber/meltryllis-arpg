@@ -1403,6 +1403,13 @@ export function createMeltryllisModel() {
   // =========================================================================
   let currentAscension = 1;
   let currentDissolveRatio = 0;
+  let currentHitFlash = 0;
+  let blinkCountdown = 3.0 + Math.random() * 2.0;
+  let blinkElapsed = -1;
+  let curAngerWeight = 0;
+  let curPainWeight = 0;
+  const BLINK_DURATION = 0.15;
+  const _hitFlashColor = new THREE.Color(0xffc2d1);
   const glbRigs = { 1: null, 3: null };
   const glbLoading = { 1: false, 3: false };
   const glbFailed = { 1: false, 3: false };
@@ -1420,6 +1427,63 @@ export function createMeltryllisModel() {
   const _tmpQ1 = new THREE.Quaternion();
   const _tmpQ2 = new THREE.Quaternion();
   const _tmpQ3 = new THREE.Quaternion();
+  const activeAfterimages = [];
+
+  function spawnAfterimage(targetScene, colorHex = 0x6366f1, duration = 0.38) {
+    if (!targetScene) return;
+    proceduralGroup.updateMatrixWorld(true);
+    const ghostMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const ghost = proceduralGroup.clone(true);
+    ghost.visible = true;
+    const toRemove = [];
+    ghost.traverse(obj => {
+      if (obj.isMesh) {
+        if (obj.material === outlineMat || (obj.material && obj.material.side === THREE.BackSide)) {
+          toRemove.push(obj);
+        } else {
+          obj.material = ghostMat;
+          obj.castShadow = false;
+          obj.receiveShadow = false;
+          obj.renderOrder = 4;
+        }
+      }
+    });
+    toRemove.forEach(o => { if (o.parent) o.parent.remove(o); });
+    ghost.position.copy(root.position);
+    ghost.rotation.copy(root.rotation);
+    targetScene.add(ghost);
+    activeAfterimages.push({
+      mesh: ghost,
+      mat: ghostMat,
+      scene: targetScene,
+      life: duration,
+      maxLife: duration,
+      baseOpacity: 0.48
+    });
+  }
+
+  function updateAfterimages(dt) {
+    for (let i = activeAfterimages.length - 1; i >= 0; i--) {
+      const a = activeAfterimages[i];
+      a.life -= dt;
+      const ratio = Math.max(0, a.life / a.maxLife);
+      a.mat.opacity = a.baseOpacity * Math.pow(ratio, 1.25);
+      const s = 1.0 + (1 - ratio) * 0.045;
+      a.mesh.scale.setScalar(s);
+      if (a.life <= 0) {
+        a.scene.remove(a.mesh);
+        a.mat.dispose();
+        activeAfterimages.splice(i, 1);
+      }
+    }
+  }
 
   function getActiveGlbRig() {
     return glbRigs[currentAscension] || null;
@@ -1454,6 +1518,13 @@ export function createMeltryllisModel() {
           m.emissive.setHex(0xffffff);
           m.emissiveIntensity = r * 1.6;
         }
+      } else if (currentHitFlash > 0.01) {
+        m.transparent = entry.origTransparent;
+        m.opacity = entry.origOpacity;
+        if (m.emissive) {
+          m.emissive.copy(entry.origEmissive).lerp(_hitFlashColor, Math.min(1, currentHitFlash));
+          m.emissiveIntensity = entry.origEmissiveIntensity + currentHitFlash * 0.72;
+        }
       } else {
         m.transparent = entry.origTransparent;
         m.opacity = entry.origOpacity;
@@ -1463,6 +1534,58 @@ export function createMeltryllisModel() {
         }
       }
     });
+  }
+
+  function updateFacialExpressions(dt, state, progress = 0) {
+    // 1. 自動眨眼：每 3 ~ 5 秒隨機觸發一次 0.15 秒快速閉眼曲線 (0 -> 1 -> 0)
+    if (blinkElapsed >= 0) {
+      blinkElapsed += dt;
+      if (blinkElapsed >= BLINK_DURATION) {
+        blinkElapsed = -1;
+        blinkCountdown = 3.0 + Math.random() * 2.0;
+      }
+    } else {
+      blinkCountdown -= dt;
+      if (blinkCountdown <= 0) {
+        blinkElapsed = 0;
+      }
+    }
+    let closeWeight = blinkElapsed >= 0
+      ? Math.sin((blinkElapsed / BLINK_DURATION) * Math.PI)
+      : 0;
+
+    // 2. 戰鬥與受擊微表情（face_anger / face_pain 平滑過渡）
+    const isCombatAction =
+      state.startsWith('attack') ||
+      state.startsWith('skill') ||
+      state === 'npMeltout' ||
+      state === 'perfectCounter';
+    const isHurtAction = state === 'hurt' || state === 'stunned';
+
+    const targetAnger = isCombatAction ? 0.45 : (isHurtAction ? 0.36 : (state === 'ascSwitch' ? 0.18 : 0));
+    const targetPain = isHurtAction ? 0.42 : 0;
+
+    if (state === 'hurt') {
+      const wince = Math.sin(Math.min(1, progress) * Math.PI) * 0.45;
+      closeWeight = Math.max(closeWeight, wince);
+    } else if (state === 'ascSwitch') {
+      const graceBlink = Math.sin(Math.min(1, progress) * Math.PI) * 0.55;
+      closeWeight = Math.max(closeWeight, graceBlink);
+    }
+
+    const lerpRate = Math.min(1, dt * 14);
+    curAngerWeight += (targetAnger - curAngerWeight) * lerpRate;
+    curPainWeight += (targetPain - curPainWeight) * lerpRate;
+
+    const rig = getActiveGlbRig();
+    if (!rig || !rig.morphTargets || rig.morphTargets.length === 0) return;
+
+    for (let i = 0; i < rig.morphTargets.length; i++) {
+      const mt = rig.morphTargets[i];
+      if (mt.closeIdx >= 0) mt.influences[mt.closeIdx] = closeWeight;
+      if (mt.angerIdx >= 0) mt.influences[mt.angerIdx] = curAngerWeight;
+      if (mt.painIdx >= 0) mt.influences[mt.painIdx] = curPainWeight;
+    }
   }
 
   function syncActiveModel() {
@@ -2253,6 +2376,25 @@ export function createMeltryllisModel() {
           }
         });
 
+        // 蒐集臉部與紅暈網格的 Morph Targets（供自動眨眼 face_close 與戰鬥神態 face_anger 使用）
+        const morphTargets = [];
+        model.traverse((obj) => {
+          if (obj.isMesh && obj.morphTargetDictionary && obj.morphTargetInfluences) {
+            const dict = obj.morphTargetDictionary;
+            const closeIdx = dict.face_close !== undefined ? dict.face_close : (dict.cheek_close !== undefined ? dict.cheek_close : -1);
+            const angerIdx = dict.face_anger !== undefined ? dict.face_anger : (dict.cheek_anger !== undefined ? dict.cheek_anger : -1);
+            const painIdx = dict.face_pain !== undefined ? dict.face_pain : (dict.cheek_pain !== undefined ? dict.cheek_pain : -1);
+            if (closeIdx >= 0 || angerIdx >= 0 || painIdx >= 0) {
+              morphTargets.push({
+                influences: obj.morphTargetInfluences,
+                closeIdx,
+                angerIdx,
+                painIdx
+              });
+            }
+          }
+        });
+
         glbRigs[targetStage] = {
           stage: targetStage,
           model,
@@ -2260,6 +2402,7 @@ export function createMeltryllisModel() {
           pelvisPivot,
           restPelvisY,
           materialRecords,
+          morphTargets,
           crystalBladeMat,
           bridalDecorPivots,
           waist: makeBoneRec('waist'),
@@ -2327,6 +2470,27 @@ export function createMeltryllisModel() {
     if (isGlbActive()) syncGlbPoseFromProcedural();
   }
 
+  function setHitFlash(intensity) {
+    const val = Math.max(0, Math.min(1, intensity || 0));
+    if (Math.abs(val - currentHitFlash) < 0.005) return;
+    currentHitFlash = val;
+    if (currentDissolveRatio <= 0.01) {
+      Object.values(mats).forEach(m => {
+        if (!m || !m.emissive) return;
+        if (val > 0.01) {
+          m.emissive.copy(_hitFlashColor);
+          m.emissiveIntensity = val * 0.72;
+        } else {
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
+        }
+      });
+      [1, 3].forEach(st => {
+        if (glbRigs[st]) applyDissolveToRig(glbRigs[st], 0);
+      });
+    }
+  }
+
   function setDissolveEffect(ratio) {
     const r = Math.max(0, Math.min(1, ratio));
     currentDissolveRatio = r;
@@ -2338,6 +2502,13 @@ export function createMeltryllisModel() {
         if (m.emissive) {
           m.emissive.setHex(0xffffff);
           m.emissiveIntensity = r * 1.6;
+        }
+      } else if (currentHitFlash > 0.01) {
+        m.transparent = false;
+        m.opacity = 1.0;
+        if (m.emissive) {
+          m.emissive.copy(_hitFlashColor);
+          m.emissiveIntensity = currentHitFlash * 0.72;
         }
       } else {
         m.transparent = false;
@@ -2431,6 +2602,45 @@ export function createMeltryllisModel() {
       updateHair(t, 0.22, 0.18, 3.0, 0.08);
       updateCoatFluidity(t, 0.05, 0, -1, 3.0, 0.06);
 
+    } else if (state === 'hurt') {
+      // 受擊後仰硬直（0.25s）：上半身與頭部向後仰、雙臂微張防禦、膝部緩衝退步
+      const recoil = Math.sin(Math.min(1, progress) * Math.PI);
+      const snap = Math.pow(recoil, 0.72);
+      pelvis.position.set(0, 1.15 - snap * 0.09, -snap * 0.05);
+      pelvis.rotation.set(-0.22 * snap, 0, 0.06 * snap);
+      torso.rotation.set(-0.34 * snap, 0, -0.08 * snap);
+      head.rotation.set(-0.28 * snap, 0.08 * snap, 0);
+      bones.armL.rotation.set(-0.52 * snap, 0, -0.78 * snap - 0.20);
+      bones.forearmL.rotation.set(-0.82 * snap, 0, 0.22);
+      bones.armR.rotation.set(-0.52 * snap, 0, 0.78 * snap + 0.20);
+      bones.forearmR.rotation.set(-0.82 * snap, 0, -0.22);
+      bones.legL.rotation.set(-0.18 * snap, 0, -0.06);
+      bones.kneeL.rotation.x = 0.22 * snap;
+      bones.legR.rotation.set(0.24 * snap, 0, 0.06);
+      bones.kneeR.rotation.x = 0.36 * snap;
+      updateHair(t, 0.52 * snap + 0.22, 0.15, 11.0, 0.12);
+      updateCoatFluidity(t, 0.38 * snap + 0.06, 0, 0.8, 11.0, 0.12);
+
+    } else if (state === 'ascSwitch') {
+      // 靈基切換芭蕾原地高速旋轉（0.65s 旋轉 720° 並微幅騰空、雙臂展開）
+      const p = Math.max(0, Math.min(1, progress));
+      const spinEase = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      const lift = Math.sin(p * Math.PI);
+      pelvis.position.set(0, 1.15 + lift * 0.42, 0);
+      pelvis.rotation.set(0.06 * lift, spinEase * Math.PI * 4, -0.05 * lift);
+      torso.rotation.set(-0.10 * lift, 0, 0.04 * lift);
+      head.rotation.set(0.08 * lift, 0, 0);
+      bones.legL.rotation.set(0.05 * lift, 0, -0.02);
+      bones.kneeL.rotation.x = 0.04;
+      bones.legR.rotation.set(-0.88 * lift, 0.32 * lift, 0.26 * lift);
+      bones.kneeR.rotation.x = 1.32 * lift;
+      bones.armL.rotation.set(-0.28 * lift, 0, -0.45 - 1.05 * lift);
+      bones.forearmL.rotation.set(-0.22 * (1 - lift * 0.5), 0, 0.14);
+      bones.armR.rotation.set(-0.28 * lift, 0, 0.45 + 1.05 * lift);
+      bones.forearmR.rotation.set(-0.22 * (1 - lift * 0.5), 0, -0.14);
+      updateHair(t, 0.92 * lift + 0.24, 0.72 * lift + 0.20, 16.0, 0.12);
+      updateCoatFluidity(t, 0.78 * lift + 0.08, Math.cos(pelvis.rotation.y), -Math.sin(pelvis.rotation.y), 16.0, 0.16);
+
     } else if (state === 'idle') {
       pelvis.position.set(0, 1.15 + Math.sin(t * 2.2) * 0.018, 0);
       torso.rotation.set(0.04 + Math.sin(t * 2.2) * 0.015, Math.sin(t * 1.1) * 0.04, 0);
@@ -2462,6 +2672,41 @@ export function createMeltryllisModel() {
       bones.kneeR.rotation.x = Math.max(0, stride) * 0.78 + 0.1;
       updateHair(t, 0.42, 0.88, 9.5, 0.15);
       updateCoatFluidity(t, 0.28, 0, -1, 9.0, 0.12);
+
+    } else if (state === 'skate') {
+      // [花式滑冰高速奔跑] 單足前滑、另一足優雅後展、雙臂橫展保持冰面平衡
+      const glide = Math.sin(t * 2.9);
+      const absG = Math.abs(glide);
+      const rightForward = glide >= 0;
+      const push = Math.min(1, absG * 1.35);
+
+      pelvis.position.set(0, 1.06 + (1 - push) * 0.04, 0);
+      pelvis.rotation.set(0.24, glide * 0.14, -glide * 0.16);
+      torso.rotation.set(0.26, glide * 0.22, glide * 0.08);
+      head.rotation.set(-0.20, -glide * 0.16, 0);
+
+      // 雙臂如花式滑冰般優雅橫向舒展平衡
+      bones.armL.rotation.set(0.18 - glide * 0.34, 0.12, -1.16 - push * 0.14);
+      bones.forearmL.rotation.set(-0.22, 0, 0.16);
+      bones.armR.rotation.set(0.18 + glide * 0.34, -0.12, 1.16 + push * 0.14);
+      bones.forearmR.rotation.set(-0.22, 0, -0.16);
+
+      if (rightForward) {
+        // 右刃足前滑壓冰，左刃足優雅後展微抬
+        bones.legR.rotation.set(-0.46 * push - 0.12, 0, 0.06);
+        bones.kneeR.rotation.x = 0.56 * push + 0.14;
+        bones.legL.rotation.set(0.92 * push + 0.18, 0, -0.14 * push);
+        bones.kneeL.rotation.x = 0.22 * push;
+      } else {
+        // 左刃足前滑壓冰，右刃足優雅後展微抬
+        bones.legL.rotation.set(-0.46 * push - 0.12, 0, -0.06);
+        bones.kneeL.rotation.x = 0.56 * push + 0.14;
+        bones.legR.rotation.set(0.92 * push + 0.18, 0, 0.14 * push);
+        bones.kneeR.rotation.x = 0.22 * push;
+      }
+
+      updateHair(t, 0.55, 1.18, 12.5, 0.12);
+      updateCoatFluidity(t, 0.48, -glide * 0.4, -1, 12.0, 0.15);
 
     } else if (state === 'dash') {
       pelvis.position.set(0, 1.02, 0);
@@ -3133,6 +3378,242 @@ export function createMeltryllisModel() {
         updateCoatFluidity(pTime, 0.72 * arc, 0, -0.8, 11, 0.14);
       }
 
+    } else if (state === 'skillE_follow') {
+      // [灼燒臟腑・二段派生：雙重踏舞・連段派生]
+      // 0.00 ~ 0.56: 凌空躍起 540° 空中迴旋雙刃斬
+      // 0.56 ~ 0.80: 急墜戰斧式下劈重斬（觸發水波衝擊波）
+      // 0.80 ~ 1.00: 輕盈單膝壓低落地收招
+      const asc3CrystalMat = glbRigs[3] ? glbRigs[3].asc3CrystalMat : null;
+      if (progress < 0.56) {
+        const sub = progress / 0.56;
+        const arc = Math.sin(sub * Math.PI * 0.85);
+        pelvis.position.set(0, 1.18 + arc * 1.48, 0);
+        pelvis.rotation.order = 'YXZ';
+        pelvis.rotation.set(0.24, sub * Math.PI * 3.0, -0.22 * Math.sin(sub * Math.PI));
+        torso.rotation.set(0.16, 0.18, 0.10);
+        head.rotation.set(-0.12, -0.10, 0);
+
+        // 雙刃剪刀腳凌空掃擊姿態
+        bones.legR.rotation.set(-1.32, 0, 0.52);
+        bones.kneeR.rotation.x = 0.08;
+        bones.legL.rotation.set(0.42, 0, -0.46);
+        bones.kneeL.rotation.x = 0.38;
+
+        // 雙臂大幅舒展保持芭蕾空中旋轉軸線
+        bones.armL.rotation.set(-0.55, 0, -1.35);
+        bones.forearmL.rotation.set(-0.25, 0, 0.18);
+        bones.armR.rotation.set(-0.55, 0, 1.35);
+        bones.forearmR.rotation.set(-0.25, 0, -0.18);
+
+        if (tips.edgeGlowMat) {
+          tips.edgeGlowMat.color.setHex(0x38bdf8);
+          if (tips.edgeGlowMat.emissive) {
+            tips.edgeGlowMat.emissive.setHex(0x00f0ff);
+            tips.edgeGlowMat.emissiveIntensity = 3.6;
+          }
+        }
+        if (asc3CrystalMat && currentDissolveRatio <= 0.01) {
+          asc3CrystalMat.emissive.setHex(0x00f0ff);
+          asc3CrystalMat.emissiveIntensity = 1.65;
+        }
+        updateHair(t, 0.94, 0.92, 18, 0.14);
+        updateCoatFluidity(t, 0.78, Math.cos(pelvis.rotation.y), -Math.sin(pelvis.rotation.y), 18, 0.18);
+
+      } else if (progress < 0.80) {
+        const sub = (progress - 0.56) / 0.24;
+        const slamEase = sub * sub;
+        pelvis.position.set(0, 2.38 * (1 - slamEase) + 0.96 * slamEase, 0);
+        pelvis.rotation.order = 'YXZ';
+        pelvis.rotation.set(0.68 * slamEase - 0.18 * (1 - slamEase), 0, 0);
+        torso.rotation.set(0.42 * slamEase, 0, 0);
+        head.rotation.set(-0.24, 0, 0);
+
+        // 右腳刃高舉過頂並全力垂直下劈
+        bones.legR.rotation.set(-2.05 * (1 - slamEase) + (-0.95) * slamEase, 0, 0.08);
+        bones.kneeR.rotation.x = 0.06;
+        bones.legL.rotation.set(0.32, 0, -0.14);
+        bones.kneeL.rotation.x = 0.72 * slamEase;
+
+        bones.armL.rotation.set(-1.05 * (1 - slamEase) + 0.65 * slamEase, 0, -1.12);
+        bones.armR.rotation.set(-1.05 * (1 - slamEase) + 0.65 * slamEase, 0, 1.12);
+
+        if (tips.edgeGlowMat) {
+          tips.edgeGlowMat.color.setHex(0xe0f2fe);
+          if (tips.edgeGlowMat.emissive) {
+            tips.edgeGlowMat.emissive.setHex(0x38bdf8);
+            tips.edgeGlowMat.emissiveIntensity = 5.0;
+          }
+        }
+        if (asc3CrystalMat && currentDissolveRatio <= 0.01) {
+          asc3CrystalMat.emissive.setHex(0x38bdf8);
+          asc3CrystalMat.emissiveIntensity = 2.15;
+        }
+        updateHair(t, 0.96, 1.18, 16, 0.14);
+        updateCoatFluidity(t, 0.82, 0, -1.2, 16, 0.18);
+
+      } else {
+        const sub = (progress - 0.80) / 0.20;
+        const recover = 1 - sub;
+        pelvis.position.set(0, 0.96 + sub * 0.20, 0);
+        pelvis.rotation.order = 'YXZ';
+        pelvis.rotation.set(0.30 * recover, 0, 0);
+        torso.rotation.set(0.28 * recover, 0, 0);
+        head.rotation.set(-0.14 * recover, 0, 0);
+
+        bones.legR.rotation.set(-0.78 * recover, 0, 0.10 * recover);
+        bones.kneeR.rotation.x = 0.95 * recover;
+        bones.legL.rotation.set(0.22 * recover, 0, -0.08 * recover);
+        bones.kneeL.rotation.x = 0.85 * recover;
+
+        bones.armL.rotation.set(0.35 * recover, 0, -0.85 * recover);
+        bones.armR.rotation.set(0.35 * recover, 0, 0.85 * recover);
+
+        if (tips.edgeGlowMat) {
+          tips.edgeGlowMat.color.setHex(0x80f4ff);
+          if (tips.edgeGlowMat.emissive) tips.edgeGlowMat.emissiveIntensity = 0;
+        }
+        if (asc3CrystalMat && currentDissolveRatio <= 0.01) {
+          asc3CrystalMat.emissive.setHex(0x0284c7);
+          asc3CrystalMat.emissiveIntensity = 0.28;
+        }
+        updateHair(t, 0.56, 0.42, 9, 0.08);
+        updateCoatFluidity(t, 0.42 * recover + 0.12, 0, -1, 9, 0.10);
+      }
+
+    } else if (state === 'skillE_follow_asc1') {
+      // [靈基 1 專屬 E 二段派生：凌空躍頂・交替重踩] 總長 1.48 秒
+      // 0.00 ~ 0.24: 前空翻躍上目標頭頂高空
+      // 0.24 ~ 0.88: 空中快速 4 次左右刀刃高跟交替垂直連環重踩（每下 0.16s）
+      // 0.88 ~ 1.08: 高空微頓蓄力
+      // 1.08 ~ 1.28: 雙足垂直下墜重踏衝擊波落地
+      // 1.28 ~ 1.48: 單膝壓低緩衝恢復站姿
+      const totalDur = 1.48;
+      const pTime = progress * totalDur;
+
+      if (pTime < 0.24) {
+        const sub = pTime / 0.24;
+        pelvis.position.set(0, 1.15 + Math.sin(sub * Math.PI * 0.5) * 1.72, 0);
+        pelvis.rotation.set(sub * Math.PI * 2, 0, 0);
+        torso.rotation.set(0.28, 0, 0);
+        bones.legR.rotation.set(-0.95, 0, 0.08);
+        bones.kneeR.rotation.x = 1.15;
+        bones.legL.rotation.set(-0.75, 0, -0.08);
+        bones.kneeL.rotation.x = 1.05;
+        bones.armL.rotation.set(0.45, 0, -0.85);
+        bones.armR.rotation.set(0.45, 0, 0.85);
+        updateHair(t, 0.88, 1.08, 16, 0.12);
+        updateCoatFluidity(t, 0.72, 0, -1, 16, 0.16);
+
+      } else if (pTime < 0.88) {
+        const localT = pTime - 0.24;
+        const stepIdx = Math.min(3, Math.floor(localT / 0.16));
+        const sub = (localT % 0.16) / 0.16;
+        const thrust = Math.sin(sub * Math.PI);
+        const rightStomp = (stepIdx % 2 === 0);
+
+        pelvis.position.set(0, 2.75 - thrust * 0.56, 0);
+        pelvis.rotation.set(0.18 + thrust * 0.14, rightStomp ? -0.18 : 0.18, rightStomp ? -0.08 : 0.08);
+        torso.rotation.set(0.24, rightStomp ? 0.16 : -0.16, 0);
+        head.rotation.set(0.32, 0, 0);
+
+        if (rightStomp) {
+          // 右刃足如利矛垂直下踩，左膝高收蓄力
+          bones.legR.rotation.set(0.14 * thrust - 0.10, 0, 0.04);
+          bones.kneeR.rotation.x = 0.03;
+          bones.legL.rotation.set(-1.28, 0, -0.12);
+          bones.kneeL.rotation.x = 1.48;
+        } else {
+          // 左刃足垂直下踩，右膝高收蓄力
+          bones.legL.rotation.set(0.14 * thrust - 0.10, 0, -0.04);
+          bones.kneeL.rotation.x = 0.03;
+          bones.legR.rotation.set(-1.28, 0, 0.12);
+          bones.kneeR.rotation.x = 1.48;
+        }
+
+        bones.armL.rotation.set(-0.35, 0, -1.25 - thrust * 0.18);
+        bones.forearmL.rotation.set(-0.25, 0, 0.15);
+        bones.armR.rotation.set(-0.35, 0, 1.25 + thrust * 0.18);
+        bones.forearmR.rotation.set(-0.25, 0, -0.15);
+
+        if (tips.edgeGlowMat) {
+          tips.edgeGlowMat.color.setHex(rightStomp ? 0x38bdf8 : 0xc084fc);
+          if (tips.edgeGlowMat.emissive) {
+            tips.edgeGlowMat.emissive.setHex(rightStomp ? 0x6366f1 : 0xa855f7);
+            tips.edgeGlowMat.emissiveIntensity = 3.2 + thrust * 2.0;
+          }
+        }
+        updateHair(t, 0.94, 0.85, 18, 0.12);
+        updateCoatFluidity(t, 0.78, 0, -0.8, 18, 0.16);
+
+      } else if (pTime < 1.08) {
+        // 高空微頓蓄力：雙膝收攏抬升，雙刃高蓄能量
+        const sub = (pTime - 0.88) / 0.20;
+        pelvis.position.set(0, 2.75 + Math.sin(sub * Math.PI * 0.5) * 0.48, 0);
+        pelvis.rotation.set(-0.18 * sub, 0, 0);
+        torso.rotation.set(-0.14 * sub, 0, 0);
+        head.rotation.set(0.36, 0, 0);
+        bones.legR.rotation.set(-1.35 * sub - 0.25, 0, 0.06);
+        bones.kneeR.rotation.x = 1.52 * sub + 0.25;
+        bones.legL.rotation.set(-1.35 * sub - 0.25, 0, -0.06);
+        bones.kneeL.rotation.x = 1.52 * sub + 0.25;
+        bones.armL.rotation.set(-1.35 * sub, 0, -1.05);
+        bones.armR.rotation.set(-1.35 * sub, 0, 1.05);
+        if (tips.edgeGlowMat) {
+          tips.edgeGlowMat.color.setHex(0xe0e7ff);
+          if (tips.edgeGlowMat.emissive) {
+            tips.edgeGlowMat.emissive.setHex(0x818cf8);
+            tips.edgeGlowMat.emissiveIntensity = 4.6;
+          }
+        }
+        updateHair(t, 0.96, 0.92, 16, 0.10);
+        updateCoatFluidity(t, 0.85, 0, -0.6, 16, 0.16);
+
+      } else if (pTime < 1.28) {
+        // 雙足併攏垂直下墜重踏衝擊波！
+        const sub = (pTime - 1.08) / 0.20;
+        const drop = sub * sub;
+        pelvis.position.set(0, 3.23 * (1 - drop) + 0.94 * drop, 0);
+        pelvis.rotation.set(0.36 * drop, 0, 0);
+        torso.rotation.set(0.28 * drop, 0, 0);
+        head.rotation.set(0.24 * (1 - drop) - 0.16 * drop, 0, 0);
+        bones.legR.rotation.set(0.08, 0, 0.03);
+        bones.kneeR.rotation.x = 0.03;
+        bones.legL.rotation.set(0.08, 0, -0.03);
+        bones.kneeL.rotation.x = 0.03;
+        bones.armL.rotation.set(-0.65, 0, -1.42);
+        bones.armR.rotation.set(-0.65, 0, 1.42);
+        if (tips.edgeGlowMat) {
+          tips.edgeGlowMat.color.setHex(0xffffff);
+          if (tips.edgeGlowMat.emissive) {
+            tips.edgeGlowMat.emissive.setHex(0x6366f1);
+            tips.edgeGlowMat.emissiveIntensity = 5.4;
+          }
+        }
+        updateHair(t, 0.98, 1.25, 18, 0.14);
+        updateCoatFluidity(t, 0.88, 0, -1.2, 18, 0.18);
+
+      } else {
+        // 落地緩衝收招
+        const sub = (pTime - 1.28) / 0.20;
+        const rec = 1 - sub;
+        pelvis.position.set(0, 0.94 + sub * 0.21, 0);
+        pelvis.rotation.set(0.32 * rec, 0, 0);
+        torso.rotation.set(0.28 * rec, 0, 0);
+        head.rotation.set(-0.18 * rec, 0, 0);
+        bones.legR.rotation.set(-0.68 * rec, 0, 0.08 * rec);
+        bones.kneeR.rotation.x = 0.92 * rec;
+        bones.legL.rotation.set(0.22 * rec, 0, -0.08 * rec);
+        bones.kneeL.rotation.x = 0.78 * rec;
+        bones.armL.rotation.set(0.32 * rec, 0, -0.95 * rec);
+        bones.armR.rotation.set(0.32 * rec, 0, 0.95 * rec);
+        if (tips.edgeGlowMat) {
+          tips.edgeGlowMat.color.setHex(0x80f4ff);
+          if (tips.edgeGlowMat.emissive) tips.edgeGlowMat.emissiveIntensity = 0;
+        }
+        updateHair(t, 0.58 * rec + 0.24, 0.45 * rec + 0.20, 9, 0.08);
+        updateCoatFluidity(t, 0.45 * rec + 0.08, 0, -1, 9, 0.10);
+      }
+
     } else if (state === 'skillR') {
       // [黑天鵝迴旋] 雙腳收攏旋轉 -> 雙手逐步往頭頂舉高 -> Ending Pose 橫向張開雙手
       if (progress < 0.80) {
@@ -3291,7 +3772,9 @@ export function createMeltryllisModel() {
     }
 
     syncGlbPoseFromProcedural();
+    updateFacialExpressions(dt, state, progress);
+    updateAfterimages(dt);
   }
 
-  return { root, bones: exportedBones, tips, updateAnimation, setAscension, setDissolveEffect };
+  return { root, bones: exportedBones, tips, updateAnimation, setAscension, setDissolveEffect, setHitFlash, spawnAfterimage };
 }
