@@ -103,13 +103,13 @@ const TALENT_POOL = [
 // =========================================================================
 // [AUDIO & VOICE SYSTEM] 4軌獨立音量控制（整體 / BGM / 語音 / 特效）+ 17段語音
 // =========================================================================
-const AUDIO_SAVE_KEY = 'meltryllis_audio_settings_v1';
+const AUDIO_SAVE_KEY = 'meltryllis_audio_settings_v2';
 const audioSettings = {
   muted: false,
-  master: 1.0,
-  bgm: 0.45,
-  voice: 0.90,
-  sfx: 0.80
+  master: 0.60,
+  bgm: 0.26,
+  voice: 0.36,
+  sfx: 0.95
 };
 
 try {

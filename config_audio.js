@@ -84,16 +84,44 @@ export function setBossMusicMode(active) {
 }
 
 export const SoundFX = (() => {
+  const SFX_BASE_BOOST = 1.8;
   let ctx = null;
+  let masterGain = null;
+  let compressor = null;
   let noiseBuffer = null;
   let muted = false;
+  let masterVolume = 1.0;
   let synthBgmOn = false;
   let synthTimer = null;
   let stepIdx = 0;
 
+  function updateMasterGain() {
+    if (ctx && masterGain) {
+      masterGain.gain.setValueAtTime(muted ? 0 : masterVolume * SFX_BASE_BOOST, ctx.currentTime);
+    }
+  }
+
+  function setMasterVolume(vol) {
+    masterVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+    muted = masterVolume <= 0.001;
+    updateMasterGain();
+  }
+
   function ensureCtx() {
     if (!ctx) {
       ctx = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(muted ? 0 : masterVolume * SFX_BASE_BOOST, ctx.currentTime);
+
+      compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-12, ctx.currentTime);
+      compressor.knee.setValueAtTime(18, ctx.currentTime);
+      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+      compressor.release.setValueAtTime(0.12, ctx.currentTime);
+
+      masterGain.connect(compressor);
+      compressor.connect(ctx.destination);
       const bufLen = ctx.sampleRate * 1.5;
       noiseBuffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
       const data = noiseBuffer.getChannelData(0);
@@ -120,7 +148,7 @@ export const SoundFX = (() => {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(masterGain);
     src.start(now);
     src.stop(now + dur);
   }
@@ -140,7 +168,7 @@ export const SoundFX = (() => {
     gain.gain.setValueAtTime(0.09, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(masterGain);
     osc.start(now);
     osc.stop(now + dur);
   }
@@ -161,7 +189,7 @@ export const SoundFX = (() => {
     punchGain.gain.setValueAtTime(isHeavy ? 0.28 : 0.15, now);
     punchGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     punch.connect(punchGain);
-    punchGain.connect(ctx.destination);
+    punchGain.connect(masterGain);
     punch.start(now);
     punch.stop(now + dur);
 
@@ -175,7 +203,7 @@ export const SoundFX = (() => {
         gGain.gain.setValueAtTime(0.06, now + idx * 0.03);
         gGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
         glint.connect(gGain);
-        gGain.connect(ctx.destination);
+        gGain.connect(masterGain);
         glint.start(now + idx * 0.03);
         glint.stop(now + 0.26);
       });
@@ -198,7 +226,7 @@ export const SoundFX = (() => {
       gain.gain.setValueAtTime(0.08 / (i + 1), now + i * 0.035);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(masterGain);
       osc.start(now + i * 0.035);
       osc.stop(now + 0.38);
     });
@@ -218,7 +246,7 @@ export const SoundFX = (() => {
     gain.gain.linearRampToValueAtTime(0.11, now + dur * 0.85);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(masterGain);
     osc.start(now);
     osc.stop(now + dur);
   }
@@ -236,7 +264,7 @@ export const SoundFX = (() => {
     gain.gain.setValueAtTime(0.14, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(masterGain);
     osc.start(now);
     osc.stop(now + 0.5);
   }
@@ -254,7 +282,7 @@ export const SoundFX = (() => {
       gain.gain.setValueAtTime(0.08, now + i * 0.08);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 1.25);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(masterGain);
       osc.start(now + i * 0.08);
       osc.stop(now + i * 0.08 + 1.25);
     });
@@ -277,7 +305,7 @@ export const SoundFX = (() => {
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.7);
 
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(masterGain);
       osc.start(now);
       osc.stop(now + 2.75);
     });
@@ -297,7 +325,7 @@ export const SoundFX = (() => {
       gain.gain.linearRampToValueAtTime(0.08, now + i * 0.28 + 0.12);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.28 + 1.4);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(masterGain);
       osc.start(now + i * 0.28);
       osc.stop(now + i * 0.28 + 1.45);
     });
@@ -307,8 +335,10 @@ export const SoundFX = (() => {
     if (synthBgmOn === enable) return;
     synthBgmOn = enable;
     const btn = document.getElementById('btn-synth-bgm');
-    btn.textContent = `合成器BGM:${synthBgmOn ? '開' : '關'}`;
-    btn.classList.toggle('active', synthBgmOn);
+    if (btn) {
+      btn.textContent = `合成器BGM:${synthBgmOn ? '開' : '關'}`;
+      btn.classList.toggle('active', synthBgmOn);
+    }
 
     if (synthBgmOn) {
       ensureCtx();
@@ -326,7 +356,7 @@ export const SoundFX = (() => {
         osc.frequency.setValueAtTime(freq, now);
         gain.gain.setValueAtTime(0.045, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-        osc.connect(gain); gain.connect(ctx.destination);
+        osc.connect(gain); gain.connect(masterGain);
         osc.start(now); osc.stop(now + 0.35);
       }, 360);
     } else {
@@ -337,18 +367,11 @@ export const SoundFX = (() => {
   return {
     playSlash, playHit, playChargeUp, playBeamLaser, playSkillChime, playNoblePhantasm,
     playPillarWail, playServantDissolve,
+    setMasterVolume,
     toggleSynthBGM() { setSynthBGM(!synthBgmOn); },
     enableFallback() { setSynthBGM(true); },
-    toggleMute() { muted = !muted; return muted; }
+    toggleMute() { muted = !muted; updateMasterGain(); return muted; }
   };
 })();
 
 window.enableSynthFallbackBGM = () => SoundFX.enableFallback();
-const btnBgm1 = document.getElementById('btn-bgm-1');
-if (btnBgm1) btnBgm1.onclick = () => { /* 保留原本內容 */ };
-
-const btnBgm2 = document.getElementById('btn-bgm-2');
-if (btnBgm2) btnBgm2.onclick = () => { /* 保留原本內容 */ };
-
-const btnSynthBgm = document.getElementById('btn-synth-bgm');
-if (btnSynthBgm) btnSynthBgm.onclick = () => { /* 保留原本內容 */ };

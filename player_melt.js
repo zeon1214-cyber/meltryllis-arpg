@@ -1,7 +1,8 @@
 // =========================================================================
-// [MODULE: PLAYER_MODEL v27] 頭頂旋轉星星暈眩光環 + 英靈退去/靈基重構白光消散
+// [MODULE: PLAYER_MODEL v30] 靈基 3 多層次白紗內襯裙、蕾絲鏤空下擺與頭紗飄帶
 // =========================================================================
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createTaperedRibbonGeometry } from './world_vfx.js';
 
 function createToonGradientMap() {
@@ -310,6 +311,483 @@ function createAbdomenSkinTexture() {
   return tex;
 }
 
+function createMeltGlbEyeTextures() {
+  const size = 512;
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const irisRx = 106;
+  const irisRy = 116;
+
+  // 1. 基礎貼圖（眼白 + 紫藍漸層虹膜 + 瞳孔 + 高光，對應 Mesh[6] UV r=0..0.385）
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const ctx = colorCanvas.getContext('2d');
+
+  // 柔和眼白底色 + 上眼瞼陰影
+  ctx.fillStyle = '#f7f9ff';
+  ctx.fillRect(0, 0, size, size);
+  const scleraShadow = ctx.createLinearGradient(0, 48, 0, 225);
+  scleraShadow.addColorStop(0, 'rgba(132, 142, 198, 0.44)');
+  scleraShadow.addColorStop(0.55, 'rgba(155, 165, 218, 0.16)');
+  scleraShadow.addColorStop(1, 'rgba(247, 249, 255, 0)');
+  ctx.fillStyle = scleraShadow;
+  ctx.fillRect(0, 0, size, 230);
+
+  // 虹膜主體（紫藍至冰青的 FGO 梅爾特莉莉絲瞳色）
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, irisRx, irisRy, 0, 0, Math.PI * 2);
+  ctx.clip();
+
+  const irisGrad = ctx.createLinearGradient(cx, cy - irisRy, cx, cy + irisRy);
+  irisGrad.addColorStop(0.00, '#16144a');
+  irisGrad.addColorStop(0.28, '#2b389e');
+  irisGrad.addColorStop(0.55, '#5b5ce6');
+  irisGrad.addColorStop(0.76, '#60a5fa');
+  irisGrad.addColorStop(0.92, '#a5e8ff');
+  irisGrad.addColorStop(1.00, '#c4b5fd');
+  ctx.fillStyle = irisGrad;
+  ctx.fillRect(cx - irisRx, cy - irisRy, irisRx * 2, irisRy * 2);
+
+  // 放射狀虹膜細紋
+  for (let i = 0; i < 48; i++) {
+    const ang = (i / 48) * Math.PI * 2;
+    const x1 = cx + Math.cos(ang) * 32;
+    const y1 = cy + Math.sin(ang) * 38;
+    const x2 = cx + Math.cos(ang) * irisRx;
+    const y2 = cy + Math.sin(ang) * irisRy;
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(196, 181, 253, 0.28)' : 'rgba(20, 18, 72, 0.30)';
+    ctx.lineWidth = i % 3 === 0 ? 3.2 : 1.8;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+
+  // 下方新月形紫青反光（寶石感）
+  const lowerGlow = ctx.createRadialGradient(cx, cy + 56, 8, cx, cy + 48, 86);
+  lowerGlow.addColorStop(0.0, 'rgba(186, 245, 255, 0.92)');
+  lowerGlow.addColorStop(0.45, 'rgba(139, 152, 255, 0.55)');
+  lowerGlow.addColorStop(1.0, 'rgba(91, 92, 230, 0)');
+  ctx.fillStyle = lowerGlow;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 52, 78, 56, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 內圈淡紫環暈
+  ctx.strokeStyle = 'rgba(165, 180, 252, 0.48)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 2, 54, 62, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 上方睫毛投影暗部
+  const topShade = ctx.createLinearGradient(0, cy - irisRy, 0, cy + 8);
+  topShade.addColorStop(0.0, 'rgba(12, 10, 40, 0.72)');
+  topShade.addColorStop(0.55, 'rgba(22, 20, 68, 0.28)');
+  topShade.addColorStop(1.0, 'rgba(22, 20, 68, 0)');
+  ctx.fillStyle = topShade;
+  ctx.fillRect(cx - irisRx, cy - irisRy, irisRx * 2, irisRy + 10);
+
+  // 瞳孔（深紫黑垂直橢圓 + 柔和紫邊）
+  const pupilGlow = ctx.createRadialGradient(cx, cy + 2, 16, cx, cy + 2, 46);
+  pupilGlow.addColorStop(0.0, '#0f0c29');
+  pupilGlow.addColorStop(0.68, '#171242');
+  pupilGlow.addColorStop(1.0, 'rgba(46, 36, 118, 0)');
+  ctx.fillStyle = pupilGlow;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 2, 44, 52, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#0c0a24';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 2, 30, 40, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 動漫高光點
+  ctx.fillStyle = '#ffffff';
+  ctx.save();
+  ctx.translate(cx - 42, cy - 42);
+  ctx.rotate(-0.28);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 17, 13, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.beginPath();
+  ctx.arc(cx + 40, cy - 30, 7.5, 0, Math.PI * 2);
+  ctx.arc(cx + 30, cy + 48, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // 虹膜外圈深紫邊框（清晰輪廓）
+  ctx.strokeStyle = '#141136';
+  ctx.lineWidth = 7.5;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, irisRx, irisRy, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 2. 自發光貼圖（僅讓紫藍虹膜與高光微亮，眼白維持不發光）
+  const emissiveCanvas = document.createElement('canvas');
+  emissiveCanvas.width = size;
+  emissiveCanvas.height = size;
+  const ectx = emissiveCanvas.getContext('2d');
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, size, size);
+
+  ectx.save();
+  ectx.beginPath();
+  ectx.ellipse(cx, cy, irisRx - 2, irisRy - 2, 0, 0, Math.PI * 2);
+  ectx.clip();
+  ectx.drawImage(colorCanvas, 0, 0);
+  ectx.restore();
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.flipY = false;
+  map.needsUpdate = true;
+
+  const emissiveMap = new THREE.CanvasTexture(emissiveCanvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.flipY = false;
+  emissiveMap.needsUpdate = true;
+
+  return { map, emissiveMap };
+}
+
+function createAsc3BridalLaceTextures() {
+  const size = 512;
+
+  // 1. 彩色貼圖（象牙白薄紗 + 網眼菱格 + 精緻蕾絲雕花 + 水藍波浪滾邊）
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const ctx = colorCanvas.getContext('2d');
+
+  // 柔和象牙白至淡冰藍縱向漸層底色
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, size);
+  baseGrad.addColorStop(0.00, '#ffffff');
+  baseGrad.addColorStop(0.58, '#f8fafc');
+  baseGrad.addColorStop(0.82, '#e0f2fe');
+  baseGrad.addColorStop(0.94, '#bae6fd');
+  baseGrad.addColorStop(1.00, '#7dd3fc');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  // 上半部細緻白紗菱格網眼紋理
+  ctx.strokeStyle = 'rgba(224, 242, 254, 0.72)';
+  ctx.lineWidth = 1.2;
+  const gridStep = 16;
+  for (let i = -size; i < size * 2; i += gridStep) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + size * 0.78, size * 0.78);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i - size * 0.78, size * 0.78);
+    ctx.stroke();
+  }
+
+  // 輕柔縱向褶皺高光條紋
+  for (let x = 0; x < size; x += 32) {
+    const foldGrad = ctx.createLinearGradient(x, 0, x + 32, 0);
+    foldGrad.addColorStop(0.0, 'rgba(186, 230, 253, 0.24)');
+    foldGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.35)');
+    foldGrad.addColorStop(1.0, 'rgba(186, 230, 253, 0.24)');
+    ctx.fillStyle = foldGrad;
+    ctx.fillRect(x, 0, 32, 415);
+  }
+
+  // 中下段精緻蕾絲雕花帶（y = 330 ~ 408）
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(0, 334); ctx.lineTo(size, 334);
+  ctx.moveTo(0, 404); ctx.lineTo(size, 404);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#7dd3fc';
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(0, 340); ctx.lineTo(size, 340);
+  ctx.moveTo(0, 398); ctx.lineTo(size, 398);
+  ctx.stroke();
+
+  const motifCount = 8;
+  const motifW = size / motifCount;
+  for (let i = 0; i < motifCount; i++) {
+    const mx = (i + 0.5) * motifW;
+    const my = 369;
+
+    // 菱形藤蔓花紋框
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(mx, my - 24);
+    ctx.lineTo(mx + 22, my);
+    ctx.lineTo(mx, my + 24);
+    ctx.lineTo(mx - 22, my);
+    ctx.closePath();
+    ctx.stroke();
+
+    // 內圈水藍刺繡花蕊
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(mx, my, 10, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    for (let p = 0; p < 6; p++) {
+      const a = (p / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(mx + Math.cos(a) * 14, my + Math.sin(a) * 14, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 下擺波浪貝殼蕾絲邊（8 組拱形扇貝 + 水藍緞面滾邊）
+  const scallopR = motifW * 0.5;
+  const scallopCenterY = 448;
+  for (let i = 0; i < motifCount; i++) {
+    const sx = (i + 0.5) * motifW;
+
+    // 扇形蕾絲放射細絲
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.0;
+    for (let k = -4; k <= 4; k++) {
+      const ang = Math.PI * 0.5 + k * 0.28;
+      ctx.beginPath();
+      ctx.moveTo(sx, scallopCenterY - 10);
+      ctx.lineTo(sx + Math.cos(ang) * (scallopR - 3), scallopCenterY + Math.sin(ang) * (scallopR - 3));
+      ctx.stroke();
+    }
+
+    // 貝殼外緣白色蕾絲邊
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.arc(sx, scallopCenterY, scallopR - 3, 0, Math.PI, false);
+    ctx.stroke();
+
+    // 貝殼最外緣精緻水藍滾邊（#38BDF8）
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(sx, scallopCenterY, scallopR - 1, 0.06, Math.PI - 0.06, false);
+    ctx.stroke();
+
+    // 貝殼內層亮冰藍雙線滾邊
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(sx, scallopCenterY - 2, scallopR - 11, 0.16, Math.PI - 0.16, false);
+    ctx.stroke();
+
+    // 珍珠小圓點（Picot）
+    ctx.fillStyle = '#e0f2fe';
+    for (let d = 1; d <= 5; d++) {
+      const ang = (d / 6) * Math.PI;
+      ctx.beginPath();
+      ctx.arc(sx + Math.cos(ang) * (scallopR + 2), scallopCenterY + Math.sin(ang) * (scallopR + 2), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 2. 透明遮罩（alphaMap：白 = 不透明、黑 = 鏤空透明，與彩色貼圖完全對位）
+  const alphaCanvas = document.createElement('canvas');
+  alphaCanvas.width = size;
+  alphaCanvas.height = size;
+  const actx = alphaCanvas.getContext('2d');
+
+  // 先填全黑（確保扇貝下擺外側完全透明裁切）
+  actx.fillStyle = '#000000';
+  actx.fillRect(0, 0, size, size);
+
+  // 上半部薄紗主體（頂端柔和漸入避免接縫生硬）
+  const bodyAlphaGrad = actx.createLinearGradient(0, 0, 0, 448);
+  bodyAlphaGrad.addColorStop(0.00, 'rgb(36, 36, 36)');
+  bodyAlphaGrad.addColorStop(0.09, 'rgb(122, 122, 122)');
+  bodyAlphaGrad.addColorStop(0.72, 'rgb(138, 138, 138)');
+  bodyAlphaGrad.addColorStop(0.90, 'rgb(155, 155, 155)');
+  bodyAlphaGrad.addColorStop(1.00, 'rgb(128, 128, 128)');
+  actx.fillStyle = bodyAlphaGrad;
+  actx.fillRect(0, 0, size, 448);
+
+  // 網眼菱格提亮（讓白紗有細密織紋透氣感）
+  actx.strokeStyle = 'rgb(185, 185, 185)';
+  actx.lineWidth = 1.2;
+  for (let i = -size; i < size * 2; i += gridStep) {
+    actx.beginPath();
+    actx.moveTo(i, 0);
+    actx.lineTo(i + size * 0.78, size * 0.78);
+    actx.stroke();
+    actx.beginPath();
+    actx.moveTo(i, 0);
+    actx.lineTo(i - size * 0.78, size * 0.78);
+    actx.stroke();
+  }
+
+  // 蕾絲雕花帶鏤空孔洞 + 實心刺繡紋
+  actx.fillStyle = 'rgb(28, 28, 28)';
+  actx.fillRect(0, 342, size, 54);
+
+  actx.strokeStyle = 'rgb(245, 245, 245)';
+  actx.lineWidth = 4.2;
+  actx.beginPath();
+  actx.moveTo(0, 336); actx.lineTo(size, 336);
+  actx.moveTo(0, 402); actx.lineTo(size, 402);
+  actx.stroke();
+
+  for (let i = 0; i < motifCount; i++) {
+    const mx = (i + 0.5) * motifW;
+    const my = 369;
+
+    actx.strokeStyle = 'rgb(242, 242, 242)';
+    actx.lineWidth = 3.8;
+    actx.beginPath();
+    actx.moveTo(mx, my - 24);
+    actx.lineTo(mx + 22, my);
+    actx.lineTo(mx, my + 24);
+    actx.lineTo(mx - 22, my);
+    actx.closePath();
+    actx.stroke();
+
+    actx.strokeStyle = 'rgb(235, 235, 235)';
+    actx.lineWidth = 2.8;
+    actx.beginPath();
+    actx.arc(mx, my, 10, 0, Math.PI * 2);
+    actx.stroke();
+
+    actx.fillStyle = 'rgb(248, 248, 248)';
+    for (let p = 0; p < 6; p++) {
+      const a = (p / 6) * Math.PI * 2;
+      actx.beginPath();
+      actx.arc(mx + Math.cos(a) * 14, my + Math.sin(a) * 14, 3.2, 0, Math.PI * 2);
+      actx.fill();
+    }
+  }
+
+  // 扇貝下擺遮罩：拱形內部半透鏤空、放射細絲與水藍外框完全清晰不透明
+  for (let i = 0; i < motifCount; i++) {
+    const sx = (i + 0.5) * motifW;
+
+    actx.fillStyle = 'rgb(62, 62, 62)';
+    actx.beginPath();
+    actx.arc(sx, scallopCenterY, scallopR - 2, 0, Math.PI, false);
+    actx.closePath();
+    actx.fill();
+
+    actx.strokeStyle = 'rgb(230, 230, 230)';
+    actx.lineWidth = 2.4;
+    for (let k = -4; k <= 4; k++) {
+      const ang = Math.PI * 0.5 + k * 0.28;
+      actx.beginPath();
+      actx.moveTo(sx, scallopCenterY - 10);
+      actx.lineTo(sx + Math.cos(ang) * (scallopR - 3), scallopCenterY + Math.sin(ang) * (scallopR - 3));
+      actx.stroke();
+    }
+
+    actx.strokeStyle = 'rgb(255, 255, 255)';
+    actx.lineWidth = 7.5;
+    actx.beginPath();
+    actx.arc(sx, scallopCenterY, scallopR - 2, 0, Math.PI, false);
+    actx.stroke();
+
+    actx.strokeStyle = 'rgb(225, 225, 225)';
+    actx.lineWidth = 2.5;
+    actx.beginPath();
+    actx.arc(sx, scallopCenterY - 2, scallopR - 11, 0.16, Math.PI - 0.16, false);
+    actx.stroke();
+
+    actx.fillStyle = 'rgb(250, 250, 250)';
+    for (let d = 1; d <= 5; d++) {
+      const ang = (d / 6) * Math.PI;
+      actx.beginPath();
+      actx.arc(sx + Math.cos(ang) * (scallopR + 2), scallopCenterY + Math.sin(ang) * (scallopR + 2), 2.8, 0, Math.PI * 2);
+      actx.fill();
+    }
+  }
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  map.needsUpdate = true;
+
+  const alphaMap = new THREE.CanvasTexture(alphaCanvas);
+  alphaMap.wrapS = THREE.RepeatWrapping;
+  alphaMap.wrapT = THREE.ClampToEdgeWrapping;
+  alphaMap.needsUpdate = true;
+
+  return { map, alphaMap };
+}
+
+function createWavyBridalRibbonGeometry({
+  startPos,
+  dir,
+  right,
+  outNorm,
+  length = 0.8,
+  topWidth = 0.16,
+  botWidth = 0.46,
+  archBow = 0.05,
+  endDip = 0.04,
+  ruffleAmp = 0.032,
+  ruffleWaves = 2.5,
+  uvRepeatX = 1.0,
+  segU = 12,
+  segV = 14
+}) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const p = new THREE.Vector3();
+
+  for (let iv = 0; iv <= segV; iv++) {
+    const t = iv / segV; // 0 = 根部, 1 = 蕾絲下擺尖端
+    const width = topWidth + (botWidth - topWidth) * Math.pow(t, 0.92);
+    const bow = Math.sin(t * Math.PI) * archBow - Math.pow(t, 1.55) * endDip;
+    const waveScale = Math.pow(t, 1.35) * ruffleAmp;
+
+    for (let iu = 0; iu <= segU; iu++) {
+      const u = iu / segU;
+      const uCentered = u - 0.5;
+      const ruffle = Math.sin(u * Math.PI * 2 * ruffleWaves) * waveScale;
+      const edgeCurve = -uCentered * uCentered * width * 0.18 * t;
+
+      p.copy(startPos)
+        .addScaledVector(dir, t * length)
+        .addScaledVector(right, uCentered * width)
+        .addScaledVector(outNorm, bow + ruffle + edgeCurve);
+
+      positions.push(p.x, p.y, p.z);
+      uvs.push(u * uvRepeatX, 1 - t);
+    }
+  }
+
+  for (let iv = 0; iv < segV; iv++) {
+    for (let iu = 0; iu < segU; iu++) {
+      const a = iv * (segU + 1) + iu;
+      const b = (iv + 1) * (segU + 1) + iu;
+      const c = (iv + 1) * (segU + 1) + (iu + 1);
+      const d = iv * (segU + 1) + (iu + 1);
+      indices.push(a, b, d, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setIndex(indices);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function createSculptedCoatPanel(topW, botW, h, arcAngle, thickness, outerMat, innerMat, strapMat, buckleMat) {
   const group = new THREE.Group();
   const segU = 10;
@@ -528,9 +1006,16 @@ export function createMeltryllisModel() {
     return rootStrand;
   }
 
+  const proceduralGroup = new THREE.Group();
+  root.add(proceduralGroup);
+
+  const glbContainer = new THREE.Group();
+  glbContainer.visible = false;
+  root.add(glbContainer);
+
   const pelvis = new THREE.Group();
   pelvis.position.set(0, 1.15, 0);
-  root.add(pelvis);
+  proceduralGroup.add(pelvis);
 
   const hipSkinCore = new THREE.Mesh(new THREE.LatheGeometry([
     new THREE.Vector2(0.085, -0.075),
@@ -898,17 +1383,926 @@ export function createMeltryllisModel() {
     legL: leftLeg.leg, kneeL: leftLeg.knee, bladeShinL: leftLeg.bladeShin,
     legR: rightLeg.leg, kneeR: rightLeg.knee, bladeShinR: rightLeg.bladeShin
   };
-  const tips = {
+  const exportedBones = { ...bones };
+  const procTips = {
     bladeTipL: leftLeg.bladeTip, bladeMidL: leftLeg.bladeMid,
-    bladeTipR: rightLeg.bladeTip, bladeMidR: rightLeg.bladeMid,
+    bladeTipR: rightLeg.bladeTip, bladeMidR: rightLeg.bladeMid
+  };
+  const tips = {
+    bladeTipL: procTips.bladeTipL, bladeMidL: procTips.bladeMidL,
+    bladeTipR: procTips.bladeTipR, bladeMidR: procTips.bladeMidR,
     shieldAura,
     stunAura,
     kneeSpikeMatR: rightLeg.kneeSpikeMat,
     edgeGlowMat: mats.edgeGlow
   };
 
+  // =========================================================================
+  // [GLB HIGH-DETAIL MODEL] 靈基 1 (melt_asc1.glb) 與 靈基 3 (melt_asc3.glb)
+  // 共用載入、縮放貼地、雙眼瞳孔補全、骨架動作映射與靈基 3 白紗／水晶藍刃材質拆分
+  // =========================================================================
+  let currentAscension = 1;
+  let currentDissolveRatio = 0;
+  const glbRigs = { 1: null, 3: null };
+  const glbLoading = { 1: false, 3: false };
+  const glbFailed = { 1: false, 3: false };
+  const glbLoader = new GLTFLoader();
+  let sharedFallbackEyeTextures = null;
+  let sharedAsc3BridalLaceTextures = null;
+  const lastHairParams = { t: 0, flareOut: 0.24, liftBack: 0.20, waveSpeed: 2.2, waveAmp: 0.07 };
+  const lastCoatParams = { t: 0, baseFlare: 0.02, windX: 0, windZ: -1, flutterSpeed: 2.2, flutterAmp: 0.06 };
+
+  const _qT2DownL = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2);
+  const _qT2DownLInv = _qT2DownL.clone().invert();
+  const _qT2DownR = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+  const _qT2DownRInv = _qT2DownR.clone().invert();
+  const _tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+  const _tmpQ1 = new THREE.Quaternion();
+  const _tmpQ2 = new THREE.Quaternion();
+  const _tmpQ3 = new THREE.Quaternion();
+
+  function getActiveGlbRig() {
+    return glbRigs[currentAscension] || null;
+  }
+
+  function isGlbActive() {
+    return getActiveGlbRig() !== null;
+  }
+
+  function applyCharDelta(rec, deltaQuat) {
+    if (!rec) return;
+    _tmpQ1.copy(rec.restCharQuatInv).multiply(deltaQuat).multiply(rec.restCharQuat);
+    rec.bone.quaternion.copy(rec.restQuat).multiply(_tmpQ1);
+  }
+
+  function applyScaledEulerDelta(rec, euler, scale = 1.0) {
+    if (!rec) return;
+    _tmpEuler.set(euler.x * scale, euler.y * scale, euler.z * scale, euler.order || 'XYZ');
+    _tmpQ2.setFromEuler(_tmpEuler);
+    applyCharDelta(rec, _tmpQ2);
+  }
+
+  function applyDissolveToRig(rig, r) {
+    if (!rig) return;
+    rig.materialRecords.forEach(entry => {
+      const m = entry.mat;
+      if (!m) return;
+      if (r > 0.01) {
+        m.transparent = true;
+        m.opacity = Math.max(0.05, entry.origOpacity * (1 - r * 0.92));
+        if (m.emissive) {
+          m.emissive.setHex(0xffffff);
+          m.emissiveIntensity = r * 1.6;
+        }
+      } else {
+        m.transparent = entry.origTransparent;
+        m.opacity = entry.origOpacity;
+        if (m.emissive) {
+          m.emissive.copy(entry.origEmissive);
+          m.emissiveIntensity = entry.origEmissiveIntensity;
+        }
+      }
+    });
+  }
+
+  function syncActiveModel() {
+    const activeRig = getActiveGlbRig();
+    const useGlb = activeRig !== null;
+    proceduralGroup.visible = !useGlb;
+    glbContainer.visible = useGlb;
+
+    [1, 3].forEach(st => {
+      if (glbRigs[st]) {
+        glbRigs[st].stageContainer.visible = (st === currentAscension);
+      }
+    });
+
+    if (useGlb && activeRig) {
+      tips.bladeTipL = activeRig.bladeTipL;
+      tips.bladeMidL = activeRig.bladeMidL;
+      tips.bladeTipR = activeRig.bladeTipR;
+      tips.bladeMidR = activeRig.bladeMidR;
+      exportedBones.kneeR = activeRig.kneeRAnchor;
+      applyDissolveToRig(activeRig, currentDissolveRatio);
+    } else {
+      tips.bladeTipL = procTips.bladeTipL;
+      tips.bladeMidL = procTips.bladeMidL;
+      tips.bladeTipR = procTips.bladeTipR;
+      tips.bladeMidR = procTips.bladeMidR;
+      exportedBones.kneeR = bones.kneeR;
+    }
+  }
+
+  function syncGlbPoseFromProcedural() {
+    const rig = getActiveGlbRig();
+    if (!rig) return;
+
+    // 1. 整體骨盆高度與翻滾／旋轉（對齊 pelvis 基準高度 1.15）
+    rig.pelvisPivot.position.set(
+      pelvis.position.x,
+      rig.restPelvisY + (pelvis.position.y - 1.15),
+      pelvis.position.z
+    );
+    rig.pelvisPivot.rotation.order = pelvis.rotation.order || 'XYZ';
+    rig.pelvisPivot.rotation.copy(pelvis.rotation);
+
+    // 2. 脊椎（waist + chest 分攤 torso 旋轉）與頭頸（neck + head）
+    applyScaledEulerDelta(rig.waist, torso.rotation, 0.45);
+    applyScaledEulerDelta(rig.chest, torso.rotation, 0.55);
+    applyScaledEulerDelta(rig.neck, head.rotation, 0.35);
+    applyScaledEulerDelta(rig.head, head.rotation, 0.65);
+
+    // 3. 雙腿（空間同側映射：+X 側 bones.legR -> thigh_l/leg_l，-X 側 bones.legL -> thigh_r/leg_r）
+    applyScaledEulerDelta(rig.thighPosX, bones.legR.rotation, 1.0);
+    applyScaledEulerDelta(rig.kneePosX, bones.kneeR.rotation, 1.0);
+    applyScaledEulerDelta(rig.thighNegX, bones.legL.rotation, 1.0);
+    applyScaledEulerDelta(rig.kneeNegX, bones.kneeL.rotation, 1.0);
+
+    // 4. 雙臂（GLB 靜止為 T-Pose，先旋轉至垂放基準再套用動作與手肘彎曲）
+    // +X 側：bones.armR / forearmR -> GLB shoulder_l_jo / arm_l / forearm_l
+    _tmpQ2.setFromEuler(bones.armR.rotation);
+    _tmpQ3.copy(_tmpQ2).multiply(_qT2DownL);
+    applyCharDelta(rig.armPosX, _tmpQ3);
+    applyScaledEulerDelta(rig.shoulderPosX, bones.armR.rotation, 0.14);
+
+    _tmpQ2.setFromEuler(bones.forearmR.rotation);
+    _tmpQ3.copy(_qT2DownLInv).multiply(_tmpQ2).multiply(_qT2DownL);
+    applyCharDelta(rig.forearmPosX, _tmpQ3);
+
+    // -X 側：bones.armL / forearmL -> GLB shourder_r_jo / arm_r / forearm_r
+    _tmpQ2.setFromEuler(bones.armL.rotation);
+    _tmpQ3.copy(_tmpQ2).multiply(_qT2DownR);
+    applyCharDelta(rig.armNegX, _tmpQ3);
+    applyScaledEulerDelta(rig.shoulderNegX, bones.armL.rotation, 0.14);
+
+    _tmpQ2.setFromEuler(bones.forearmL.rotation);
+    _tmpQ3.copy(_qT2DownRInv).multiply(_tmpQ2).multiply(_qT2DownR);
+    applyCharDelta(rig.forearmNegX, _tmpQ3);
+
+    // 5. 長髮與裙擺動態隨風飄動（正 rx 使下垂的後髮／後裙向 -Z 後方揚起）
+    const hp = lastHairParams;
+    for (let i = 0; i < rig.hairRoots.length; i++) {
+      const hRec = rig.hairRoots[i];
+      const phase = hp.t * hp.waveSpeed + i * 0.85;
+      const rx = hp.liftBack * 0.24 + Math.cos(phase) * hp.waveAmp * 0.35;
+      const rz = hRec.side * hp.flareOut * 0.22 + Math.sin(phase) * hp.waveAmp * 0.35;
+      _tmpEuler.set(rx, 0, rz, 'XYZ');
+      _tmpQ2.setFromEuler(_tmpEuler);
+      applyCharDelta(hRec, _tmpQ2);
+    }
+
+    const cp = lastCoatParams;
+    for (let i = 0; i < rig.skirtRoots.length; i++) {
+      const sRec = rig.skirtRoots[i];
+      const phase = cp.t * cp.flutterSpeed + i * 0.9;
+      const flare = cp.baseFlare * 0.24 + Math.sin(phase) * cp.flutterAmp * 0.32;
+      const rx = flare * sRec.backFactor;
+      const rz = sRec.side * flare * 0.55 + Math.cos(phase * 0.85) * cp.flutterAmp * 0.20;
+      _tmpEuler.set(rx, 0, rz, 'XYZ');
+      _tmpQ2.setFromEuler(_tmpEuler);
+      applyCharDelta(sRec, _tmpQ2);
+    }
+
+    // 6. 靈基 3 專屬：多層蕾絲白紗下擺與頭紗飄帶二段動態飄動
+    if (rig.bridalDecorPivots && rig.bridalDecorPivots.length > 0) {
+      for (let i = 0; i < rig.bridalDecorPivots.length; i++) {
+        const dRec = rig.bridalDecorPivots[i];
+        if (dRec.kind === 'veil' || dRec.kind === 'streamer') {
+          const phase = hp.t * hp.waveSpeed + dRec.phaseOffset;
+          const lift = hp.liftBack * (dRec.kind === 'veil' ? 0.36 : 0.45) + Math.cos(phase) * hp.waveAmp * 0.55;
+          const sway = Math.sin(phase * 0.85) * (hp.waveAmp * 0.65 + hp.flareOut * 0.14);
+          _tmpEuler.set(lift * dRec.ampScale, 0, sway * dRec.ampScale, 'XYZ');
+          _tmpQ2.setFromEuler(_tmpEuler);
+          applyCharDelta(dRec, _tmpQ2);
+        } else if (dRec.kind === 'laceLayer') {
+          const phase = cp.t * cp.flutterSpeed + dRec.phaseOffset;
+          const wave = Math.sin(phase) * (cp.flutterAmp * 0.42 + cp.baseFlare * 0.08);
+          const twist = Math.cos(phase * 0.8) * cp.flutterAmp * 0.28;
+          _tmpEuler.set(wave * dRec.ampScale, 0, twist * dRec.ampScale, 'XYZ');
+          _tmpQ2.setFromEuler(_tmpEuler);
+          applyCharDelta(dRec, _tmpQ2);
+        }
+      }
+    }
+  }
+
+  // 靈基 3 專屬：依靜止 T-Pose 頂點座標，將 SVT_0123_S01_metal 的膝部前突尖刺與鞋底／鞋跟長刀刃
+  // 拆分為漸層半透明水晶藍（MeshPhysicalMaterial + clearcoat + 頂點色漸層），保留喇叭口鞋筒與護甲為銀白金屬
+  function splitAsc3MetalIntoSilverAndCrystal(model, footY, kneeY, containerWorldMatInv, materialRecords) {
+    const crystalBladeMat = new THREE.MeshPhysicalMaterial({
+      name: 'SVT_0123_S03_crystal_blade',
+      color: 0xffffff,
+      vertexColors: true,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.28,
+      roughness: 0.12,
+      metalness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      reflectivity: 1.0,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide
+    });
+
+    const cRoot = new THREE.Color(0xbae6fd); // 根部銜接處：淺銀白／冰晶藍
+    const cMid = new THREE.Color(0x38bdf8);  // 中段：透亮水藍
+    const cTip = new THREE.Color(0x0284c7);  // 尖端：深邃海藍
+    const tmpColor = new THREE.Color();
+
+    function sampleCrystalGradient(t, out) {
+      const u = Math.max(0, Math.min(1, t));
+      if (u < 0.5) {
+        out.copy(cRoot).lerp(cMid, u * 2);
+      } else {
+        out.copy(cMid).lerp(cTip, (u - 0.5) * 2);
+      }
+      return out;
+    }
+
+    let splitApplied = false;
+    const _v = new THREE.Vector3();
+
+    model.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry) return;
+      const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+      if (!mat || mat.name !== 'SVT_0123_S01_metal') return;
+
+      const geo = obj.geometry;
+      const posAttr = geo.attributes.position;
+      if (!posAttr) return;
+
+      if (obj.isSkinnedMesh && obj.skeleton) {
+        obj.skeleton.update();
+      }
+
+      // 計算所有頂點在靜止 T-Pose（1.9 單位高、貼地 y=0）的容器空間座標
+      const posCount = posAttr.count;
+      const vPos = new Float32Array(posCount * 3);
+      for (let i = 0; i < posCount; i++) {
+        if (obj.isSkinnedMesh && typeof obj.getVertexPosition === 'function') {
+          obj.getVertexPosition(i, _v);
+        } else {
+          _v.fromBufferAttribute(posAttr, i);
+        }
+        _v.applyMatrix4(obj.matrixWorld).applyMatrix4(containerWorldMatInv);
+        vPos[i * 3] = _v.x;
+        vPos[i * 3 + 1] = _v.y;
+        vPos[i * 3 + 2] = _v.z;
+      }
+
+      const indexAttr = geo.index;
+      const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posCount / 3);
+      const silverIndices = [];
+      const crystalIndices = [];
+      const bladeVertSet = new Set();
+      const kneeVertSet = new Set();
+
+      // 嚴格低於喇叭口鞋筒（y >= 0.402），僅選取鞋底正下方冰晶與鞋跟長刀刃（cy <= footY - 0.095 ≈ 0.391）
+      const heelBladeCutoffY = footY - 0.095;
+
+      for (let t = 0; t < triCount; t++) {
+        const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+        const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+        const cx = (vPos[i0 * 3] + vPos[i1 * 3] + vPos[i2 * 3]) / 3;
+        const cy = (vPos[i0 * 3 + 1] + vPos[i1 * 3 + 1] + vPos[i2 * 3 + 1]) / 3;
+        const cz = (vPos[i0 * 3 + 2] + vPos[i1 * 3 + 2] + vPos[i2 * 3 + 2]) / 3;
+        const maxZ = Math.max(vPos[i0 * 3 + 2], vPos[i1 * 3 + 2], vPos[i2 * 3 + 2]);
+
+        // 1. 喇叭口鞋底正下方的鞋尖冰晶與鞋跟長刀刃（完整保留上方銀白喇叭口鞋筒）
+        const isSoleHeelBlade = cy <= heelBladeCutoffY;
+        // 2. 膝關節附近（kneeY）且 Z 軸明顯向前突出的膝蓋雙尖刺
+        const isKneeForwardSpike =
+          cy >= kneeY - 0.11 &&
+          cy <= kneeY + 0.24 &&
+          Math.abs(cx) <= 0.18 &&
+          (cz > 0.115 || maxZ > 0.15);
+
+        if (isSoleHeelBlade) {
+          crystalIndices.push(i0, i1, i2);
+          bladeVertSet.add(i0); bladeVertSet.add(i1); bladeVertSet.add(i2);
+        } else if (isKneeForwardSpike) {
+          crystalIndices.push(i0, i1, i2);
+          kneeVertSet.add(i0); kneeVertSet.add(i1); kneeVertSet.add(i2);
+        } else {
+          silverIndices.push(i0, i1, i2);
+        }
+      }
+
+      if (crystalIndices.length > 0) {
+        // 為水晶零件計算平滑頂點色漸層（根部 #BAE6FD -> 中段 #38BDF8 -> 尖端 #0284C7）
+        const colors = new Float32Array(posCount * 3);
+        colors.fill(1.0);
+
+        let bladeMinY = Infinity;
+        let bladeMaxY = -Infinity;
+        bladeVertSet.forEach(vi => {
+          const y = vPos[vi * 3 + 1];
+          if (y < bladeMinY) bladeMinY = y;
+          if (y > bladeMaxY) bladeMaxY = y;
+        });
+        const bladeSpanY = Math.max(0.01, bladeMaxY - bladeMinY);
+        bladeVertSet.forEach(vi => {
+          const y = vPos[vi * 3 + 1];
+          const ratio = (bladeMaxY - y) / bladeSpanY; // 0 = 鞋底銜接根部, 1 = 刀刃尖端
+          sampleCrystalGradient(ratio, tmpColor);
+          colors[vi * 3] = tmpColor.r;
+          colors[vi * 3 + 1] = tmpColor.g;
+          colors[vi * 3 + 2] = tmpColor.b;
+        });
+
+        let kneeMinZ = Infinity;
+        let kneeMaxZ = -Infinity;
+        kneeVertSet.forEach(vi => {
+          const z = vPos[vi * 3 + 2];
+          if (z < kneeMinZ) kneeMinZ = z;
+          if (z > kneeMaxZ) kneeMaxZ = z;
+        });
+        const kneeSpanZ = Math.max(0.01, kneeMaxZ - kneeMinZ);
+        kneeVertSet.forEach(vi => {
+          const z = vPos[vi * 3 + 2];
+          const ratio = (z - kneeMinZ) / kneeSpanZ; // 0 = 膝蓋護甲銜接根部, 1 = 尖刺前端
+          sampleCrystalGradient(ratio, tmpColor);
+          colors[vi * 3] = tmpColor.r;
+          colors[vi * 3 + 1] = tmpColor.g;
+          colors[vi * 3 + 2] = tmpColor.b;
+        });
+
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        mat.vertexColors = false; // 確保銀白金屬組忽略頂點色
+
+        const merged = posCount <= 65535
+          ? new Uint16Array(silverIndices.length + crystalIndices.length)
+          : new Uint32Array(silverIndices.length + crystalIndices.length);
+        merged.set(silverIndices, 0);
+        merged.set(crystalIndices, silverIndices.length);
+        geo.setIndex(new THREE.BufferAttribute(merged, 1));
+        geo.clearGroups();
+        geo.addGroup(0, silverIndices.length, 0);
+        geo.addGroup(silverIndices.length, crystalIndices.length, 1);
+        obj.material = [mat, crystalBladeMat];
+        splitApplied = true;
+      }
+    });
+
+    if (splitApplied) {
+      materialRecords.push({
+        mat: crystalBladeMat,
+        origTransparent: true,
+        origOpacity: crystalBladeMat.opacity,
+        origEmissive: crystalBladeMat.emissive.clone(),
+        origEmissiveIntensity: crystalBladeMat.emissiveIntensity
+      });
+      return crystalBladeMat;
+    }
+    crystalBladeMat.dispose();
+    return null;
+  }
+
+  // 靈基 3 專屬：為現有 skirt[a~f]000_* 骨骼鏈掛載 2 層半透明波浪白紗內襯與蕾絲下擺，並於頭部／蝴蝶結掛載白紗頭紗飄帶
+  function attachAsc3BridalVeilAndLace(
+    boneMap,
+    stageContainer,
+    containerWorldMatInv,
+    pivotWorldQuatInv,
+    materialRecords
+  ) {
+    if (!sharedAsc3BridalLaceTextures) {
+      sharedAsc3BridalLaceTextures = createAsc3BridalLaceTextures();
+    }
+    const { map: laceMap, alphaMap: laceAlphaMap } = sharedAsc3BridalLaceTextures;
+
+    // 層次 1：半透明波浪白紗內襯裙材質
+    const tulleInnerMat = new THREE.MeshStandardMaterial({
+      name: 'SVT_0123_S03_tulle_inner',
+      color: 0xf8fafc,
+      map: laceMap,
+      alphaMap: laceAlphaMap,
+      transparent: true,
+      opacity: 0.72,
+      alphaTest: 0.04,
+      depthWrite: false,
+      roughness: 0.42,
+      metalness: 0.0,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: 0.14,
+      side: THREE.DoubleSide
+    });
+
+    // 層次 2：精緻鏤空蕾絲與水藍滾邊下擺材質
+    const laceHemMat = new THREE.MeshStandardMaterial({
+      name: 'SVT_0123_S03_lace_hem',
+      color: 0xffffff,
+      map: laceMap,
+      alphaMap: laceAlphaMap,
+      transparent: true,
+      opacity: 0.88,
+      alphaTest: 0.05,
+      depthWrite: false,
+      roughness: 0.36,
+      metalness: 0.02,
+      emissive: 0xbae6fd,
+      emissiveIntensity: 0.16,
+      side: THREE.DoubleSide
+    });
+
+    [tulleInnerMat, laceHemMat].forEach(mat => {
+      materialRecords.push({
+        mat,
+        origTransparent: true,
+        origOpacity: mat.opacity,
+        origEmissive: mat.emissive.clone(),
+        origEmissiveIntensity: mat.emissiveIntensity
+      });
+    });
+
+    const bridalDecorPivots = [];
+    const upVec = new THREE.Vector3(0, 1, 0);
+
+    // 將容器空間中的起點與終點轉換成掛載於指定骨骼本地座標的波浪白紗網格
+    function buildBoneMountedPanel(parentPivot, startContainer, endContainer, opts) {
+      const pStartWorld = startContainer.clone().applyMatrix4(stageContainer.matrixWorld);
+      const pEndWorld = endContainer.clone().applyMatrix4(stageContainer.matrixWorld);
+      const localStart = parentPivot.worldToLocal(pStartWorld);
+      const localEnd = parentPivot.worldToLocal(pEndWorld);
+
+      const dir = localEnd.clone().sub(localStart);
+      const len = dir.length();
+      if (len < 0.01) return null;
+      dir.divideScalar(len);
+
+      // 計算容器空間中的橫向展開軸與外法線，再轉入 parentPivot 本地空間
+      const spanC = endContainer.clone().sub(startContainer).normalize();
+      let radialC = opts.outwardHintC
+        ? opts.outwardHintC.clone().normalize()
+        : new THREE.Vector3(endContainer.x, 0, endContainer.z);
+      if (radialC.lengthSq() < 0.0001) radialC.set(0, 0, -1);
+      else radialC.normalize();
+
+      const rightC = new THREE.Vector3().crossVectors(upVec, radialC);
+      if (rightC.lengthSq() < 0.0001) rightC.set(1, 0, 0);
+      else rightC.normalize();
+
+      const outNormC = new THREE.Vector3().crossVectors(rightC, spanC).normalize();
+      if (outNormC.dot(radialC) < 0) outNormC.negate();
+
+      const pRightEnd = startContainer.clone().addScaledVector(rightC, 0.2).applyMatrix4(stageContainer.matrixWorld);
+      const pOutEnd = startContainer.clone().addScaledVector(outNormC, 0.2).applyMatrix4(stageContainer.matrixWorld);
+      const localRight = parentPivot.worldToLocal(pRightEnd).sub(localStart).normalize();
+      const localOut = parentPivot.worldToLocal(pOutEnd).sub(localStart).normalize();
+
+      const geo = createWavyBridalRibbonGeometry({
+        startPos: localStart,
+        dir,
+        right: localRight,
+        outNorm: localOut,
+        length: len,
+        topWidth: opts.topWidth,
+        botWidth: opts.botWidth,
+        archBow: opts.archBow ?? 0.04,
+        endDip: opts.endDip ?? 0.03,
+        ruffleAmp: opts.ruffleAmp ?? 0.03,
+        ruffleWaves: opts.ruffleWaves ?? 2.5,
+        uvRepeatX: opts.uvRepeatX ?? 1.0,
+        segU: opts.segU ?? 12,
+        segV: opts.segV ?? 14
+      });
+
+      const mesh = new THREE.Mesh(geo, opts.material);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = opts.renderOrder ?? 2;
+      parentPivot.add(mesh);
+      return mesh;
+    }
+
+    function registerDecorPivot(pivot, kind, phaseOffset, ampScale = 1.0) {
+      pivot.updateMatrixWorld(true);
+      const restQuat = pivot.quaternion.clone();
+      const restCharQuat = pivotWorldQuatInv.clone().multiply(pivot.getWorldQuaternion(new THREE.Quaternion()));
+      const restCharQuatInv = restCharQuat.clone().invert();
+      bridalDecorPivots.push({
+        bone: pivot,
+        restQuat,
+        restCharQuat,
+        restCharQuatInv,
+        kind,
+        phaseOffset,
+        ampScale
+      });
+    }
+
+    // 僅掛載於兩側與後方燕尾裙擺骨骼鏈（skirtb~f 與 skirta000_center），排除正前方／前側裙骨以完整保留前開式禮服剪影
+    let skirtIdx = 0;
+    boneMap.forEach((rootBone, name) => {
+      if (!/^skirt[a-f]000_.*_osg_root$/i.test(name)) return;
+
+      // 沿此骨骼鏈向下找最末節點作為裙擺方向參考
+      let tipBone = rootBone;
+      let cursor = rootBone;
+      for (let depth = 0; depth < 8; depth++) {
+        const nextSkirtChild = cursor.children.find(ch => (ch.isBone || ch.type === 'Bone') && /skirt/i.test(ch.name || ''));
+        if (!nextSkirtChild) break;
+        tipBone = nextSkirtChild;
+        cursor = nextSkirtChild;
+      }
+
+      const rootPosC = rootBone.getWorldPosition(new THREE.Vector3()).applyMatrix4(containerWorldMatInv);
+      const tipPosC = tipBone.getWorldPosition(new THREE.Vector3()).applyMatrix4(containerWorldMatInv);
+      const spanC = tipPosC.clone().sub(rootPosC);
+      if (spanC.length() < 0.15) return;
+
+      // 排除正前方與前側（如 skirta000_l/r，rootPosC.z > 0 或末端偏前 tipPosC.z > -0.20）
+      if (rootPosC.z > -0.005 || tipPosC.z > -0.20) return;
+
+      const radialXZ = new THREE.Vector3(tipPosC.x, 0, tipPosC.z).normalize();
+      const sideEdgeScale = tipPosC.z > -0.32 ? 0.78 : 1.0;
+
+      // [第 1 層] 半透明波浪白紗內襯裙：略低於外層緞面長裙，從兩側與後方裙底自然露出一層柔美波浪白紗
+      const innerPivot = new THREE.Group();
+      rootBone.add(innerPivot);
+      innerPivot.updateMatrixWorld(true);
+
+      const innerStartC = rootPosC.clone().add(new THREE.Vector3(0, -0.045, 0)).addScaledVector(radialXZ, -0.018);
+      const innerEndC = rootPosC.clone()
+        .addScaledVector(spanC, 0.98)
+        .add(new THREE.Vector3(0, -0.105, 0))
+        .addScaledVector(radialXZ, -0.02);
+
+      buildBoneMountedPanel(innerPivot, innerStartC, innerEndC, {
+        topWidth: 0.15 * sideEdgeScale,
+        botWidth: 0.46 * sideEdgeScale,
+        archBow: -0.025,
+        endDip: 0.04,
+        ruffleAmp: 0.036,
+        ruffleWaves: 2.5,
+        uvRepeatX: 1.0,
+        material: tulleInnerMat,
+        renderOrder: 2
+      });
+      registerDecorPivot(innerPivot, 'laceLayer', skirtIdx * 0.72, 0.45);
+
+      // [第 2 層] 精緻蕾絲鏤空下擺長紗：自裙身中段延伸超出外層緞面裙緣，展現扇貝鏤空與水藍滾邊
+      const hemStartC = rootPosC.clone()
+        .addScaledVector(spanC, 0.34)
+        .add(new THREE.Vector3(0, -0.035, 0));
+      const hemEndC = rootPosC.clone()
+        .addScaledVector(spanC, 1.18)
+        .add(new THREE.Vector3(0, -0.075, 0))
+        .addScaledVector(radialXZ, 0.035);
+
+      const hemPivot = new THREE.Group();
+      hemPivot.position.copy(rootBone.worldToLocal(hemStartC.clone().applyMatrix4(stageContainer.matrixWorld)));
+      rootBone.add(hemPivot);
+      hemPivot.updateMatrixWorld(true);
+
+      buildBoneMountedPanel(hemPivot, hemStartC, hemEndC, {
+        topWidth: 0.22 * sideEdgeScale,
+        botWidth: 0.60 * sideEdgeScale,
+        archBow: 0.035,
+        endDip: 0.055,
+        ruffleAmp: 0.044,
+        ruffleWaves: 3.0,
+        uvRepeatX: 1.25,
+        material: laceHemMat,
+        renderOrder: 3
+      });
+      registerDecorPivot(hemPivot, 'laceLayer', skirtIdx * 0.72 + 1.15, 0.78);
+
+      skirtIdx++;
+    });
+
+    return bridalDecorPivots;
+  }
+
+  function loadAscensionGlb(stage) {
+    const targetStage = stage === 3 ? 3 : 1;
+    if (glbRigs[targetStage] || glbLoading[targetStage] || glbFailed[targetStage]) return;
+    glbLoading[targetStage] = true;
+
+    const url = targetStage === 3 ? './assets/models/melt_asc3.glb' : './assets/models/melt_asc1.glb';
+    glbLoader.load(
+      url,
+      (gltf) => {
+        glbLoading[targetStage] = false;
+        const model = gltf.scene;
+        model.position.set(0, 0, 0);
+        model.rotation.set(0, 0, 0);
+        model.scale.set(1, 1, 1);
+        model.updateMatrixWorld(true);
+
+        // 自動縮放至原角色身高約 1.9 單位，並精準貼齊地面 y = 0
+        const TARGET_HEIGHT = 1.9;
+        const rawBox = new THREE.Box3().setFromObject(model);
+        const rawSize = rawBox.getSize(new THREE.Vector3());
+        const scaleFactor = rawSize.y > 0.0001 ? TARGET_HEIGHT / rawSize.y : 1.0;
+        model.scale.setScalar(scaleFactor);
+        model.updateMatrixWorld(true);
+
+        const scaledBox = new THREE.Box3().setFromObject(model);
+        model.position.y -= scaledBox.min.y;
+        model.updateMatrixWorld(true);
+
+        // 材質整理與陰影設定（共用雙眼瞳孔補全，靈基 3 額外套用白紗半透明與銀白金屬參數）
+        const materialRecords = [];
+        const seenMats = new Set();
+        const eyeMats = [];
+        let sharedEmbeddedEyeMap = null;
+
+        model.traverse((obj) => {
+          if (!obj.isMesh) return;
+          const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
+          matList.forEach((mat) => {
+            if (!mat) return;
+            if (/eye/i.test(mat.name || '')) {
+              if (!eyeMats.includes(mat)) eyeMats.push(mat);
+              if (!sharedEmbeddedEyeMap && mat.map) sharedEmbeddedEyeMap = mat.map;
+            }
+          });
+        });
+
+        if (!sharedEmbeddedEyeMap && eyeMats.length > 0 && !sharedFallbackEyeTextures) {
+          sharedFallbackEyeTextures = createMeltGlbEyeTextures();
+        }
+        const fallbackEyeTextures = (!sharedEmbeddedEyeMap && eyeMats.length > 0)
+          ? sharedFallbackEyeTextures
+          : null;
+
+        model.traverse((obj) => {
+          if (!obj.isMesh) return;
+          obj.frustumCulled = false;
+
+          const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
+          let isTransparentMesh = false;
+          matList.forEach((mat) => {
+            if (!mat) return;
+            const matName = mat.name || '';
+            const isAsc3SatinMat =
+              targetStage === 3 &&
+              (matName === 'SVT_0123_S01_cloth' ||
+               matName === 'SVT_0123_S01_skirt' ||
+               matName === 'SVT_0123_S1S2_blue');
+
+            if (mat.transparent && !isAsc3SatinMat) isTransparentMesh = true;
+            if (seenMats.has(mat)) return;
+            seenMats.add(mat);
+
+            if (mat.transparent && !isAsc3SatinMat) {
+              mat.depthWrite = false;
+            }
+
+            const isEyeMat = /eye/i.test(matName);
+            const isSkinOrFaceMat =
+              matName === 'SVT_0123_face' ||
+              matName === 'SVT_0123_skin' ||
+              matName === 'SVT_0123_cheek';
+
+            if (isEyeMat) {
+              // 所有眼睛材質（包含 SVT_0123_eye_right / SVT_0123_eye_left）統一套用瞳孔貼圖與微弱自發光
+              const eyeMap = sharedEmbeddedEyeMap || (fallbackEyeTextures && fallbackEyeTextures.map);
+              const eyeEmissiveMap = sharedEmbeddedEyeMap || (fallbackEyeTextures && fallbackEyeTextures.emissiveMap);
+              if (eyeMap) {
+                mat.map = eyeMap;
+                mat.color.setHex(0xffffff);
+              }
+              mat.metalness = 0;
+              mat.roughness = 0.25;
+              if (mat.emissive && eyeEmissiveMap) {
+                mat.emissive.setHex(0xffffff);
+                mat.emissiveMap = eyeEmissiveMap;
+                mat.emissiveIntensity = 0.25;
+              }
+              mat.needsUpdate = true;
+            } else if (isSkinOrFaceMat) {
+              // 靈基 1 與靈基 3 共用膚色與臉部提亮（通透白皙日系二次元膚質，同步保留至消散還原紀錄）
+              mat.color.setHex(0xffffff);
+              if (typeof mat.metalness === 'number') mat.metalness = 0.0;
+              if (typeof mat.roughness === 'number') mat.roughness = 0.75;
+              if (mat.emissive) {
+                mat.emissive.setHex(0xffdfd3);
+                mat.emissiveIntensity = 0.28;
+              }
+              mat.needsUpdate = true;
+            } else if (isAsc3SatinMat) {
+              // 靈基 3 純白緞面禮服（上衣袖筒 SVT_0123_S1S2_blue、領口袖口 cloth、長裙 skirt 統一象牙珍珠白與淡冰藍提亮）
+              mat.transparent = false;
+              mat.opacity = 1.0;
+              mat.depthWrite = true;
+              mat.side = THREE.DoubleSide;
+              mat.polygonOffset = false;
+              mat.color.setHex(0xf8fafc);
+              if (typeof mat.metalness === 'number') mat.metalness = 0.0;
+              if (typeof mat.roughness === 'number') mat.roughness = 0.55;
+              if (mat.emissive) {
+                mat.emissive.setHex(0xdbeafe);
+                mat.emissiveIntensity = 0.14;
+              }
+              mat.needsUpdate = true;
+            } else if (targetStage === 3 && matName === 'SVT_0123_S01_metal') {
+              // 靈基 3 胸甲、腰甲、小腿護甲與喇叭口鞋筒維持銀白色金屬質感
+              mat.metalness = 0.55;
+              mat.roughness = 0.30;
+              mat.needsUpdate = true;
+            } else if (!mat.map && matName === 'SVT_0123_S1S2_blue') {
+              // 靈基 1 內裡深藍飾帶
+              mat.color.setHex(0x2264f0);
+              mat.metalness = 0.05;
+              mat.roughness = 0.55;
+            } else if (!mat.map && mat.metalness >= 0.9) {
+              mat.metalness = 0.05;
+              mat.roughness = 0.55;
+            } else if (typeof mat.metalness === 'number' && mat.metalness > 0.42) {
+              mat.metalness = 0.38;
+            }
+
+            materialRecords.push({
+              mat,
+              origTransparent: !!mat.transparent,
+              origOpacity: typeof mat.opacity === 'number' ? mat.opacity : 1.0,
+              origEmissive: mat.emissive ? mat.emissive.clone() : new THREE.Color(0x000000),
+              origEmissiveIntensity: typeof mat.emissiveIntensity === 'number' ? mat.emissiveIntensity : 0
+            });
+          });
+
+          obj.castShadow = !isTransparentMesh;
+          obj.receiveShadow = !isTransparentMesh;
+        });
+
+        // 讀取骨架（Armature）所有骨骼節點
+        const boneMap = new Map();
+        model.traverse((obj) => {
+          if (obj.isBone || obj.type === 'Bone') {
+            boneMap.set(obj.name, obj);
+          }
+        });
+
+        // 計算骨盆高度（相對於模型根部，不受玩家目前世界位置影響）
+        const rootBone = boneMap.get('root');
+        let restPelvisY = 1.35;
+        if (rootBone) {
+          const rootWorld = new THREE.Vector3();
+          rootBone.getWorldPosition(rootWorld);
+          restPelvisY = rootWorld.y;
+        }
+
+        const stageContainer = new THREE.Group();
+        stageContainer.visible = (targetStage === currentAscension);
+        const pelvisPivot = new THREE.Group();
+        pelvisPivot.position.set(0, restPelvisY, 0);
+        const modelOffset = new THREE.Group();
+        modelOffset.position.set(0, -restPelvisY, 0);
+        modelOffset.add(model);
+        pelvisPivot.add(modelOffset);
+        stageContainer.add(pelvisPivot);
+        glbContainer.add(stageContainer);
+        root.updateMatrixWorld(true);
+
+        // 以 pelvisPivot 為基準記錄各骨骼在靜止姿勢下的世界四元數，用於精確軸向重映射
+        const pivotWorldQuatInv = pelvisPivot.getWorldQuaternion(new THREE.Quaternion()).invert();
+        const containerWorldMatInv = stageContainer.matrixWorld.clone().invert();
+
+        function makeBoneRec(name, extra = {}) {
+          const bone = boneMap.get(name);
+          if (!bone) return null;
+          const restQuat = bone.quaternion.clone();
+          const restCharQuat = pivotWorldQuatInv.clone().multiply(bone.getWorldQuaternion(new THREE.Quaternion()));
+          const restCharQuatInv = restCharQuat.clone().invert();
+          return { bone, restQuat, restCharQuat, restCharQuatInv, ...extra };
+        }
+
+        // 建立腳尖刀光定位點與右膝特效定位點（直接掛在 GLB 腿部骨骼上，隨踢擊精準移動）
+        function createAnchorAtContainerPos(parentBone, containerPos) {
+          const anchor = new THREE.Object3D();
+          const worldPos = containerPos.clone().applyMatrix4(stageContainer.matrixWorld);
+          anchor.position.copy(parentBone.worldToLocal(worldPos));
+          parentBone.add(anchor);
+          return anchor;
+        }
+
+        const legPosXBone = boneMap.get('leg_l') || boneMap.get('thigh_l') || pelvisPivot;
+        const footPosXBone = boneMap.get('foot_l') || legPosXBone;
+        const legNegXBone = boneMap.get('leg_r') || boneMap.get('thigh_r') || pelvisPivot;
+        const footNegXBone = boneMap.get('foot_r') || legNegXBone;
+
+        const footPosXLocal = footPosXBone.getWorldPosition(new THREE.Vector3()).applyMatrix4(containerWorldMatInv);
+        const legPosXLocal = legPosXBone.getWorldPosition(new THREE.Vector3()).applyMatrix4(containerWorldMatInv);
+        const footNegXLocal = footNegXBone.getWorldPosition(new THREE.Vector3()).applyMatrix4(containerWorldMatInv);
+        const legNegXLocal = legNegXBone.getWorldPosition(new THREE.Vector3()).applyMatrix4(containerWorldMatInv);
+
+        // 靈基 3：於靜止 T-Pose 解析 SVT_0123_S01_metal 頂點，將膝蓋尖刺與腳踝以下長刀刃拆分為漸層水晶藍，
+        // 並掛載 2 層半透明波浪白紗內襯／蕾絲鏤空下擺與頭紗飄帶
+        let crystalBladeMat = null;
+        let bridalDecorPivots = [];
+        if (targetStage === 3) {
+          const footY = (footPosXLocal.y + footNegXLocal.y) * 0.5;
+          const kneeY = (legPosXLocal.y + legNegXLocal.y) * 0.5;
+          crystalBladeMat = splitAsc3MetalIntoSilverAndCrystal(
+            model,
+            footY,
+            kneeY,
+            containerWorldMatInv,
+            materialRecords
+          );
+          bridalDecorPivots = attachAsc3BridalVeilAndLace(
+            boneMap,
+            stageContainer,
+            containerWorldMatInv,
+            pivotWorldQuatInv,
+            materialRecords
+          );
+        }
+
+        const bladeTipR = createAnchorAtContainerPos(
+          footPosXBone,
+          new THREE.Vector3(footPosXLocal.x, 0.02, footPosXLocal.z + 0.02)
+        );
+        const bladeMidR = createAnchorAtContainerPos(
+          footPosXBone,
+          new THREE.Vector3(footPosXLocal.x, 0.48, footPosXLocal.z + 0.01)
+        );
+        const kneeRAnchor = createAnchorAtContainerPos(
+          legPosXBone,
+          new THREE.Vector3(legPosXLocal.x, legPosXLocal.y, legPosXLocal.z + 0.09)
+        );
+
+        const bladeTipL = createAnchorAtContainerPos(
+          footNegXBone,
+          new THREE.Vector3(footNegXLocal.x, 0.02, footNegXLocal.z + 0.02)
+        );
+        const bladeMidL = createAnchorAtContainerPos(
+          footNegXBone,
+          new THREE.Vector3(footNegXLocal.x, 0.48, footNegXLocal.z + 0.01)
+        );
+
+        // 蒐集長髮與裙擺根骨骼供動態飄動使用
+        const hairRoots = [];
+        const skirtRoots = [];
+        boneMap.forEach((bone, name) => {
+          if (/^hair_long_.*_osg_root$/i.test(name)) {
+            const side = name.includes('_l_') ? 1 : (name.includes('_r_') ? -1 : 0);
+            const rec = makeBoneRec(name, { side });
+            if (rec) hairRoots.push(rec);
+          } else if (/^skirt[a-f]000_.*_osg_root$/i.test(name)) {
+            const side = name.includes('_l_') ? 1 : (name.includes('_r_') ? -1 : 0);
+            const backFactor = name.includes('center') || name.includes('skirta') || name.includes('skirtb') ? 1.0 : 0.65;
+            const rec = makeBoneRec(name, { side, backFactor });
+            if (rec) skirtRoots.push(rec);
+          }
+        });
+
+        glbRigs[targetStage] = {
+          stage: targetStage,
+          model,
+          stageContainer,
+          pelvisPivot,
+          restPelvisY,
+          materialRecords,
+          crystalBladeMat,
+          bridalDecorPivots,
+          waist: makeBoneRec('waist'),
+          chest: makeBoneRec('chest'),
+          neck: makeBoneRec('neck'),
+          head: makeBoneRec('head'),
+          thighPosX: makeBoneRec('thigh_l'),
+          kneePosX: makeBoneRec('leg_l'),
+          thighNegX: makeBoneRec('thigh_r'),
+          kneeNegX: makeBoneRec('leg_r'),
+          shoulderPosX: makeBoneRec('shoulder_l_jo'),
+          armPosX: makeBoneRec('arm_l'),
+          forearmPosX: makeBoneRec('forearm_l'),
+          shoulderNegX: makeBoneRec('shourder_r_jo') || makeBoneRec('shoulder_r_jo'),
+          armNegX: makeBoneRec('arm_r'),
+          forearmNegX: makeBoneRec('forearm_r'),
+          hairRoots,
+          skirtRoots,
+          bladeTipR,
+          bladeMidR,
+          bladeTipL,
+          bladeMidL,
+          kneeRAnchor
+        };
+
+        syncActiveModel();
+        syncGlbPoseFromProcedural();
+      },
+      undefined,
+      (err) => {
+        glbLoading[targetStage] = false;
+        glbFailed[targetStage] = true;
+        console.warn(`[player_melt] 載入 ${url} 失敗，自動退回原本幾何體模型：`, err);
+        syncActiveModel();
+      }
+    );
+  }
+
+  loadAscensionGlb(1);
+
   function setAscension(stage) {
-    if (stage === 3) {
+    currentAscension = stage === 3 ? 3 : 1;
+    if (currentAscension === 3) {
       mats.coatOuter.map = coatTex3; mats.coatOuter.needsUpdate = true;
       mats.sleeveOuter.map = sleeveTex3; mats.sleeveOuter.needsUpdate = true;
       mats.strap.color.setHex(0xc4d8f0);
@@ -917,6 +2311,7 @@ export function createMeltryllisModel() {
       mats.blade.color.setHex(0x6be4f5);
       outlineMat.color.setHex(0x234675);
       coatPanels.forEach(c => { c.baseTilt = 0.36; c.panel.scale.set(1.15, 1.04, 1.15); });
+      loadAscensionGlb(3);
     } else {
       mats.coatOuter.map = coatTex1; mats.coatOuter.needsUpdate = true;
       mats.sleeveOuter.map = sleeveTex1; mats.sleeveOuter.needsUpdate = true;
@@ -926,11 +2321,15 @@ export function createMeltryllisModel() {
       mats.blade.color.setHex(0x1b376b);
       outlineMat.color.setHex(0x120e24);
       coatPanels.forEach(c => { c.baseTilt = 0.26; c.panel.scale.set(1, 1, 1); });
+      loadAscensionGlb(1);
     }
+    syncActiveModel();
+    if (isGlbActive()) syncGlbPoseFromProcedural();
   }
 
   function setDissolveEffect(ratio) {
     const r = Math.max(0, Math.min(1, ratio));
+    currentDissolveRatio = r;
     Object.values(mats).forEach(m => {
       if (!m) return;
       if (r > 0.01) {
@@ -951,9 +2350,17 @@ export function createMeltryllisModel() {
     });
     outlineMat.visible = r < 0.25;
     hairOutlineMat.visible = r < 0.25;
+    [1, 3].forEach(st => {
+      if (glbRigs[st]) applyDissolveToRig(glbRigs[st], r);
+    });
   }
 
   function updateHair(t, flareOut, liftBack, waveSpeed, waveAmp) {
+    lastHairParams.t = t;
+    lastHairParams.flareOut = flareOut;
+    lastHairParams.liftBack = liftBack;
+    lastHairParams.waveSpeed = waveSpeed;
+    lastHairParams.waveAmp = waveAmp;
     hairStrands.forEach((strand, idx) => {
       const { seg1, seg2, side, layerTier } = strand.userData;
       const tierFlare = layerTier === 0 ? 0.92 : (layerTier === 1 ? 1.18 : 1.42);
@@ -968,6 +2375,12 @@ export function createMeltryllisModel() {
   }
 
   function updateCoatFluidity(t, baseFlare, windX, windZ, flutterSpeed, flutterAmp) {
+    lastCoatParams.t = t;
+    lastCoatParams.baseFlare = baseFlare;
+    lastCoatParams.windX = windX;
+    lastCoatParams.windZ = windZ;
+    lastCoatParams.flutterSpeed = flutterSpeed;
+    lastCoatParams.flutterAmp = flutterAmp;
     coatPanels.forEach((c, i) => {
       const dirAlignment = Math.cos(c.angle) * windZ + Math.sin(c.angle) * windX;
       const trailLift = Math.max(-0.12, -dirAlignment) * 0.55;
@@ -980,6 +2393,7 @@ export function createMeltryllisModel() {
   }
 
   function resetPose() {
+    pelvis.rotation.order = 'XYZ';
     pelvis.rotation.set(0, 0, 0);
     torso.rotation.set(0, 0, 0);
     head.rotation.set(0, 0, 0);
@@ -991,6 +2405,10 @@ export function createMeltryllisModel() {
     bones.kneeL.rotation.set(0, 0, 0);
     bones.legR.rotation.set(0, 0, 0);
     bones.kneeR.rotation.set(0, 0, 0);
+    if (glbRigs[3] && glbRigs[3].crystalBladeMat && currentDissolveRatio <= 0.01) {
+      glbRigs[3].crystalBladeMat.emissive.setHex(0x0284c7);
+      glbRigs[3].crystalBladeMat.emissiveIntensity = 0.28;
+    }
   }
 
   let animTime = 0;
@@ -1521,23 +2939,42 @@ export function createMeltryllisModel() {
       const pTime = progress * totalDur;
 
       // 動態藍光：從圖 1 右膝高抬（1.28s）亮起至圖 2 飛踢結束（1.88s）
-      if (tips.edgeGlowMat) {
+      const asc3CrystalMat = glbRigs[3] && glbRigs[3].crystalBladeMat;
+      if (tips.edgeGlowMat || asc3CrystalMat) {
         if (pTime >= 1.28 && pTime < 1.55) {
           const chargeRatio = (pTime - 1.28) / 0.27;
-          tips.edgeGlowMat.color.setHex(0x00f0ff);
-          if (tips.edgeGlowMat.emissive) {
-            tips.edgeGlowMat.emissive.setHex(0x00bfff);
-            tips.edgeGlowMat.emissiveIntensity = 1.6 + chargeRatio * 3.8;
+          if (tips.edgeGlowMat) {
+            tips.edgeGlowMat.color.setHex(0x00f0ff);
+            if (tips.edgeGlowMat.emissive) {
+              tips.edgeGlowMat.emissive.setHex(0x00bfff);
+              tips.edgeGlowMat.emissiveIntensity = 1.6 + chargeRatio * 3.8;
+            }
+          }
+          if (asc3CrystalMat && currentDissolveRatio <= 0.01) {
+            asc3CrystalMat.emissive.setHex(0x00bfff);
+            asc3CrystalMat.emissiveIntensity = 0.75 + chargeRatio * 1.45;
           }
         } else if (pTime >= 1.55 && pTime < 1.88) {
-          tips.edgeGlowMat.color.setHex(0x38bdf8);
-          if (tips.edgeGlowMat.emissive) {
-            tips.edgeGlowMat.emissive.setHex(0x00f0ff);
-            tips.edgeGlowMat.emissiveIntensity = 4.8;
+          if (tips.edgeGlowMat) {
+            tips.edgeGlowMat.color.setHex(0x38bdf8);
+            if (tips.edgeGlowMat.emissive) {
+              tips.edgeGlowMat.emissive.setHex(0x00f0ff);
+              tips.edgeGlowMat.emissiveIntensity = 4.8;
+            }
+          }
+          if (asc3CrystalMat && currentDissolveRatio <= 0.01) {
+            asc3CrystalMat.emissive.setHex(0x00f0ff);
+            asc3CrystalMat.emissiveIntensity = 2.2;
           }
         } else {
-          tips.edgeGlowMat.color.setHex(0x80f4ff);
-          if (tips.edgeGlowMat.emissive) tips.edgeGlowMat.emissiveIntensity = 0;
+          if (tips.edgeGlowMat) {
+            tips.edgeGlowMat.color.setHex(0x80f4ff);
+            if (tips.edgeGlowMat.emissive) tips.edgeGlowMat.emissiveIntensity = 0;
+          }
+          if (asc3CrystalMat && currentDissolveRatio <= 0.01) {
+            asc3CrystalMat.emissive.setHex(0x0284c7);
+            asc3CrystalMat.emissiveIntensity = 0.28;
+          }
         }
       }
 
@@ -1852,7 +3289,9 @@ export function createMeltryllisModel() {
         updateCoatFluidity(t, 0.52 * ext, -0.82, -0.58, 13, 0.15);
       }
     }
+
+    syncGlbPoseFromProcedural();
   }
 
-  return { root, bones, tips, updateAnimation, setAscension, setDissolveEffect };
+  return { root, bones: exportedBones, tips, updateAnimation, setAscension, setDissolveEffect };
 }

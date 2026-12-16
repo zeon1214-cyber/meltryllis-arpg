@@ -9,7 +9,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$listener.Prefixes.Add('http://localhost:8080/'); " ^
   "$listener.Start(); " ^
   "Write-Host '伺服器運行中！遊玩期間請保持此視窗開啟，關閉視窗即結束。' -ForegroundColor Cyan; " ^
-  "$mime = @{ '.html'='text/html; charset=utf-8'; '.js'='application/javascript; charset=utf-8'; '.css'='text/css; charset=utf-8'; '.png'='image/png'; '.jpg'='image/jpeg'; '.mp3'='audio/mpeg'; '.ogg'='audio/ogg' }; " ^
+  "$mime = @{ '.html'='text/html; charset=utf-8'; '.js'='application/javascript; charset=utf-8'; '.css'='text/css; charset=utf-8'; '.png'='image/png'; '.jpg'='image/jpeg'; '.jpeg'='image/jpeg'; '.mp3'='audio/mpeg'; '.ogg'='audio/ogg'; '.glb'='model/gltf-binary'; '.gltf'='model/gltf+json' }; " ^
   "while ($listener.IsListening) { " ^
   "  $ctx = $listener.GetContext(); " ^
   "  $rel = $ctx.Request.Url.LocalPath.TrimStart('/'); " ^
