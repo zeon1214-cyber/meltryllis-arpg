@@ -11,7 +11,14 @@ import {
   createTaperedRibbonGeometry, spawnSlashWave, spawnShockwave, spawnSparks,
   spawnCrossGlint, spawnSlamImpactVFX, spawnBlackHoleField, clearBlackHoles,
   spawnShapeshifterRibbonCage, spawnDemonOrb, spawnDemonEyeBeam,
-  spawnDenseMistCloud
+  spawnSakuraCannonBeam, spawnDenseMistCloud,
+  spawnSupportTether, attachSupportBuffHalo, spawnSakuraDebuffZone, spawnSakuraPetalBurst,
+  applyKiaraPhase2Atmosphere, palmArenaState, activateKiaraPalmArena, warmUpMeshInScene,
+  createKiaraCradlingHandsPair,
+  spawnKiaraPalmWave, spawnKiaraPillarLightning,
+  spawnKiaraHexSigil, spawnKiaraHiganBeam, spawnKiaraBreathWave,
+  spawnKiaraGoteishinkanVFX, spawnKiaraNpWhiteArms, stopKiaraNpWhiteArms,
+  spawnKiaraGroundRift, stopKiaraGroundRift, getKiaraGroundRiftState, spawnDamageNumber
 } from './world_vfx.js';
 
 export const floorState = {
@@ -118,37 +125,736 @@ function createAuraSmokeEmitter(rgbStr = '255, 140, 0') {
   return { points, smokeMeta };
 }
 
+// =========================================================================
+// [EXIT PORTAL] 賽博神道鳥居（SE.RA.PH Torii）+ 青紫火焰漩渦 Shader + 魔法陣
+// =========================================================================
 export const exitPortalGroup = new THREE.Group();
 exitPortalGroup.visible = false;
 scene.add(exitPortalGroup);
 
-const pPostL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 4.4, 0.32), sharedMaterials.redGate);
-pPostL.position.set(-1.9, 2.2, 0);
-const pPostR = pPostL.clone();
-pPostR.position.set(1.9, 2.2, 0);
-const pBeam = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.32, 0.32), sharedMaterials.redGate);
-pBeam.position.set(0, 4.4, 0);
+function createCurvedToriiBeamGeometry(width, height, depth, segX, curveHeight, tipFlare = 0.04) {
+  const geo = new THREE.BoxGeometry(width, height, depth, segX, 2, 2);
+  const pos = geo.attributes.position;
+  const halfW = width * 0.5;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    const z = pos.getZ(i);
+    const absNx = Math.min(1, Math.abs(x) / halfW);
+    const lift = curveHeight * Math.pow(absNx, 2.35);
+    // 頂面兩端微向外展，呈現傳統明神鳥居笠木／島木反翹剪影
+    if (y > 0) {
+      x *= 1 + tipFlare * Math.pow(absNx, 2.0);
+    }
+    pos.setXYZ(i, x, y + lift, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
 
-const portalCurtain = new THREE.Mesh(
-  new THREE.PlaneGeometry(3.4, 4.1),
-  new THREE.MeshBasicMaterial({ color: 0x5ce1e6, side: THREE.DoubleSide, transparent: true, opacity: 0.48, blending: THREE.AdditiveBlending })
-);
-portalCurtain.position.set(0, 2.1, 0);
+function createCyberRunePlaqueTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 384;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#071124';
+  ctx.fillRect(0, 0, 256, 384);
 
-export const portalRing = new THREE.Mesh(
-  new THREE.RingGeometry(1.2, 2.3, 32),
-  new THREE.MeshBasicMaterial({ color: 0xffd54f, side: THREE.DoubleSide, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending })
-);
-portalRing.rotation.x = -Math.PI / 2;
-portalRing.position.y = 0.15;
-exitPortalGroup.add(pPostL, pPostR, pBeam, portalCurtain, portalRing);
+  // 外框金青雙線
+  ctx.strokeStyle = '#38C6F4';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(14, 14, 228, 356);
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(26, 26, 204, 332);
+
+  // SE.RA.PH 幾何賽博符文（菱形核心 + 光路刻紋）
+  ctx.save();
+  ctx.translate(128, 192);
+  ctx.shadowColor = '#38C6F4';
+  ctx.shadowBlur = 18;
+  ctx.strokeStyle = '#AEEFFF';
+  ctx.lineWidth = 5;
+
+  // 外菱形
+  ctx.beginPath();
+  ctx.moveTo(0, -118);
+  ctx.lineTo(66, 0);
+  ctx.lineTo(0, 118);
+  ctx.lineTo(-66, 0);
+  ctx.closePath();
+  ctx.stroke();
+
+  // 中央聖徽交叉與雙環
+  ctx.strokeStyle = '#5CE8FF';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(0, 0, 38, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(0, -90);
+  ctx.lineTo(0, 90);
+  ctx.moveTo(-48, -32);
+  ctx.lineTo(48, -32);
+  ctx.moveTo(-48, 32);
+  ctx.lineTo(48, 32);
+  ctx.stroke();
+
+  // 核心金色節點
+  ctx.fillStyle = '#FDE047';
+  ctx.shadowColor = '#FDE047';
+  ctx.shadowBlur = 14;
+  ctx.beginPath();
+  ctx.arc(0, 0, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createCyberMagicCircleTexture(mode = 'outer') {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.clearRect(0, 0, size, size);
+  ctx.translate(cx, cy);
+
+  if (mode === 'outer') {
+    // 柔和青紫發光光暈底
+    const bg = ctx.createRadialGradient(0, 0, 40, 0, 0, 245);
+    bg.addColorStop(0.0, 'rgba(56, 198, 244, 0.24)');
+    bg.addColorStop(0.55, 'rgba(138, 124, 224, 0.16)');
+    bg.addColorStop(0.85, 'rgba(56, 198, 244, 0.28)');
+    bg.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(0, 0, 248, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 雙層精密電子主環
+    ctx.shadowColor = '#38C6F4';
+    ctx.shadowBlur = 12;
+    ctx.strokeStyle = '#6CE8FF';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 232, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#8A7CE0';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 206, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 外圈 36 刻度與 12 個賽博符文節點
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const isMajor = i % 3 === 0;
+      const r0 = isMajor ? 206 : 214;
+      const r1 = 232;
+      ctx.strokeStyle = isMajor ? '#FDE047' : 'rgba(174, 239, 255, 0.72)';
+      ctx.lineWidth = isMajor ? 3 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+      ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      ctx.stroke();
+
+      if (isMajor) {
+        const rx = Math.cos(a + Math.PI / 12) * 219;
+        const ry = Math.sin(a + Math.PI / 12) * 219;
+        ctx.fillStyle = '#AEEFFF';
+        ctx.beginPath();
+        ctx.arc(rx, ry, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 交錯八芒賽博幾何陣
+    ctx.strokeStyle = 'rgba(92, 232, 255, 0.82)';
+    ctx.lineWidth = 2.6;
+    for (let rot = 0; rot < 2; rot++) {
+      ctx.save();
+      ctx.rotate((rot * Math.PI) / 4);
+      ctx.strokeRect(-142, -142, 284, 284);
+      ctx.restore();
+    }
+
+    // 內圓電子虛線環
+    ctx.save();
+    ctx.setLineDash([14, 10]);
+    ctx.strokeStyle = '#FDE047';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 142, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    // 內層反向旋轉六芒賽博符文陣
+    ctx.shadowColor = '#8A7CE0';
+    ctx.shadowBlur = 14;
+    ctx.strokeStyle = '#AEEFFF';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 210, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 雙三角六芒陣
+    for (let k = 0; k < 2; k++) {
+      ctx.strokeStyle = k === 0 ? '#38C6F4' : '#A78BFA';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + (k * Math.PI) / 3;
+        const px = Math.cos(a) * 204;
+        const py = Math.sin(a) * 204;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    // 6 道徑向數據光弧
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 6; i++) {
+      const a0 = (i / 6) * Math.PI * 2 + 0.12;
+      ctx.beginPath();
+      ctx.arc(0, 0, 165, a0, a0 + 0.45);
+      ctx.stroke();
+    }
+
+    // 中心發光點陣環
+    ctx.strokeStyle = '#E0F7FF';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 96, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createPortalGlowSpriteTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  g.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  g.addColorStop(0.32, 'rgba(220, 248, 255, 0.85)');
+  g.addColorStop(0.7, 'rgba(140, 190, 255, 0.25)');
+  g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createPortalDepthBackdropTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 12, 128, 128, 122);
+  g.addColorStop(0.0, 'rgba(6, 16, 46, 0.72)');
+  g.addColorStop(0.55, 'rgba(18, 22, 64, 0.44)');
+  g.addColorStop(0.85, 'rgba(34, 18, 72, 0.14)');
+  g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createPortalVortexShaderMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0.0 }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float valueNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbm(vec2 p) {
+        float val = 0.0;
+        float amp = 0.5;
+        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+        for (int i = 0; i < 4; i++) {
+          val += amp * valueNoise(p);
+          p = rot * p * 2.04 + vec2(1.7, 9.2);
+          amp *= 0.5;
+        }
+        return val;
+      }
+
+      void main() {
+        // 中心標準化座標與極座標轉換
+        vec2 p = (vUv - 0.5) * 2.0;
+        vec2 ep = vec2(p.x * 1.05, p.y * 0.96);
+        float r = length(ep);
+        float angle = atan(ep.y, ep.x);
+
+        // 極座標深海星雲漩渦 ＋ 水波折射流場
+        float swirl = angle + 2.35 / (r + 0.34) - uTime * 1.35;
+        vec2 swirlUv = vec2(cos(swirl), sin(swirl)) * (1.35 + r * 1.65);
+        float n1 = fbm(swirlUv + vec2(r * 2.2 - uTime * 0.95, uTime * 0.42));
+        float n2 = fbm(ep * 3.4 + vec2(n1 * 1.5 - uTime * 0.58, -n1 * 1.1 + uTime * 0.48));
+
+        // 細膩水波折射干擾紋
+        float waterRipple = 0.5 + 0.5 * sin(r * 19.0 - uTime * 4.2 + n1 * 5.2);
+        float spiralArm = 0.5 + 0.5 * sin(angle * 3.0 + r * 6.5 - uTime * 2.6 + n2 * 3.8);
+
+        // 內外雙色電漿火焰擾動半徑
+        float flameJitter = (n1 - 0.5) * 0.24 + (n2 - 0.5) * 0.14;
+        float rWarp = r + flameJitter;
+
+        // Meltryllis 主題色：深海星雲基底 -> 內圈亮青 (#38C6F4 / #AEEFFF) -> 外圈紫羅蘭 (#8A7CE0)
+        vec3 deepSeaCol   = vec3(0.05, 0.16, 0.42);
+        vec3 cyanBright   = vec3(0.22, 0.78, 0.96);  // #38C6F4
+        vec3 iceWhite     = vec3(0.68, 0.94, 1.00);  // #AEEFFF
+        vec3 violetHalo   = vec3(0.54, 0.49, 0.88);  // #8A7CE0
+        vec3 sakuraAccent = vec3(0.86, 0.46, 0.88);
+
+        // 漩渦內部深海星雲發光絲帶
+        float coreRegion = 1.0 - smoothstep(0.0, 0.82, rWarp);
+        float nebulaRibbon = pow(clamp(n2 * 0.75 + spiralArm * 0.42, 0.0, 1.0), 1.55);
+        float centerEye = exp(-r * 4.2) * (0.65 + 0.35 * sin(uTime * 3.2));
+
+        vec3 coreColor = mix(deepSeaCol, cyanBright, nebulaRibbon * 0.85 + waterRipple * 0.24);
+        coreColor = mix(coreColor, violetHalo, clamp((r * 0.95) * (0.45 + 0.55 * n1), 0.0, 0.78));
+        coreColor += iceWhite * (centerEye * 0.75 + pow(nebulaRibbon * waterRipple, 2.2) * 0.55);
+
+        // 內圈高亮度青色電漿火環
+        float innerFlame = exp(-pow((rWarp - 0.66) / 0.135, 2.0));
+        float innerSparks = smoothstep(0.45, 0.85, n1) * innerFlame;
+
+        // 外圈紫羅蘭不規則火焰光暈
+        float outerFlame = exp(-pow((rWarp - 0.80) / 0.155, 2.0));
+        float outerFlicker = (0.72 + 0.42 * n2) * outerFlame;
+
+        vec3 color = coreColor * coreRegion * 1.05;
+        color += mix(cyanBright, iceWhite, 0.45 + 0.55 * innerSparks) * innerFlame * 1.28;
+        color += mix(violetHalo, sakuraAccent, 0.28 * n1) * outerFlicker * 1.15;
+
+        // 四邊自然羽化 ＋ 橢圓邊界柔化（徹底消除生硬矩形切割線）
+        float edgeX = smoothstep(0.0, 0.20, vUv.x) * smoothstep(0.0, 0.20, 1.0 - vUv.x);
+        float edgeY = smoothstep(0.0, 0.16, vUv.y) * smoothstep(0.0, 0.20, 1.0 - vUv.y);
+        float radialFade = 1.0 - smoothstep(0.66, 0.99, rWarp);
+        float softMask = edgeX * edgeY * radialFade;
+
+        float intensity = clamp(coreRegion * 0.72 + innerFlame * 0.95 + outerFlicker * 0.80, 0.0, 1.0);
+        float alpha = clamp(intensity * softMask * 1.15, 0.0, 1.0);
+
+        gl_FragColor = vec4(color * softMask, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide
+  });
+}
+
+const exitPortalVFX = {
+  time: 0,
+  shaderMat: null,
+  groundOuterRing: null,
+  groundInnerRing: null,
+  spatialRingFront: null,
+  spatialRingBack: null,
+  plaqueMat: null,
+  portalLight: null,
+  particles: null,
+  particleMeta: []
+};
+
+function buildCyberToriiExitPortal() {
+  // 材質定義：微金屬光澤朱紅 + 賽博深黑 + 青藍／金光發光描邊
+  const vermilionMat = new THREE.MeshStandardMaterial({
+    color: 0xd92638,
+    emissive: 0x420814,
+    emissiveIntensity: 0.48,
+    metalness: 0.48,
+    roughness: 0.34
+  });
+  const darkCyberMat = new THREE.MeshStandardMaterial({
+    color: 0x0b1122,
+    emissive: 0x101c3a,
+    emissiveIntensity: 0.38,
+    metalness: 0.76,
+    roughness: 0.26
+  });
+  const cyanTrimMat = new THREE.MeshBasicMaterial({
+    color: 0x5ce8ff,
+    transparent: true,
+    opacity: 0.94
+  });
+  const goldTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.85,
+    metalness: 0.78,
+    roughness: 0.22
+  });
+
+  // 1. 兩側龜腹柱腳（Kamebara）與主圓柱（Hashira）
+  const pillarSpan = 2.08;
+  const pillarHeight = 4.78;
+  [-1, 1].forEach((side) => {
+    const xBase = side * pillarSpan;
+
+    // 階梯式深黑金屬龜腹底座
+    const plinthLower = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.50, 0.34, 14), darkCyberMat);
+    plinthLower.position.set(xBase, 0.17, 0);
+    const plinthUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.40, 0.44, 14), darkCyberMat);
+    plinthUpper.position.set(xBase, 0.56, 0);
+    // 柱腳青藍與金色發光環
+    const plinthCyanRing = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.022, 8, 24), cyanTrimMat);
+    plinthCyanRing.rotation.x = Math.PI / 2;
+    plinthCyanRing.position.set(xBase, 0.34, 0);
+    const plinthGoldRing = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.020, 8, 24), goldTrimMat);
+    plinthGoldRing.rotation.x = Math.PI / 2;
+    plinthGoldRing.position.set(xBase, 0.77, 0);
+
+    // 微向內傾的主圓柱
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.225, pillarHeight, 18), vermilionMat);
+    pillar.position.set(xBase - side * 0.07, 2.48, 0);
+    pillar.rotation.z = side * 0.032;
+
+    // 主柱內側縱向賽博發光細條
+    const pillarStrip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 3.35, 0.045), cyanTrimMat);
+    pillarStrip.position.set(xBase - side * 0.27, 2.25, 0);
+    pillarStrip.rotation.z = side * 0.032;
+
+    // 主柱頂端台輪（Daiwa）金屬環
+    const daiwa = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.22, 0.20, 16), darkCyberMat);
+    daiwa.position.set(xBase - side * 0.14, 4.66, 0);
+    const daiwaGold = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.018, 8, 20), goldTrimMat);
+    daiwaGold.rotation.x = Math.PI / 2;
+    daiwaGold.position.set(xBase - side * 0.14, 4.56, 0);
+
+    // 貫楔（Kusabi）固定塊
+    const kusabi = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.36, 0.32), darkCyberMat);
+    kusabi.position.set(xBase - side * 0.11, 3.88, 0);
+
+    exitPortalGroup.add(plinthLower, plinthUpper, plinthCyanRing, plinthGoldRing, pillar, pillarStrip, daiwa, daiwaGold, kusabi);
+  });
+
+  // 2. 中間橫貫「貫」（Nuki）＋ 下緣發光青光條 ＋ 兩端金色端蓋
+  const nuki = new THREE.Mesh(new THREE.BoxGeometry(5.65, 0.28, 0.24), vermilionMat);
+  nuki.position.set(0, 3.88, 0);
+  const nukiTrim = new THREE.Mesh(new THREE.BoxGeometry(5.52, 0.042, 0.27), cyanTrimMat);
+  nukiTrim.position.set(0, 3.725, 0);
+  const nukiCapL = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.30, 0.27), goldTrimMat);
+  nukiCapL.position.set(-2.84, 3.88, 0);
+  const nukiCapR = nukiCapL.clone();
+  nukiCapR.position.x = 2.84;
+  exitPortalGroup.add(nuki, nukiTrim, nukiCapL, nukiCapR);
+
+  // 3. 中央連結塊「額束」（Gakuzuka）＋ 發光青色幾何賽博符文牌匾
+  const gakuzukaFrame = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.84, 0.22), goldTrimMat);
+  gakuzukaFrame.position.set(0, 4.34, 0);
+  const gakuzukaCore = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.76, 0.28), darkCyberMat);
+  gakuzukaCore.position.set(0, 4.34, 0);
+  const plaqueTex = createCyberRunePlaqueTexture();
+  const plaqueMat = new THREE.MeshBasicMaterial({
+    map: plaqueTex,
+    transparent: true,
+    opacity: 0.98
+  });
+  exitPortalVFX.plaqueMat = plaqueMat;
+  const plaqueFront = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.70), plaqueMat);
+  plaqueFront.position.set(0, 4.34, 0.146);
+  const plaqueBack = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.70), plaqueMat);
+  plaqueBack.position.set(0, 4.34, -0.146);
+  plaqueBack.rotation.y = Math.PI;
+  exitPortalGroup.add(gakuzukaFrame, gakuzukaCore, plaqueFront, plaqueBack);
+
+  // 4. 雙層微向上翹起「島木」（Shimaki）與「笠木」（Kasagi）
+  const shimakiGeo = createCurvedToriiBeamGeometry(6.35, 0.25, 0.42, 24, 0.48, 0.045);
+  const shimaki = new THREE.Mesh(shimakiGeo, vermilionMat);
+  shimaki.position.set(0, 4.82, 0);
+
+  const shimakiCyanTrimGeo = createCurvedToriiBeamGeometry(6.22, 0.045, 0.45, 24, 0.46, 0.045);
+  const shimakiCyanTrim = new THREE.Mesh(shimakiCyanTrimGeo, cyanTrimMat);
+  shimakiCyanTrim.position.set(0, 4.68, 0);
+
+  const kasagiGeo = createCurvedToriiBeamGeometry(6.98, 0.26, 0.58, 28, 0.62, 0.065);
+  const kasagi = new THREE.Mesh(kasagiGeo, darkCyberMat);
+  kasagi.position.set(0, 5.08, 0);
+
+  const kasagiGoldEdgeGeo = createCurvedToriiBeamGeometry(6.88, 0.048, 0.61, 28, 0.60, 0.065);
+  const kasagiGoldEdge = new THREE.Mesh(kasagiGoldEdgeGeo, goldTrimMat);
+  kasagiGoldEdge.position.set(0, 4.95, 0);
+
+  exitPortalGroup.add(shimaki, shimakiCyanTrim, kasagi, kasagiGoldEdge);
+
+  // 5. 傳送門內側：深海景深柔邊襯底 ＋ 青紫火焰漩渦 ShaderMaterial
+  const backdropMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.75, 3.65),
+    new THREE.MeshBasicMaterial({
+      map: createPortalDepthBackdropTexture(),
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    })
+  );
+  backdropMesh.position.set(0, 1.98, 0);
+
+  const vortexShaderMat = createPortalVortexShaderMaterial();
+  exitPortalVFX.shaderMat = vortexShaderMat;
+  const portalVortexMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.92, 3.88), vortexShaderMat);
+  portalVortexMesh.position.set(0, 1.98, 0);
+  exitPortalGroup.add(backdropMesh, portalVortexMesh);
+
+  // 6. 傳送門前後雙層傾斜反向旋轉細光環（增強空間裂隙立體張力）
+  const frontRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.76, 0.024, 10, 64),
+    new THREE.MeshBasicMaterial({
+      color: 0x6ce8ff,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    })
+  );
+  frontRing.position.set(0, 1.98, 0.34);
+  frontRing.rotation.set(0.24, 0.32, 0);
+
+  const backRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.96, 0.022, 10, 64),
+    new THREE.MeshBasicMaterial({
+      color: 0x8a7ce0,
+      transparent: true,
+      opacity: 0.74,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    })
+  );
+  backRing.position.set(0, 1.98, -0.34);
+  backRing.rotation.set(-0.22, -0.36, 0);
+
+  exitPortalVFX.spatialRingFront = frontRing;
+  exitPortalVFX.spatialRingBack = backRing;
+  exitPortalGroup.add(frontRing, backRing);
+
+  // 7. 地面多層反向旋轉發光賽博魔法陣
+  const outerCircleMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.9, 5.9),
+    new THREE.MeshBasicMaterial({
+      map: createCyberMagicCircleTexture('outer'),
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide
+    })
+  );
+  outerCircleMesh.rotation.x = -Math.PI / 2;
+  outerCircleMesh.position.y = 0.11;
+
+  const innerCircleMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.6, 3.6),
+    new THREE.MeshBasicMaterial({
+      map: createCyberMagicCircleTexture('inner'),
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide
+    })
+  );
+  innerCircleMesh.rotation.x = -Math.PI / 2;
+  innerCircleMesh.position.y = 0.14;
+
+  const groundHaloRing = new THREE.Mesh(
+    new THREE.RingGeometry(2.85, 3.04, 48),
+    new THREE.MeshBasicMaterial({
+      color: 0x8a7ce0,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide
+    })
+  );
+  groundHaloRing.rotation.x = -Math.PI / 2;
+  groundHaloRing.position.y = 0.09;
+
+  exitPortalVFX.groundOuterRing = groundHaloRing;
+  exitPortalVFX.groundInnerRing = innerCircleMesh;
+  exitPortalGroup.add(outerCircleMesh, innerCircleMesh, groundHaloRing);
+
+  // 8. 傳送門周圍飄散微粒（青 #38C6F4 / 紫 #8A7CE0 / 櫻花粉 #FF85C0 零配置物件池）
+  const pCount = 72;
+  const pGeo = new THREE.BufferGeometry();
+  const pPos = new Float32Array(pCount * 3);
+  const pCol = new Float32Array(pCount * 3);
+  const palette = [
+    new THREE.Color(0x38c6f4),
+    new THREE.Color(0xaeefff),
+    new THREE.Color(0x8a7ce0),
+    new THREE.Color(0xff85c0)
+  ];
+  for (let i = 0; i < pCount; i++) {
+    const isRise = i < 34; // 一半從地面魔法陣上升，一半從傳送門周圍向外飄散
+    const angle = Math.random() * Math.PI * 2;
+    const rad = isRise ? (1.1 + Math.random() * 1.95) : (0.55 + Math.random() * 1.55);
+    const y = isRise ? (Math.random() * 4.4) : (0.45 + Math.random() * 3.25);
+    const zDrift = isRise ? 0 : (Math.random() - 0.5) * 1.9;
+    pPos[i * 3] = Math.cos(angle) * rad;
+    pPos[i * 3 + 1] = y;
+    pPos[i * 3 + 2] = isRise ? Math.sin(angle) * rad : zDrift;
+
+    const c = palette[i % palette.length];
+    pCol[i * 3] = c.r;
+    pCol[i * 3 + 1] = c.g;
+    pCol[i * 3 + 2] = c.b;
+
+    exitPortalVFX.particleMeta.push({
+      isRise,
+      angle,
+      rad,
+      y,
+      zDrift,
+      zDir: (i % 2 === 0 ? 1 : -1) * (0.35 + Math.random() * 0.55),
+      speed: 0.45 + Math.random() * 0.75,
+      rise: 0.55 + Math.random() * 0.85,
+      phase: Math.random() * Math.PI * 2
+    });
+  }
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  const pPoints = new THREE.Points(
+    pGeo,
+    new THREE.PointsMaterial({
+      map: createPortalGlowSpriteTexture(),
+      size: 0.34,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    })
+  );
+  exitPortalVFX.particles = pPoints;
+  exitPortalGroup.add(pPoints);
+
+  return outerCircleMesh;
+}
+
+export const portalRing = buildCyberToriiExitPortal();
+
+export function updateExitPortalVFX(dt) {
+  if (!exitPortalGroup.visible) return;
+  exitPortalVFX.time += dt;
+  const t = exitPortalVFX.time;
+
+  if (exitPortalVFX.shaderMat) {
+    exitPortalVFX.shaderMat.uniforms.uTime.value = t;
+  }
+
+  // 地面多層賽博魔法陣反向慢速旋轉與呼吸脈動
+  portalRing.rotation.z += dt * 0.52;
+  if (exitPortalVFX.groundInnerRing) {
+    exitPortalVFX.groundInnerRing.rotation.z -= dt * 1.05;
+    const pulse = 1.0 + Math.sin(t * 2.4) * 0.035;
+    exitPortalVFX.groundInnerRing.scale.set(pulse, pulse, 1);
+  }
+  if (exitPortalVFX.groundOuterRing) {
+    exitPortalVFX.groundOuterRing.rotation.z -= dt * 0.72;
+  }
+
+  // 前後立體空間光環反向自轉與微幅進動
+  if (exitPortalVFX.spatialRingFront) {
+    exitPortalVFX.spatialRingFront.rotation.z += dt * 0.68;
+    exitPortalVFX.spatialRingFront.rotation.y = 0.30 + Math.sin(t * 0.85) * 0.14;
+  }
+  if (exitPortalVFX.spatialRingBack) {
+    exitPortalVFX.spatialRingBack.rotation.z -= dt * 0.54;
+    exitPortalVFX.spatialRingBack.rotation.y = -0.34 + Math.cos(t * 0.72) * 0.14;
+  }
+
+  // 更新青／紫／櫻粉發光飄散粒子（零配置原地更新）
+  if (exitPortalVFX.particles) {
+    const posAttr = exitPortalVFX.particles.geometry.attributes.position;
+    const meta = exitPortalVFX.particleMeta;
+    for (let i = 0; i < meta.length; i++) {
+      const m = meta[i];
+      if (m.isRise) {
+        m.angle += dt * m.speed;
+        m.y += dt * m.rise;
+        if (m.y > 4.65) {
+          m.y = 0.12;
+          m.rad = 1.05 + Math.random() * 1.95;
+        }
+        const swirlR = m.rad * (1.0 - (m.y / 5.4) * 0.22);
+        posAttr.setXYZ(i, Math.cos(m.angle) * swirlR, m.y, Math.sin(m.angle) * swirlR);
+      } else {
+        m.angle += dt * m.speed * 0.75;
+        m.zDrift += dt * m.zDir;
+        m.y += Math.sin(t * 1.8 + m.phase) * dt * 0.32 + dt * 0.14;
+        if (Math.abs(m.zDrift) > 1.85 || m.y > 4.15) {
+          m.zDrift = (Math.random() - 0.5) * 0.45;
+          m.y = 0.55 + Math.random() * 2.85;
+          m.rad = 0.45 + Math.random() * 1.55;
+        }
+        const px = Math.cos(m.angle) * m.rad;
+        const py = m.y + Math.sin(m.angle * 1.5) * 0.18;
+        posAttr.setXYZ(i, px, py, m.zDrift);
+      }
+    }
+    posAttr.needsUpdate = true;
+  }
+}
 
 const bossWarningGroup = new THREE.Group();
 scene.add(bossWarningGroup);
 
-export function clearBossWarnings() {
+export function clearBossWarnings(disposeTelegraphs = false) {
   while (bossWarningGroup.children.length > 0) {
     bossWarningGroup.remove(bossWarningGroup.children[0]);
+  }
+  for (const en of enemies) {
+    if (en && en.kind === 'sakuraBot') {
+      clearSakuraBotTelegraphs(en, disposeTelegraphs);
+    }
   }
 }
 
@@ -976,6 +1682,802 @@ function createDemonGodPillarModel(floorNum = 1) {
   return { group, tiltPivot, pillarMesh, pillarMat, smokePoints, smokeMeta, eyes, ornamentRing, arch };
 }
 
+// =========================================================================
+// 4.5 菁英重裝單位：Sakura Bot（櫻水壺／櫻機器人，ID: 9939190）
+// 【效能優化】全域共用低面數 Geometry 快取 + 預警物件池 + 腳下簡易陰影貼片
+// =========================================================================
+const SAKURA_BOT_GEOS = (() => {
+  const lineStrip = new THREE.PlaneGeometry(1.65, 19.5);
+  lineStrip.rotateX(-Math.PI / 2);
+  lineStrip.translate(0, 0, 9.75);
+
+  const lineCore = new THREE.PlaneGeometry(0.40, 19.5);
+  lineCore.rotateX(-Math.PI / 2);
+  lineCore.translate(0, 0.02, 9.75);
+
+  const circleOuter = new THREE.RingGeometry(3.52, 3.70, 24);
+  circleOuter.rotateX(-Math.PI / 2);
+
+  const circleFill = new THREE.CircleGeometry(3.70, 22);
+  circleFill.rotateX(-Math.PI / 2);
+
+  const circlePulse = new THREE.RingGeometry(0.10, 0.28, 20);
+  circlePulse.rotateX(-Math.PI / 2);
+
+  const groundShadow = new THREE.CircleGeometry(1.18, 16);
+  groundShadow.rotateX(-Math.PI / 2);
+
+  return {
+    // 預警共用幾何體（全域唯一次建立）
+    lineStrip,
+    lineCore,
+    circleOuter,
+    circleFill,
+    circlePulse,
+    groundShadow,
+    // 腿部（精簡分段 8~10）
+    thighCyl: new THREE.CylinderGeometry(0.20, 0.23, 0.30, 10),
+    kneeCap: new THREE.BoxGeometry(0.26, 0.20, 0.18),
+    shinPink: new THREE.CylinderGeometry(0.21, 0.34, 0.48, 8),
+    shinFront: new THREE.BoxGeometry(0.26, 0.40, 0.14),
+    footPad: new THREE.BoxGeometry(0.46, 0.15, 0.66),
+    jetNozzle: new THREE.CylinderGeometry(0.085, 0.115, 0.24, 8),
+    jetFlame: new THREE.ConeGeometry(0.11, 0.52, 8),
+    // 軀幹與圓弧層疊裙甲
+    pelvisCore: new THREE.CylinderGeometry(0.46, 0.50, 0.34, 10),
+    waistRing: new THREE.TorusGeometry(0.49, 0.032, 6, 16),
+    chestCore: new THREE.CylinderGeometry(0.58, 0.52, 0.54, 12),
+    chestFront: new THREE.BoxGeometry(0.64, 0.44, 0.24),
+    chestSlit: new THREE.BoxGeometry(0.36, 0.06, 0.05),
+    backpack: new THREE.BoxGeometry(0.68, 0.50, 0.32),
+    frontApronCenter: new THREE.BoxGeometry(0.34, 0.56, 0.09),
+    frontApronSide: new THREE.BoxGeometry(0.30, 0.56, 0.09),
+    skirtSide: new THREE.BoxGeometry(0.50, 0.66, 0.11),
+    skirtRear: new THREE.BoxGeometry(0.58, 0.66, 0.11),
+    skirtFlange: new THREE.BoxGeometry(0.60, 0.14, 0.10),
+    // 頭部（招牌微上寬圓筒 + 弧形白護板 + 4 顆垂直菱形光學孔）
+    headCyl: new THREE.CylinderGeometry(0.57, 0.47, 0.72, 12),
+    headLid: new THREE.CylinderGeometry(0.46, 0.57, 0.14, 12),
+    headKnob: new THREE.CylinderGeometry(0.14, 0.18, 0.12, 8),
+    earPod: new THREE.CylinderGeometry(0.14, 0.16, 0.18, 8),
+    faceplate: new THREE.CylinderGeometry(0.585, 0.485, 0.58, 10, 1, false, -0.62, 1.24),
+    opticLens: new THREE.CylinderGeometry(0.060, 0.060, 0.045, 8),
+    opticPupil: new THREE.SphereGeometry(0.026, 6, 6),
+    // 雙臂與武器
+    shoulderOuter: new THREE.SphereGeometry(0.45, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    shoulderInner: new THREE.SphereGeometry(0.36, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    sleeve: new THREE.CylinderGeometry(0.21, 0.39, 0.72, 10),
+    sleeveCuff: new THREE.TorusGeometry(0.37, 0.045, 6, 12),
+    fistPalm: new THREE.BoxGeometry(0.44, 0.34, 0.42),
+    fistKnuckles: new THREE.BoxGeometry(0.48, 0.22, 0.20),
+    gunBody: new THREE.BoxGeometry(0.44, 0.72, 0.46),
+    gunSide: new THREE.BoxGeometry(0.48, 0.44, 0.28),
+    ammoDrum: new THREE.CylinderGeometry(0.17, 0.17, 0.24, 10),
+    gunRail: new THREE.BoxGeometry(0.10, 0.56, 0.05),
+    barrelCollar: new THREE.CylinderGeometry(0.21, 0.23, 0.16, 10),
+    barrelTube: new THREE.CylinderGeometry(0.052, 0.058, 0.74, 8),
+    barrelShroud: new THREE.CylinderGeometry(0.18, 0.16, 0.24, 10),
+    muzzleFlash: new THREE.SphereGeometry(0.28, 8, 6),
+    // 強化光環
+    buffRing1: new THREE.TorusGeometry(1.38, 0.045, 6, 20),
+    buffRing2: new THREE.TorusGeometry(1.16, 0.036, 6, 20)
+  };
+})();
+
+const SAKURA_SHADOW_MAT = new THREE.MeshBasicMaterial({
+  color: 0x050816,
+  transparent: true,
+  opacity: 0.42,
+  depthWrite: false
+});
+
+const SAKURA_JET_FLAME_MAT = new THREE.MeshBasicMaterial({
+  color: 0xff66c4,
+  transparent: true,
+  opacity: 0.88,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+
+const SAKURA_MUZZLE_FLASH_MAT = new THREE.MeshBasicMaterial({
+  color: 0xffb3de,
+  transparent: true,
+  opacity: 0.92,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+
+const SAKURA_BUFF_RING1_MAT = new THREE.MeshBasicMaterial({
+  color: 0x9b2c8e,
+  transparent: true,
+  opacity: 0.85,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+
+const SAKURA_BUFF_RING2_MAT = new THREE.MeshBasicMaterial({
+  color: 0xf4a6c5,
+  transparent: true,
+  opacity: 0.85,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+
+// 模組級暫存向量（updateSakuraBot 零配置使用）
+const _sbToPlayer = new THREE.Vector3();
+const _sbMuzzlePos = new THREE.Vector3();
+const _sbAimTarget = new THREE.Vector3();
+const _sbEndPos = new THREE.Vector3();
+const _sbSparkPos = new THREE.Vector3();
+const _sbLeapVec = new THREE.Vector3();
+
+function clearSakuraBotTelegraphs(en, removeFromScene = false) {
+  if (!en) return;
+  if (en.lineWarnMesh) {
+    en.lineWarnMesh.visible = false;
+    if (removeFromScene) {
+      scene.remove(en.lineWarnMesh);
+      if (en.lineWarnMesh.userData) {
+        en.lineWarnMesh.userData.stripMat.dispose();
+        en.lineWarnMesh.userData.coreMat.dispose();
+      }
+      en.lineWarnMesh = null;
+    }
+  }
+  if (en.circleWarnGroup) {
+    en.circleWarnGroup.visible = false;
+    if (removeFromScene) {
+      scene.remove(en.circleWarnGroup);
+      if (en.circleWarnGroup.userData) {
+        en.circleWarnGroup.userData.outerMat.dispose();
+        en.circleWarnGroup.userData.fillMat.dispose();
+        en.circleWarnGroup.userData.pulseMat.dispose();
+      }
+      en.circleWarnGroup = null;
+    }
+  }
+}
+
+function createPooledSakuraLineWarning() {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const stripMat = new THREE.MeshBasicMaterial({
+    color: 0xff2a85,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xf4a6c5,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  grp.add(
+    new THREE.Mesh(SAKURA_BOT_GEOS.lineStrip, stripMat),
+    new THREE.Mesh(SAKURA_BOT_GEOS.lineCore, coreMat)
+  );
+  grp.userData = { stripMat, coreMat };
+  scene.add(grp);
+  return grp;
+}
+
+function createPooledSakuraLeapWarning() {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: 0xff2a55,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: 0xff1e56,
+    transparent: true,
+    opacity: 0.24,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const pulseMat = new THREE.MeshBasicMaterial({
+    color: 0xf4a6c5,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const outerRing = new THREE.Mesh(SAKURA_BOT_GEOS.circleOuter, outerMat);
+  const fillDisc = new THREE.Mesh(SAKURA_BOT_GEOS.circleFill, fillMat);
+  fillDisc.position.y = -0.01;
+  const pulseRing = new THREE.Mesh(SAKURA_BOT_GEOS.circlePulse, pulseMat);
+  pulseRing.position.y = 0.02;
+  grp.add(outerRing, fillDisc, pulseRing);
+  grp.userData = { outerMat, fillMat, pulseMat, pulseRing, radius: 3.7 };
+  scene.add(grp);
+  return grp;
+}
+
+function createSakuraBotModel(isMidBoss = false) {
+  const G = SAKURA_BOT_GEOS;
+  const group = new THREE.Group();
+  const scaleFactor = isMidBoss ? 1.26 : 1.0;
+
+  // 每個單位僅建 5 個共用材質（供各自獨立呈現受擊白閃與 BUFF 自發光，零冗餘材質）
+  const pinkMat = new THREE.MeshStandardMaterial({
+    color: 0xf4a6c5,
+    emissive: 0x330b20,
+    emissiveIntensity: 0.18,
+    metalness: 0.28,
+    roughness: 0.40
+  });
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: 0xf7f7fa,
+    emissive: 0x1c1428,
+    emissiveIntensity: 0.14,
+    metalness: 0.22,
+    roughness: 0.34
+  });
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: 0xa8aab2,
+    emissive: 0x10121c,
+    emissiveIntensity: 0.12,
+    metalness: 0.72,
+    roughness: 0.30
+  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xb938ab });
+  const lensDarkMat = new THREE.MeshBasicMaterial({ color: 0x220726 });
+
+  const armorMaterials = [pinkMat, whiteMat, metalMat];
+  const baseColors = [0xf4a6c5, 0xf7f7fa, 0xa8aab2];
+  const baseEmissives = [0x330b20, 0x1c1428, 0x10121c];
+
+  // 腳下輕量圓形陰影貼片（取代高耗能全零件即時陰影投射）
+  const groundShadow = new THREE.Mesh(G.groundShadow, SAKURA_SHADOW_MAT);
+  groundShadow.position.y = 0.04;
+  group.add(groundShadow);
+
+  const bodyRoot = new THREE.Group();
+  group.add(bodyRoot);
+
+  // ================= 1. 雙腿（leftLeg / rightLeg） =================
+  const buildLeg = (side) => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(side * 0.42, 0.84, 0);
+    legPivot.rotation.y = side * -0.14;
+
+    const thighCyl = new THREE.Mesh(G.thighCyl, metalMat);
+    thighCyl.position.y = -0.16;
+
+    const shinPivot = new THREE.Group();
+    shinPivot.position.set(0, -0.30, 0);
+
+    const kneeCap = new THREE.Mesh(G.kneeCap, whiteMat);
+    kneeCap.position.set(0, -0.02, 0.20);
+    kneeCap.rotation.x = -0.18;
+
+    const shinPink = new THREE.Mesh(G.shinPink, pinkMat);
+    shinPink.position.set(0, -0.24, 0.02);
+    shinPink.rotation.y = Math.PI / 8;
+
+    const shinFront = new THREE.Mesh(G.shinFront, whiteMat);
+    shinFront.position.set(0, -0.25, 0.24);
+    shinFront.rotation.x = -0.16;
+
+    const footPad = new THREE.Mesh(G.footPad, metalMat);
+    footPad.position.set(0, -0.47, 0.12);
+
+    const jetNozzle = new THREE.Mesh(G.jetNozzle, metalMat);
+    jetNozzle.position.set(0, -0.22, -0.29);
+    jetNozzle.rotation.x = 0.52;
+
+    const jetFlame = new THREE.Mesh(G.jetFlame, SAKURA_JET_FLAME_MAT);
+    jetFlame.position.set(0, -0.52, -0.48);
+    jetFlame.rotation.x = Math.PI + 0.52;
+    jetFlame.visible = false;
+
+    shinPivot.add(kneeCap, shinPink, shinFront, footPad, jetNozzle, jetFlame);
+    legPivot.add(thighCyl, shinPivot);
+    bodyRoot.add(legPivot);
+    return { pivot: legPivot, shinPivot, jetFlame, baseX: side * 0.42, baseYaw: side * -0.14 };
+  };
+
+  const leftLeg = buildLeg(-1);
+  const rightLeg = buildLeg(1);
+
+  // ================= 2. 軀幹與圓弧層疊裙甲（torso & skirt） =================
+  const torso = new THREE.Group();
+  torso.position.set(0, 0.86, 0);
+  bodyRoot.add(torso);
+
+  const pelvisCore = new THREE.Mesh(G.pelvisCore, metalMat);
+  pelvisCore.position.y = 0.14;
+  const waistGlowRing = new THREE.Mesh(G.waistRing, glowMat);
+  waistGlowRing.rotation.x = Math.PI / 2;
+  waistGlowRing.position.y = 0.32;
+
+  const chestCore = new THREE.Mesh(G.chestCore, pinkMat);
+  chestCore.position.y = 0.58;
+  attachEnemyOutline(chestCore, 0.016, 0x260c20);
+
+  const chestFrontPlate = new THREE.Mesh(G.chestFront, whiteMat);
+  chestFrontPlate.position.set(0, 0.58, 0.44);
+
+  const chestSlit = new THREE.Mesh(G.chestSlit, glowMat);
+  chestSlit.position.set(0, 0.62, 0.56);
+
+  const backpack = new THREE.Mesh(G.backpack, whiteMat);
+  backpack.position.set(0, 0.60, -0.52);
+
+  torso.add(pelvisCore, waistGlowRing, chestCore, chestFrontPlate, chestSlit, backpack);
+
+  // 圓弧形層疊裙甲（前側 3 片白甲；兩側與後方 5 片大弧形粉色層疊裙甲，大幅減少 Draw Calls）
+  const skirt = new THREE.Group();
+  skirt.position.set(0, 0.26, 0);
+  torso.add(skirt);
+
+  [-0.30, 0, 0.30].forEach((ang, idx) => {
+    const plate = new THREE.Mesh(idx === 1 ? G.frontApronCenter : G.frontApronSide, whiteMat);
+    const holder = new THREE.Group();
+    holder.rotation.y = ang;
+    plate.position.set(0, -0.24, 0.56);
+    plate.rotation.x = -0.22;
+    holder.add(plate);
+    skirt.add(holder);
+  });
+
+  [-1.22, -2.08, Math.PI, 2.08, 1.22].forEach((ang, idx) => {
+    const panelGrp = new THREE.Group();
+    panelGrp.rotation.y = ang;
+    const isRear = Math.abs(ang) > 2.0;
+    const outerSkirt = new THREE.Mesh(isRear ? G.skirtRear : G.skirtSide, pinkMat);
+    outerSkirt.position.set(0, -0.26, 0.60);
+    outerSkirt.rotation.x = -0.34;
+
+    if (idx % 2 === 0) {
+      const lowerFlange = new THREE.Mesh(G.skirtFlange, whiteMat);
+      lowerFlange.position.set(0, -0.56, 0.72);
+      lowerFlange.rotation.x = -0.40;
+      panelGrp.add(lowerFlange);
+    }
+    panelGrp.add(outerSkirt);
+    skirt.add(panelGrp);
+  });
+
+  // ================= 3. 頭部（head：大型微上寬圓筒 + 白色護板 + 4 顆垂直菱形光學孔） =================
+  const head = new THREE.Group();
+  head.position.set(0, 0.90, 0.02);
+  torso.add(head);
+
+  const headCyl = new THREE.Mesh(G.headCyl, pinkMat);
+  headCyl.position.y = 0.36;
+  attachEnemyOutline(headCyl, 0.016, 0x260c20);
+
+  const headLid = new THREE.Mesh(G.headLid, whiteMat);
+  headLid.position.y = 0.78;
+  const headKnob = new THREE.Mesh(G.headKnob, metalMat);
+  headKnob.position.y = 0.90;
+
+  [-1, 1].forEach(side => {
+    const earPod = new THREE.Mesh(G.earPod, metalMat);
+    earPod.rotation.z = Math.PI / 2;
+    earPod.position.set(side * 0.56, 0.40, -0.02);
+    head.add(earPod);
+  });
+
+  const faceplate = new THREE.Mesh(G.faceplate, whiteMat);
+  faceplate.position.y = 0.36;
+
+  // 4 個垂直菱形排列的深紫黑色光學孔（單組精簡網格保留高辨識度）
+  const opticCoords = [
+    { x: 0.00, y: 0.52, z: 0.562, ry: 0 },
+    { x: -0.155, y: 0.36, z: 0.525, ry: -0.28 },
+    { x: 0.155, y: 0.36, z: 0.525, ry: 0.28 },
+    { x: 0.00, y: 0.20, z: 0.520, ry: 0 }
+  ];
+  opticCoords.forEach(oc => {
+    const lens = new THREE.Mesh(G.opticLens, lensDarkMat);
+    lens.position.set(oc.x, oc.y, oc.z);
+    lens.rotation.set(Math.PI / 2, 0, -oc.ry);
+    const pupil = new THREE.Mesh(G.opticPupil, glowMat);
+    pupil.position.set(oc.x, oc.y, oc.z + 0.024);
+    head.add(lens, pupil);
+  });
+
+  head.add(headCyl, headLid, headKnob, faceplate);
+
+  // ================= 4. 左臂（leftArm：雙層半球肩甲 + 粉色砲袖 + 方正灰白巨拳） =================
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.78, 0.72, 0.02);
+  torso.add(leftArm);
+
+  const lShoulderOuter = new THREE.Mesh(G.shoulderOuter, pinkMat);
+  lShoulderOuter.position.set(-0.08, 0.04, 0);
+  lShoulderOuter.rotation.z = 0.32;
+  attachEnemyOutline(lShoulderOuter, 0.015, 0x260c20);
+
+  const lShoulderInner = new THREE.Mesh(G.shoulderInner, whiteMat);
+  lShoulderInner.position.set(-0.05, -0.04, 0);
+  lShoulderInner.rotation.z = 0.25;
+
+  const lSleeve = new THREE.Mesh(G.sleeve, pinkMat);
+  lSleeve.position.set(-0.06, -0.54, 0.04);
+
+  const lSleeveCuff = new THREE.Mesh(G.sleeveCuff, whiteMat);
+  lSleeveCuff.rotation.x = Math.PI / 2;
+  lSleeveCuff.position.set(-0.06, -0.88, 0.04);
+
+  const leftFist = new THREE.Group();
+  leftFist.position.set(-0.06, -1.04, 0.06);
+  const fistPalm = new THREE.Mesh(G.fistPalm, whiteMat);
+  const fistKnuckles = new THREE.Mesh(G.fistKnuckles, metalMat);
+  fistKnuckles.position.set(0, -0.04, 0.16);
+  leftFist.add(fistPalm, fistKnuckles);
+
+  leftArm.add(lShoulderOuter, lShoulderInner, lSleeve, lSleeveCuff, leftFist);
+
+  // ================= 5. 右臂（rightArm：雙層半球肩甲 + 粉紅重型連裝機關槍／加農砲） =================
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.78, 0.72, 0.02);
+  torso.add(rightArm);
+
+  const rShoulderOuter = new THREE.Mesh(G.shoulderOuter, pinkMat);
+  rShoulderOuter.position.set(0.08, 0.04, 0);
+  rShoulderOuter.rotation.z = -0.32;
+  attachEnemyOutline(rShoulderOuter, 0.015, 0x260c20);
+
+  const rShoulderInner = new THREE.Mesh(G.shoulderInner, whiteMat);
+  rShoulderInner.position.set(0.05, -0.04, 0);
+  rShoulderInner.rotation.z = -0.25;
+
+  const cannonMount = new THREE.Group();
+  cannonMount.position.set(0.08, -0.56, 0.04);
+  rightArm.add(cannonMount);
+
+  const gunBody = new THREE.Mesh(G.gunBody, pinkMat);
+  const gunSidePlate = new THREE.Mesh(G.gunSide, whiteMat);
+  gunSidePlate.position.set(0, 0.06, 0.04);
+  const ammoDrum = new THREE.Mesh(G.ammoDrum, metalMat);
+  ammoDrum.rotation.z = Math.PI / 2;
+  ammoDrum.position.set(0.28, 0.08, -0.04);
+  const gunGlowRail = new THREE.Mesh(G.gunRail, glowMat);
+  gunGlowRail.position.set(0, -0.02, 0.24);
+  cannonMount.add(gunBody, gunSidePlate, ammoDrum, gunGlowRail);
+
+  const cannonBarrels = new THREE.Group();
+  cannonBarrels.position.set(0, -0.44, 0.02);
+  cannonMount.add(cannonBarrels);
+
+  cannonBarrels.add(new THREE.Mesh(G.barrelCollar, pinkMat));
+  [
+    { x: 0.00, z: 0.095 },
+    { x: -0.088, z: -0.06 },
+    { x: 0.088, z: -0.06 }
+  ].forEach(bo => {
+    const barrel = new THREE.Mesh(G.barrelTube, metalMat);
+    barrel.position.set(bo.x, -0.36, bo.z);
+    cannonBarrels.add(barrel);
+  });
+
+  const mainBarrelShroud = new THREE.Mesh(G.barrelShroud, pinkMat);
+  mainBarrelShroud.position.set(0, -0.52, 0);
+  cannonBarrels.add(mainBarrelShroud);
+
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.position.set(0, -0.78, 0);
+  cannonBarrels.add(muzzlePoint);
+
+  const muzzleFlash = new THREE.Mesh(G.muzzleFlash, SAKURA_MUZZLE_FLASH_MAT);
+  muzzleFlash.position.set(0, -0.80, 0);
+  muzzleFlash.visible = false;
+  cannonBarrels.add(muzzleFlash);
+
+  rightArm.add(rShoulderOuter, rShoulderInner);
+
+  // ================= 6. 自我強化能量光環（共用幾何體與材質） =================
+  const buffAuraGroup = new THREE.Group();
+  buffAuraGroup.visible = false;
+  const buffRing1 = new THREE.Mesh(G.buffRing1, SAKURA_BUFF_RING1_MAT);
+  buffRing1.rotation.x = Math.PI / 2;
+  buffRing1.position.y = 0.25;
+  const buffRing2 = new THREE.Mesh(G.buffRing2, SAKURA_BUFF_RING2_MAT);
+  buffRing2.rotation.x = Math.PI / 2;
+  buffRing2.position.y = 0.95;
+  buffAuraGroup.add(buffRing1, buffRing2);
+  group.add(buffAuraGroup);
+
+  // 全數關閉 Sakura Bot 零件之昂貴即時陰影投射／接收（改由腳下簡易陰影貼片處理）
+  group.traverse(obj => {
+    obj.castShadow = false;
+    obj.receiveShadow = false;
+  });
+
+  group.scale.setScalar(scaleFactor);
+
+  return {
+    group,
+    groundShadow,
+    bodyRoot,
+    torso,
+    skirt,
+    head,
+    leftArm,
+    leftFist,
+    rightArm,
+    cannonMount,
+    cannonBarrels,
+    muzzlePoint,
+    muzzleFlash,
+    leftLeg,
+    rightLeg,
+    buffAuraGroup,
+    buffRing1,
+    buffRing2,
+    armorMaterials,
+    baseColors,
+    baseEmissives,
+    glowMat,
+    bodyMat: pinkMat
+  };
+}
+
+// =========================================================================
+// 4.55 固定式戰術支援／控場單位：Sakura Hand（櫻手腕，ID: 9939200）
+// 【效能優化】全域共用低面數 Geometry 快取 + 零即時陰影／零 PointLight
+// =========================================================================
+const SAKURA_HAND_GEOS = (() => {
+  // 低多邊形折面五瓣花瓣（外層與內層各共用一組幾何體）
+  const petalOuter = new THREE.ConeGeometry(0.24, 0.56, 4);
+  petalOuter.scale(1.0, 1.0, 0.28);
+  petalOuter.translate(0, 0.28, 0);
+
+  const petalInner = new THREE.ConeGeometry(0.18, 0.42, 4);
+  petalInner.scale(1.0, 1.0, 0.30);
+  petalInner.translate(0, 0.21, 0);
+
+  return {
+    rootMound: new THREE.CylinderGeometry(0.46, 0.80, 0.44, 10),
+    rootTendril: new THREE.CylinderGeometry(0.06, 0.17, 1.10, 6),
+    rootVein: new THREE.BoxGeometry(0.042, 0.028, 0.98),
+    lowerArm: new THREE.CylinderGeometry(0.36, 0.48, 0.96, 10),
+    upperArm: new THREE.CylinderGeometry(0.31, 0.38, 0.96, 10),
+    armVein: new THREE.BoxGeometry(0.045, 0.88, 0.036),
+    palmBase: new THREE.CylinderGeometry(0.55, 0.36, 0.26, 10),
+    palmMagicRing: new THREE.TorusGeometry(0.34, 0.030, 6, 16),
+    palmInnerRing: new THREE.RingGeometry(0.12, 0.21, 6),
+    fingerBase: new THREE.CylinderGeometry(0.088, 0.115, 0.44, 6),
+    fingerTip: new THREE.CylinderGeometry(0.052, 0.086, 0.36, 6),
+    petalOuter,
+    petalInner,
+    coreGem: new THREE.OctahedronGeometry(0.14, 0)
+  };
+})();
+
+const SAKURA_HAND_VEIN_MAT = new THREE.MeshBasicMaterial({
+  color: 0xffd1e3,
+  transparent: true,
+  opacity: 0.92
+});
+
+const SAKURA_HAND_PETAL_OUTER_MAT = new THREE.MeshBasicMaterial({
+  color: 0xffc2d9,
+  transparent: true,
+  opacity: 0.74,
+  side: THREE.DoubleSide,
+  depthWrite: false
+});
+
+const SAKURA_HAND_PETAL_INNER_MAT = new THREE.MeshStandardMaterial({
+  color: 0xd6457a,
+  emissive: 0x9e285e,
+  emissiveIntensity: 0.65,
+  roughness: 0.30,
+  metalness: 0.15
+});
+
+const SAKURA_HAND_CORE_GEM_MAT = new THREE.MeshBasicMaterial({ color: 0xffd1e3 });
+
+const _shToPlayer = new THREE.Vector3();
+const _shCoreWorld = new THREE.Vector3();
+const _shSparkPos = new THREE.Vector3();
+const _shPushVec = new THREE.Vector3();
+
+function createSakuraHandModel(isMidBoss = false) {
+  const G = SAKURA_HAND_GEOS;
+  const group = new THREE.Group();
+  const scaleFactor = isMidBoss ? 1.24 : 1.0;
+
+  // 配色：手臂主體 #E86A9C / 根部陰影 #9E285E / 發光脈絡 #FFD1E3
+  const armMat = new THREE.MeshStandardMaterial({
+    color: 0xe86a9c,
+    emissive: 0x3b0b24,
+    emissiveIntensity: 0.20,
+    metalness: 0.18,
+    roughness: 0.44
+  });
+  const rootMat = new THREE.MeshStandardMaterial({
+    color: 0x9e285e,
+    emissive: 0x2a0618,
+    emissiveIntensity: 0.26,
+    metalness: 0.22,
+    roughness: 0.48
+  });
+  const palmRingMat = new THREE.MeshBasicMaterial({
+    color: 0xffd1e3,
+    transparent: true,
+    opacity: 0.90,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+
+  // 腳下輕量陰影貼片
+  const groundShadow = new THREE.Mesh(SAKURA_BOT_GEOS.groundShadow, SAKURA_SHADOW_MAT);
+  groundShadow.scale.setScalar(1.18);
+  groundShadow.position.y = 0.04;
+  group.add(groundShadow);
+
+  // ================= 1. 紮根底座與樹根觸鬚（rootBase） =================
+  const rootBase = new THREE.Group();
+  group.add(rootBase);
+
+  const mound = new THREE.Mesh(G.rootMound, rootMat);
+  mound.position.y = 0.22;
+  rootBase.add(mound);
+
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2 + 0.2;
+    const holder = new THREE.Group();
+    holder.rotation.y = ang;
+
+    const tendril = new THREE.Mesh(G.rootTendril, rootMat);
+    tendril.rotation.x = Math.PI * 0.40;
+    tendril.position.set(0, 0.16, 0.78);
+
+    const vein = new THREE.Mesh(G.rootVein, SAKURA_HAND_VEIN_MAT);
+    vein.rotation.x = 0.26;
+    vein.position.set(0, 0.28, 0.78);
+
+    holder.add(tendril, vein);
+    rootBase.add(holder);
+  }
+
+  // ================= 2. 粗壯微彎手臂主幹與五指手掌（armPivot） =================
+  const armPivot = new THREE.Group();
+  armPivot.position.set(0, 0.30, 0);
+  group.add(armPivot);
+
+  const lowerArm = new THREE.Mesh(G.lowerArm, rootMat);
+  lowerArm.position.set(0, 0.44, -0.04);
+  lowerArm.rotation.x = 0.12;
+  attachEnemyOutline(lowerArm, 0.015, 0x260618);
+
+  const upperArm = new THREE.Mesh(G.upperArm, armMat);
+  upperArm.position.set(0, 1.24, 0.04);
+  upperArm.rotation.x = -0.09;
+  attachEnemyOutline(upperArm, 0.015, 0x260618);
+
+  // 延伸至手臂上的 3 道發光粉白脈絡
+  [-0.55, 0, 0.55].forEach(ry => {
+    const vHolder = new THREE.Group();
+    vHolder.rotation.y = ry;
+    const vStrip = new THREE.Mesh(G.armVein, SAKURA_HAND_VEIN_MAT);
+    vStrip.position.set(0, 0.96, 0.38);
+    vHolder.add(vStrip);
+    armPivot.add(vHolder);
+  });
+
+  armPivot.add(lowerArm, upperArm);
+
+  // 微張朝上的五指手掌（palmGroup）
+  const palmGroup = new THREE.Group();
+  palmGroup.position.set(0, 1.78, 0.02);
+  palmGroup.rotation.x = 0.12;
+  armPivot.add(palmGroup);
+
+  const palmBase = new THREE.Mesh(G.palmBase, armMat);
+  attachEnemyOutline(palmBase, 0.014, 0x260618);
+  palmGroup.add(palmBase);
+
+  // 掌心發光圓環法陣
+  const palmMagicGroup = new THREE.Group();
+  palmMagicGroup.position.set(0, 0.16, 0);
+  const palmRing = new THREE.Mesh(G.palmMagicRing, palmRingMat);
+  palmRing.rotation.x = Math.PI / 2;
+  const palmInner = new THREE.Mesh(G.palmInnerRing, palmRingMat);
+  palmInner.rotation.x = -Math.PI / 2;
+  palmMagicGroup.add(palmRing, palmInner);
+  palmGroup.add(palmMagicGroup);
+
+  // 五根獨立微張朝上彎曲的手指（拇指 + 食/中/無名/小指）
+  const fingerSpecs = [
+    { ang: -1.45, rad: 0.44, scale: 0.86, splay: 0.62 }, // 拇指
+    { ang: -0.58, rad: 0.48, scale: 1.00, splay: 0.46 }, // 食指
+    { ang: 0.00,  rad: 0.50, scale: 1.08, splay: 0.42 }, // 中指
+    { ang: 0.56,  rad: 0.48, scale: 0.98, splay: 0.46 }, // 無名指
+    { ang: 1.12,  rad: 0.44, scale: 0.84, splay: 0.54 }  // 小指
+  ];
+  const fingers = [];
+  fingerSpecs.forEach(fs => {
+    const fBasePivot = new THREE.Group();
+    fBasePivot.position.set(Math.sin(fs.ang) * fs.rad, 0.08, -Math.cos(fs.ang) * fs.rad);
+    fBasePivot.rotation.y = -fs.ang;
+    fBasePivot.rotation.x = -fs.splay; // 向外微張
+    fBasePivot.scale.setScalar(fs.scale);
+
+    const seg1 = new THREE.Mesh(G.fingerBase, armMat);
+    seg1.position.y = 0.22;
+
+    const tipPivot = new THREE.Group();
+    tipPivot.position.y = 0.42;
+    tipPivot.rotation.x = 0.48; // 指尖微向掌心內勾托舉櫻花
+    const seg2 = new THREE.Mesh(G.fingerTip, armMat);
+    seg2.position.y = 0.18;
+    tipPivot.add(seg2);
+
+    fBasePivot.add(seg1, tipPivot);
+    palmGroup.add(fBasePivot);
+    fingers.push({ base: fBasePivot, tip: tipPivot, baseSplay: fs.splay });
+  });
+
+  // ================= 3. 浮空雙層幾何折面五瓣櫻花核心（sakuraCore） =================
+  const sakuraCore = new THREE.Group();
+  sakuraCore.position.set(0, 2.74, 0.08);
+  group.add(sakuraCore);
+
+  const outerLayer = new THREE.Group();
+  const innerLayer = new THREE.Group();
+  innerLayer.rotation.y = Math.PI / 5; // 錯開 36° 呈現雙層折面櫻花層次
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const pOutHolder = new THREE.Group();
+    pOutHolder.rotation.y = a;
+    const pOut = new THREE.Mesh(G.petalOuter, SAKURA_HAND_PETAL_OUTER_MAT);
+    pOut.rotation.x = 1.08;
+    pOutHolder.add(pOut);
+    outerLayer.add(pOutHolder);
+
+    const pInHolder = new THREE.Group();
+    pInHolder.rotation.y = a;
+    const pIn = new THREE.Mesh(G.petalInner, SAKURA_HAND_PETAL_INNER_MAT);
+    pIn.rotation.x = 0.72;
+    pInHolder.add(pIn);
+    innerLayer.add(pInHolder);
+  }
+  const coreGem = new THREE.Mesh(G.coreGem, SAKURA_HAND_CORE_GEM_MAT);
+  sakuraCore.add(outerLayer, innerLayer, coreGem);
+
+  // 全數關閉小零件陰影投射與接收
+  group.traverse(obj => {
+    obj.castShadow = false;
+    obj.receiveShadow = false;
+  });
+
+  group.scale.setScalar(scaleFactor);
+
+  return {
+    group,
+    rootBase,
+    armPivot,
+    palmGroup,
+    palmMagicGroup,
+    palmRingMat,
+    fingers,
+    sakuraCore,
+    outerLayer,
+    innerLayer,
+    armMat,
+    rootMat,
+    bodyMat: armMat
+  };
+}
+
 function createDemonScaleEntity(bossObj, index, x, z, hpScale) {
   const scaleGroup = new THREE.Group();
   const baseY = getGroundHeightAt(x, z);
@@ -1132,9 +2634,10 @@ export function onSakuraShardCollected(playerPos, onShake) {
   floorState.shardsCollected++;
   floorState.shardSpawnedInStage = false;
 
-  SoundFX.playSkillChime(740, 1480);
-  spawnShockwave(playerPos, 0xff85c0, 4.5, 0.45);
-  spawnSparks(playerPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 16, 0xff85c0, 6, 5);
+  SoundFX.playSkillChime(880, 1568);
+  spawnShockwave(playerPos, 0xffd1e3, 4.6, 0.45);
+  spawnSakuraPetalBurst(playerPos, 14);
+  spawnSparks(playerPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 10, 0xffc2d9, 5.5, 4.5);
 
   if (floorState.shardsCollected >= floorState.targetShards && !floorState.bossSpawned) {
     floorState.bossSpawned = true;
@@ -1146,14 +2649,18 @@ export function onSakuraShardCollected(playerPos, onShake) {
   } else if (floorState.shardsCollected === 2 && !floorState.awaitingMidBossDefeat) {
     floorState.awaitingMidBossDefeat = true;
     const midSpot = findClearSpotInPlatform(playerPos, 9, 15);
-    const midBossCycle = ['eater', 'shapeshifter', 'sakuraWorm'];
-    const forceMidBossKind = midBossCycle[(floorState.floor - 1) % midBossCycle.length];
+    // 依 1~6 層正式進程對應中級守護者：1F吞噬者 / 2F變形者 / 3F櫻蠕蟲 / 4F櫻機器人 / 5F櫻蠕蟲 / 6F櫻機器人菁英
+    const midBossByFloor = ['eater', 'shapeshifter', 'sakuraWorm', 'sakuraBot', 'sakuraWorm', 'sakuraBot'];
+    const forceMidBossKind = midBossByFloor[Math.min(midBossByFloor.length - 1, Math.max(0, floorState.floor - 1))];
     spawnEnemy(midSpot.x, midSpot.z, false, true, forceMidBossKind);
     SoundFX.playChargeUp(1.1);
+    if (typeof window.playMeltBossIntroVoice === 'function') window.playMeltBossIntroVoice();
     if (onShake) onShake(0.32);
     const bossLabel = forceMidBossKind === 'eater'
       ? '狂暴吞噬者'
-      : (forceMidBossKind === 'shapeshifter' ? '深淵變形者' : '深層核心・櫻蠕蟲');
+      : (forceMidBossKind === 'shapeshifter'
+          ? '深淵變形者'
+          : (forceMidBossKind === 'sakuraBot' ? '重裝櫻機器人' : '深層核心・櫻蠕蟲'));
     showBanner(`警告！中級守護者【${bossLabel}】現身！`, '擊敗中級守護者後，才會開放通往下一層的新樓梯！', 2800, true);
   } else {
     floorState.awaitingBridgeTraversal = true;
@@ -1168,16 +2675,81 @@ export function onSakuraShardCollected(playerPos, onShake) {
   }
 }
 
+let _bossBreakFxTimer = null;
+function playBossBreakStampFX(labelText = 'BREAK!') {
+  const el = document.getElementById('boss-break-fx');
+  if (!el) return;
+  el.textContent = labelText;
+  el.classList.remove('active');
+  void el.offsetWidth;
+  el.classList.add('active');
+  if (_bossBreakFxTimer) clearTimeout(_bossBreakFxTimer);
+  _bossBreakFxTimer = setTimeout(() => {
+    el.classList.remove('active');
+    _bossBreakFxTimer = null;
+  }, 1280);
+}
+
 export function updateBossHUD(boss) {
+  const barFill = document.getElementById('boss-bar-fill');
+  const breakRow = document.getElementById('boss-break-row');
+  const breakPips = document.getElementById('boss-break-pips');
+  const breakLabel = document.getElementById('boss-break-label');
   if (!boss) {
     document.getElementById('boss-hud').style.display = 'none';
+    if (breakRow) breakRow.classList.remove('visible');
+    if (barFill) barFill.classList.remove('bar-violet', 'bar-gold', 'bar-final', 'bar-locked');
     return;
   }
+  if (barFill) barFill.classList.remove('bar-violet', 'bar-gold', 'bar-final', 'bar-locked');
+  if (breakRow) breakRow.classList.remove('visible');
+
   if (boss.isMidBoss) {
     document.getElementById('boss-name').textContent =
       `MID-BOSS // ${boss.displayName}`;
-    document.getElementById('boss-bar-fill').style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+    barFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
     document.getElementById('boss-hp-text').textContent = `${Math.max(0, Math.round(boss.hp))} / ${boss.maxHp}`;
+    return;
+  }
+
+  if (boss.kind === 'kiaraBoss') {
+    const phaseLabel = boss.phase === 'PHASE_2_GIANT'
+      ? 'PHASE 2 // 魔性菩薩・殺生院祈荒 [巨型化・金色之海]'
+      : 'PHASE 1 // 魔性菩薩・殺生院祈荒 [Beast III/R]';
+    const lockTag = boss.npHpLocked ? ' [🔒 鎖血詠唱]' : '';
+    const stagTag = boss.staggerTimer > 0 ? ' [破防硬直! 傷害150%]' : '';
+    const defTag = boss.defBuffTimer > 0 ? ` [🛡 五停心觀・防禦強化 ${Math.ceil(boss.defBuffTimer)}s]` : '';
+    document.getElementById('boss-name').textContent = `${phaseLabel}${lockTag}${stagTag}${defTag}`;
+    barFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+    document.getElementById('boss-hp-text').textContent = `${Math.max(0, Math.round(boss.hp))} / ${boss.maxHp}`;
+
+    if (boss.npHpLocked) barFill.classList.add('bar-locked');
+
+    // SE.RA.PH 最高難度專屬：FGO 經典菱形 BREAK 多血條指示器（Phase 1 × 2條 + Phase 2 × 2條 = 共 4 條）
+    if (boss.useBreakGauge) {
+      if (boss.barStage === 1) barFill.classList.add('bar-violet');
+      else if (boss.barStage === 2) barFill.classList.add('bar-gold');
+      else if (boss.barStage >= 3) barFill.classList.add('bar-final');
+
+      if (breakRow && breakPips) {
+        breakRow.classList.add('visible');
+        const isP2 = boss.phase === 'PHASE_2_GIANT';
+        const stageInPhase = isP2 ? (boss.barStage - 2) : boss.barStage; // 0 或 1
+        // 顯示剩餘菱形 BREAK 槽（右側先碎裂，呈現經典 FGO 多血條感）
+        const p1Left = boss.barStage === 0 ? 2 : (boss.barStage === 1 ? 1 : 0);
+        const p2Left = boss.barStage < 2 ? 2 : (boss.barStage === 2 ? 2 : 1);
+        const pipsHtml = [];
+        for (let i = 0; i < 2; i++) {
+          const broken = isP2 ? (i >= p2Left) : (i >= p1Left);
+          pipsHtml.push(`<span class="break-pip${isP2 ? ' gold' : ''}${broken ? ' broken' : ''}"></span>`);
+        }
+        breakPips.innerHTML = pipsHtml.join('');
+        if (breakLabel) {
+          const curBarNum = Math.min(4, boss.barStage + 1);
+          breakLabel.textContent = `SE.RA.PH BREAK GAUGE // ${isP2 ? 'P2' : 'P1'} BAR ${stageInPhase + 1}/2 (TOTAL ${curBarNum}/4)`;
+        }
+      }
+    }
     return;
   }
 
@@ -1188,23 +2760,29 @@ export function updateBossHUD(boss) {
 
   document.getElementById('boss-name').textContent =
     `FLOOR ${String(floorState.floor).padStart(2, '0')} // ${boss.pillarModel.arch.title} ${statusTag}`;
-  document.getElementById('boss-bar-fill').style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+  barFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
   document.getElementById('boss-hp-text').textContent = `${Math.max(0, Math.round(boss.hp))} / ${boss.maxHp}`;
 }
 
 export function spawnEnemy(x, z, isBoss = false, isMidBoss = false, forcedKind = null) {
-  if (!isBoss && !isMidBoss && !floorState.stageEnemiesUnlocked) return;
+  if (!isBoss && !isMidBoss && !forcedKind && !floorState.stageEnemiesUnlocked) return;
   const gx = Math.floor((x + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
   const gz = Math.floor((z + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
-  if (!isBoss && !isMidBoss && isCorridorRampCell(gx, gz)) return;
+  if (!isBoss && !isMidBoss && !forcedKind && isCorridorRampCell(gx, gz)) return;
 
   const diff = getDifficultyConfig();
   const hpScale = 1 + (floorState.floor - 1) * 0.35;
-  const maxHp = Math.round((isBoss ? 3200 : (isMidBoss ? 1600 : 420)) * hpScale * diff.hpMult);
+  // 第 6 層「強化魔神柱」與櫻系列菁英混編額外強化生命值
+  const floor6BossBoost = (isBoss && floorState.floor === 6) ? 1.35 : 1.0;
+  const floor6EliteBoost = (!isBoss && !isMidBoss && floorState.floor === 6) ? 1.18 : 1.0;
+  const maxHp = Math.round((isBoss ? 3200 : (isMidBoss ? 1600 : 420)) * hpScale * diff.hpMult * floor6BossBoost * floor6EliteBoost);
   const baseY = getGroundHeightAt(x, z);
 
   if (isBoss) {
     const pillarModel = createDemonGodPillarModel(floorState.floor);
+    if (floorState.floor === 6 && pillarModel.arch && !pillarModel.arch.title.startsWith('強化・')) {
+      pillarModel.arch = { ...pillarModel.arch, title: `強化・${pillarModel.arch.title}` };
+    }
     pillarModel.group.position.set(x, baseY - 8.5, z);
     scene.add(pillarModel.group);
 
@@ -1220,7 +2798,8 @@ export function spawnEnemy(x, z, isBoss = false, isMidBoss = false, forcedKind =
       baseY,
       isBoss: true,
       isMidBoss: false,
-      emergeTimer: 0.85,
+      emergeTimer: 1.05,
+      cutsceneFreezeTimer: 2.20,
       dyingTimer: 0,
       _hp: maxHp,
       maxHp,
@@ -1269,20 +2848,197 @@ export function spawnEnemy(x, z, isBoss = false, isMidBoss = false, forcedKind =
 
     setBossMusicMode(true);
     if (window.switchYouTubeBGM) window.switchYouTubeBGM('boss', true);
+    if (typeof window.playDemonPillarIntro === 'function') {
+      const floorNumStr = String(floorState.floor).padStart(2, '0');
+      window.playDemonPillarIntro(
+        pillarModel.arch.title,
+        `DEMON GOD PILLAR // FLOOR ${floorNumStr} · ${pillarModel.arch.traitTag}`
+      );
+    }
     return;
   }
 
   let kind = forcedKind;
   if (!kind) {
-    let sakuraChance = 0;
-    if (floorState.floor >= 6) sakuraChance = 0.65;
-    else if (floorState.floor >= 3) sakuraChance = 0.35;
-
-    if (Math.random() < sakuraChance) {
-      kind = 'sakuraWorm';
+    // 正式 7 層怪物分層解鎖表：
+    // F1: 吞噬者 | F2: 吞噬者+變形者 | F3: +櫻蠕蟲 | F4: 變形者+櫻蠕蟲+櫻機器人
+    // F5: 櫻蠕蟲+櫻機器人+櫻手腕 | F6: 櫻系列全種類菁英混編 | F7: 最終戰不刷小怪
+    const fl = floorState.floor;
+    const roll = Math.random();
+    if (fl <= 1) {
+      kind = 'eater';
+    } else if (fl === 2) {
+      kind = roll < 0.55 ? 'eater' : 'shapeshifter';
+    } else if (fl === 3) {
+      if (roll < 0.34) kind = 'eater';
+      else if (roll < 0.67) kind = 'shapeshifter';
+      else kind = 'sakuraWorm';
+    } else if (fl === 4) {
+      if (roll < 0.32) kind = 'shapeshifter';
+      else if (roll < 0.66) kind = 'sakuraWorm';
+      else kind = 'sakuraBot';
+    } else if (fl === 5) {
+      if (isMidBoss) {
+        kind = roll < 0.5 ? 'sakuraBot' : 'sakuraWorm';
+      } else if (roll < 0.34) {
+        kind = 'sakuraWorm';
+      } else if (roll < 0.72) {
+        kind = 'sakuraBot';
+      } else {
+        kind = 'sakuraHand';
+      }
     } else {
-      kind = Math.random() < 0.5 ? 'eater' : 'shapeshifter';
+      // Floor 6：櫻系列全種類菁英混編（櫻蠕蟲 / 櫻機器人 / 櫻手腕）
+      if (isMidBoss) {
+        kind = roll < 0.55 ? 'sakuraBot' : 'sakuraWorm';
+      } else if (roll < 0.32) {
+        kind = 'sakuraWorm';
+      } else if (roll < 0.72) {
+        kind = 'sakuraBot';
+      } else {
+        kind = 'sakuraHand';
+      }
     }
+  }
+
+  if (kind === 'sakuraHand') {
+    const model = createSakuraHandModel(isMidBoss);
+    model.group.position.set(x, baseY, z);
+    scene.add(model.group);
+    const handMaxHp = isMidBoss ? Math.round(maxHp * 1.15) : Math.round(maxHp * 1.18);
+    const enemyObj = {
+      kind: 'sakuraHand',
+      unitId: '9939200',
+      displayName: isMidBoss ? '【中級BOSS】深層櫻手腕 (ID:9939200)' : '櫻手腕 Sakura Hand',
+      group: model.group,
+      model,
+      isBoss: false,
+      isMidBoss,
+      hp: handMaxHp,
+      maxHp: handMaxHp,
+      hitFlash: 0,
+      dyingTimer: 0,
+      knockback: new THREE.Vector3(),
+      supportBuffTimer: 0,
+      // 5 種動作狀態機：IDLE | SKILL_SUPPORT | SKILL_DEBUFF_ZONE | SKILL_PULSE | HIT
+      handState: 'IDLE',
+      stateTimer: 0,
+      skillCooldown: 1.5 * diff.cdMult,
+      supportCooldown: 2.2 * diff.cdMult,
+      debuffCooldown: 3.4 * diff.cdMult,
+      pulseCooldown: 0,
+      closeTimer: 0,
+      castExecuted: false,
+      hitLeanSide: 1,
+      coreSpinVel: 0.85,
+      // 外部受擊通知：大幅彎折傾倒＋近戰打斷蓄力施法機制
+      onHit(pushVec, isMelee = true) {
+        if (this.hp <= 0 || this.dyingTimer > 0) return;
+        this.hitFlash = 0.15;
+        // 固定紮根於地面，不產生位移擊退
+        this.knockback.set(0, 0, 0);
+        this.hitLeanSide = Math.random() < 0.5 ? -1 : 1;
+
+        const isChargingSkill =
+          (this.handState === 'SKILL_SUPPORT' && this.stateTimer < 1.0) ||
+          (this.handState === 'SKILL_DEBUFF_ZONE' && this.stateTimer < 1.5);
+
+        if (isChargingSkill && isMelee !== false) {
+          // 近戰直接打斷蓄力施法並強制進入 HIT
+          this.handState = 'HIT';
+          this.stateTimer = 0;
+          this.castExecuted = false;
+          this.skillCooldown = Math.max(this.skillCooldown, 1.85);
+          SoundFX.playSkillChime(740, 1180);
+          _shSparkPos.set(this.group.position.x, this.group.position.y + 2.3, this.group.position.z);
+          spawnCrossGlint(_shSparkPos, 0x7df9ff, 3.8, 0.36);
+          spawnDamageNumber(_shSparkPos, 'CAST INTERRUPTED!', '#7df9ff', true);
+          return;
+        }
+
+        if (this.handState === 'IDLE' || this.handState === 'HIT') {
+          this.handState = 'HIT';
+          this.stateTimer = 0;
+        }
+      }
+    };
+    enemies.push(enemyObj);
+    spawnShockwave(new THREE.Vector3(x, baseY + 0.1, z), 0xe86a9c, isMidBoss ? 7.5 : 4.4, 0.50);
+    if (isMidBoss) {
+      document.getElementById('boss-hud').style.display = 'block';
+      updateBossHUD(enemyObj);
+    }
+    return enemyObj;
+  }
+
+  if (kind === 'sakuraBot') {
+    const model = createSakuraBotModel(isMidBoss);
+    model.group.position.set(x, baseY, z);
+    scene.add(model.group);
+    const botMaxHp = isMidBoss ? Math.round(maxHp * 1.25) : Math.round(maxHp * 1.35);
+    const enemyObj = {
+      kind: 'sakuraBot',
+      unitId: '9939190',
+      displayName: isMidBoss ? '【中級BOSS】重裝櫻機器人 (ID:9939190)' : '櫻水壺機器人 Sakura Bot',
+      group: model.group,
+      model,
+      isBoss: false,
+      isMidBoss,
+      hp: botMaxHp,
+      maxHp: botMaxHp,
+      hitFlash: 0,
+      dyingTimer: 0,
+      knockback: new THREE.Vector3(),
+      // 7 種動作狀態機：IDLE, MOVE, BUFF, HIT, ATK_RAPID, ATK_HEAVY, ATK_LEAP
+      botState: 'IDLE',
+      stateTimer: 0,
+      walkPhase: Math.random() * Math.PI * 2,
+      attackCooldown: 1.15 * diff.cdMult,
+      leapCooldown: 2.5 * diff.cdMult,
+      buffTimer: 0,
+      hasUsedBuff: false,
+      buffBeatsDone: [false, false],
+      // 連射狀態資料
+      rapidShotsTotal: 4,
+      rapidShotsFired: 0,
+      rapidShotTimer: 0,
+      barrelRecoil: 0,
+      muzzleFlashTimer: 0,
+      // 重砲狀態資料（預載共用預警條，禁止攻擊時動態建置）
+      heavyFired: false,
+      heavyAimYaw: 0,
+      heavyDir: new THREE.Vector3(0, 0, 1),
+      lineWarnMesh: createPooledSakuraLineWarning(),
+      // 跳躍重擊＋補射連段資料（預載共用紅圈預警）
+      leapStartPos: new THREE.Vector3(x, baseY, z),
+      leapTargetPos: new THREE.Vector3(x, baseY, z),
+      leapLanded: false,
+      leapFollowTotal: 2,
+      leapFollowFired: 0,
+      leapFollowTimer: 0,
+      circleWarnGroup: createPooledSakuraLeapWarning(),
+      // 外部受擊通知（高霸體重裝回饋 + 自我強化減傷）
+      onHit(pushVec) {
+        if (this.hp <= 0 || this.dyingTimer > 0) return;
+        this.hitFlash = 0.14;
+        // 重裝高霸體：僅輕微後滑（約一般小怪的 32%）
+        if (pushVec && !this.isMidBoss) {
+          this.knockback.copy(pushVec).multiplyScalar(0.32);
+        }
+        // 僅在 IDLE / MOVE 狀態切入短促 HIT 硬直，攻擊或跳躍期間保有重裝霸體
+        if (this.botState === 'IDLE' || this.botState === 'MOVE') {
+          this.botState = 'HIT';
+          this.stateTimer = 0;
+        }
+      }
+    };
+    enemies.push(enemyObj);
+    spawnShockwave(new THREE.Vector3(x, baseY + 0.1, z), 0xf4a6c5, isMidBoss ? 8.2 : 4.6, 0.55);
+    if (isMidBoss) {
+      document.getElementById('boss-hud').style.display = 'block';
+      updateBossHUD(enemyObj);
+    }
+    return enemyObj;
   }
 
   if (kind === 'sakuraWorm') {
@@ -1379,6 +3135,8 @@ export function spawnEnemy(x, z, isBoss = false, isMidBoss = false, forcedKind =
 }
 
 export function spawnEnemiesInChunk(baseGx, baseGz) {
+  // 第 7 層為殺生院祈荒最終決戰層，絕不刷新一般小怪
+  if (floorState.floor >= 7) return;
   if (!floorState.stageEnemiesUnlocked || enemies.length > 12) return;
   for (let ix = 0; ix < 3; ix++) {
     for (let iz = 0; iz < 3; iz++) {
@@ -1402,10 +3160,21 @@ export function triggerBossDyingSequence(boss, onShake) {
   clearBlackHoles();
   SoundFX.playPillarWail();
   if (onShake) onShake(0.45);
-  showBanner('魔神柱崩壞中...', '紫霧沸騰 // 靈基即將消散', 2200, true);
+  if (boss.kind === 'kiaraBoss') {
+    showBanner('魔性菩薩・靈基崩壞！', 'BEAST III/R DEFEATED // 金色之海即將迎來純白謝幕...', 2800, true);
+  } else {
+    showBanner('魔神柱崩壞中...', '紫霧沸騰 // 靈基即將消散', 2200, true);
+  }
 }
 
 export function checkFloorEventsOnKill(killedEnemy, playerPos, onShake) {
+  if (killedEnemy.kind === 'kiaraPillar') {
+    if (killedEnemy.parentKiara && killedEnemy.parentKiara.hp > 0) {
+      killedEnemy.parentKiara.onPillarDestroyed(onShake);
+    }
+    return;
+  }
+
   if (killedEnemy.kind === 'demonScale') {
     const boss = killedEnemy.parentBoss;
     if (boss && boss.hp > 0) {
@@ -1462,9 +3231,11 @@ export function checkFloorEventsOnKill(killedEnemy, playerPos, onShake) {
     const portalSpot = findClearSpotInPlatform(playerPos, 7, 13);
     floorState.exitPortalPos = portalSpot;
     exitPortalGroup.position.copy(portalSpot);
+    // 讓賽博鳥居正面朝向玩家當前方向，呈現最佳視覺角度
+    exitPortalGroup.rotation.y = Math.atan2(playerPos.x - portalSpot.x, playerPos.z - portalSpot.z);
     exitPortalGroup.visible = true;
     SoundFX.playSkillChime(523, 1046);
-    showBanner('魔神柱已討伐', '紅色數位傳送門已啟動 // 前往光門進入下一層', 2600, false);
+    showBanner('魔神柱已討伐', '賽博神道傳送門已啟動 // 踏入青紫光門進入下一層', 2600, false);
     setBossMusicMode(false);
     if (window.switchYouTubeBGM) window.switchYouTubeBGM('labyrinth', true);
     return;
@@ -1482,6 +3253,2793 @@ export function checkFloorEventsOnKill(killedEnemy, playerPos, onShake) {
 }
 
 // =========================================================================
+// 4.6 Sakura Bot（ID: 9939190）7 種動作狀態機與 AI 更新
+// 狀態：IDLE | MOVE | BUFF | HIT | ATK_RAPID | ATK_HEAVY | ATK_LEAP
+// =========================================================================
+function updateSakuraBot(en, dt, elapsedTime, player, diff, onPlayerHit, onShake) {
+  const m = en.model;
+  const supportAtkMult = (en.supportBuffTimer > 0) ? 1.22 : 1.0;
+  const dmgMult = (en.isMidBoss ? 1.38 : 1.0) * diff.dmgMult * supportAtkMult;
+  const isBuffed = en.buffTimer > 0;
+  const rateMult = isBuffed ? 1.32 : 1.0;
+
+  if (en.buffTimer > 0) en.buffTimer = Math.max(0, en.buffTimer - dt);
+  if (en.attackCooldown > 0) en.attackCooldown = Math.max(0, en.attackCooldown - dt * rateMult);
+  if (en.leapCooldown > 0) en.leapCooldown = Math.max(0, en.leapCooldown - dt * rateMult);
+
+  // 槍管後座力彈回 & 槍口火光淡出
+  if (en.barrelRecoil > 0) {
+    en.barrelRecoil = Math.max(0, en.barrelRecoil - dt * 1.45);
+  }
+  m.cannonBarrels.position.y = -0.44 + en.barrelRecoil;
+  if (en.muzzleFlashTimer > 0) {
+    en.muzzleFlashTimer -= dt;
+    m.muzzleFlash.visible = en.muzzleFlashTimer > 0;
+    const fs = 0.85 + Math.random() * 0.45;
+    m.muzzleFlash.scale.setScalar(fs);
+  } else {
+    m.muzzleFlash.visible = false;
+  }
+
+  // 受擊白閃 / 強化狀態裝甲微發光提示
+  if (en.hitFlash > 0) {
+    en.hitFlash = Math.max(0, en.hitFlash - dt);
+    m.armorMaterials.forEach(mat => {
+      mat.color.setHex(0xffffff);
+      mat.emissive.setHex(0xffd6ec);
+      mat.emissiveIntensity = 0.88;
+    });
+  } else if (isBuffed || en.botState === 'BUFF') {
+    const buffPulse = 0.42 + 0.24 * Math.sin(elapsedTime * 7.5);
+    m.armorMaterials.forEach((mat, i) => {
+      mat.color.setHex(m.baseColors[i]);
+      mat.emissive.setHex(i === 0 ? 0x9b2c8e : 0xd946a8);
+      mat.emissiveIntensity = i === 0 ? buffPulse : buffPulse * 0.65;
+    });
+  } else {
+    m.armorMaterials.forEach((mat, i) => {
+      mat.color.setHex(m.baseColors[i]);
+      mat.emissive.setHex(m.baseEmissives[i]);
+      mat.emissiveIntensity = i === 0 ? 0.18 : 0.13;
+    });
+  }
+
+  // Buff 光環顯示控制
+  if (en.botState === 'BUFF') {
+    m.buffAuraGroup.visible = true;
+  } else if (isBuffed) {
+    m.buffAuraGroup.visible = true;
+    m.buffRing1.position.y = 0.20 + Math.sin(elapsedTime * 3.5) * 0.08;
+    m.buffRing1.rotation.z += dt * 2.2;
+    m.buffRing1.scale.setScalar(1.0);
+    m.buffRing2.position.y = 0.95 + Math.cos(elapsedTime * 4.2) * 0.12;
+    m.buffRing2.rotation.z -= dt * 3.0;
+    m.buffRing2.scale.setScalar(0.95);
+  } else {
+    m.buffAuraGroup.visible = false;
+  }
+
+  // 重裝輕微受擊後滑（非跳躍中）
+  if (en.knockback.lengthSq() > 0.008 && en.botState !== 'ATK_LEAP') {
+    moveEntitySafely(en.group.position, en.knockback.x * dt, en.knockback.z * dt, 0.85);
+    en.knockback.multiplyScalar(Math.pow(0.015, dt));
+  } else if (en.botState !== 'ATK_LEAP') {
+    en.knockback.set(0, 0, 0);
+  }
+
+  // 預設關閉小腿噴射焰（僅 ATK_LEAP 躍起時點亮）
+  m.leftLeg.jetFlame.visible = false;
+  m.rightLeg.jetFlame.visible = false;
+
+  const toPlayer = _sbToPlayer.subVectors(player.pos, en.group.position).setY(0);
+  const dist = toPlayer.length();
+  const targetYaw = dist > 0.05 ? Math.atan2(toPlayer.x, toPlayer.z) : en.group.rotation.y;
+
+  // 腳下簡易陰影貼片隨跳躍高度縮放
+  if (m.groundShadow) {
+    const gyNow = getGroundHeightAt(en.group.position.x, en.group.position.z);
+    const heightAbove = Math.max(0, en.group.position.y - gyNow);
+    m.groundShadow.position.y = -heightAbove / (en.group.scale.y || 1) + 0.04;
+    const shScale = Math.max(0.45, 1 - heightAbove * 0.09);
+    m.groundShadow.scale.setScalar(shScale);
+  }
+
+  const lerpAngle = (cur, tgt, alpha) => {
+    let d = tgt - cur;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return cur + d * Math.min(1, alpha);
+  };
+
+  const smoothResetPose = (alpha = 10 * dt) => {
+    const a = Math.min(1, alpha);
+    m.bodyRoot.position.y += (0 - m.bodyRoot.position.y) * a;
+    m.torso.rotation.x += (0 - m.torso.rotation.x) * a;
+    m.torso.rotation.z += (0 - m.torso.rotation.z) * a;
+    m.head.rotation.x += (0 - m.head.rotation.x) * a;
+    m.leftArm.rotation.x += (0.06 - m.leftArm.rotation.x) * a;
+    m.leftArm.rotation.y += (0 - m.leftArm.rotation.y) * a;
+    m.leftArm.rotation.z += (0.08 - m.leftArm.rotation.z) * a;
+    m.rightArm.rotation.x += (0.12 - m.rightArm.rotation.x) * a;
+    m.rightArm.rotation.y += (0 - m.rightArm.rotation.y) * a;
+    m.rightArm.rotation.z += (-0.08 - m.rightArm.rotation.z) * a;
+    m.leftLeg.pivot.position.x += (m.leftLeg.baseX - m.leftLeg.pivot.position.x) * a;
+    m.rightLeg.pivot.position.x += (m.rightLeg.baseX - m.rightLeg.pivot.position.x) * a;
+    m.leftLeg.pivot.rotation.x += (0 - m.leftLeg.pivot.rotation.x) * a;
+    m.rightLeg.pivot.rotation.x += (0 - m.rightLeg.pivot.rotation.x) * a;
+    m.leftLeg.pivot.rotation.z += (0 - m.leftLeg.pivot.rotation.z) * a;
+    m.rightLeg.pivot.rotation.z += (0 - m.rightLeg.pivot.rotation.z) * a;
+    m.leftLeg.shinPivot.rotation.x += (0 - m.leftLeg.shinPivot.rotation.x) * a;
+    m.rightLeg.shinPivot.rotation.x += (0 - m.rightLeg.shinPivot.rotation.x) * a;
+  };
+
+  const fireSakuraShot = (damageAmt, spreadRad = 0.03) => {
+    m.muzzlePoint.getWorldPosition(_sbMuzzlePos);
+    const yaw = en.group.rotation.y + (Math.random() - 0.5) * spreadRad;
+    _sbAimTarget.copy(player.pos);
+    if (dist > 0.5) {
+      _sbAimTarget.x = _sbMuzzlePos.x + Math.sin(yaw) * Math.max(6, dist);
+      _sbAimTarget.z = _sbMuzzlePos.z + Math.cos(yaw) * Math.max(6, dist);
+    }
+    spawnDemonOrb(_sbMuzzlePos, _sbAimTarget, damageAmt, {
+      speed: isBuffed ? 18.5 : 15.8,
+      scale: 0.80,
+      coreColor: 0xf4a6c5,
+      ringColor: 0x9b2c8e
+    });
+    spawnSparks(_sbMuzzlePos, 3, 0xf4a6c5, 4.2, 2.6);
+    SoundFX.playSlash(680, 0.08);
+    en.barrelRecoil = 0.21;
+    en.muzzleFlashTimer = 0.08;
+  };
+
+  en.stateTimer += dt;
+
+  // =========================================================================
+  // 1. 狀態：HIT（受擊短促後仰、高霸體雙腳穩貼地）
+  // =========================================================================
+  if (en.botState === 'HIT') {
+    const dur = 0.26;
+    const p = Math.min(1, en.stateTimer / dur);
+    const snap = Math.sin(p * Math.PI);
+    m.torso.rotation.x = -snap * 0.24;
+    m.head.rotation.x = -snap * 0.20;
+    m.leftArm.rotation.x = 0.06 - snap * 0.26;
+    m.rightArm.rotation.x = 0.12 - snap * 0.22;
+    // 雙腳牢牢貼地不動，體現重裝霸體感
+    m.bodyRoot.position.y = -snap * 0.04;
+    m.leftLeg.pivot.rotation.x = 0;
+    m.rightLeg.pivot.rotation.x = 0;
+    if (p >= 1) {
+      en.botState = 'IDLE';
+      en.stateTimer = 0;
+    }
+    return;
+  }
+
+  // =========================================================================
+  // 2. 狀態：BUFF（自我強化：微蹲、左拳右砲對齊胸前兩次頓點蓄力＋紫粉光環）
+  // =========================================================================
+  if (en.botState === 'BUFF') {
+    const dur = 1.68;
+    const p = Math.min(1, en.stateTimer / dur);
+    en.group.rotation.y = lerpAngle(en.group.rotation.y, targetYaw, dt * 4);
+
+    // 兩次前推／上舉蓄力頓點曲線（約 0.22~0.48 及 0.56~0.84）
+    const beat1 = (p > 0.18 && p < 0.48) ? Math.sin(((p - 0.18) / 0.30) * Math.PI) : 0;
+    const beat2 = (p > 0.54 && p < 0.86) ? Math.sin(((p - 0.54) / 0.32) * Math.PI) : 0;
+    const thrust = Math.max(beat1, beat2 * 1.18);
+
+    // 身體微蹲並略開雙腿蓄力
+    m.bodyRoot.position.y = -0.15 - thrust * 0.06;
+    m.leftLeg.pivot.position.x = m.leftLeg.baseX - 0.08;
+    m.rightLeg.pivot.position.x = m.rightLeg.baseX + 0.08;
+    m.leftLeg.pivot.rotation.x = -0.22;
+    m.rightLeg.pivot.rotation.x = -0.22;
+    m.leftLeg.shinPivot.rotation.x = 0.24;
+    m.rightLeg.shinPivot.rotation.x = 0.24;
+
+    // 左拳與右砲抬高至胸前對齊並做兩次前推/上舉頓點
+    m.torso.rotation.x = 0.08 - thrust * 0.18;
+    m.leftArm.rotation.x = -1.25 - thrust * 0.48;
+    m.leftArm.rotation.y = 0.38;
+    m.leftArm.rotation.z = 0.12 - thrust * 0.10;
+    m.rightArm.rotation.x = -1.25 - thrust * 0.48;
+    m.rightArm.rotation.y = -0.38;
+    m.rightArm.rotation.z = -0.12 + thrust * 0.10;
+
+    // 周圍升起紫紅／粉紅能量光環
+    m.buffRing1.position.y = ((p * 2.2) % 1.0) * 2.1 + 0.15;
+    m.buffRing1.rotation.z += dt * 5.2;
+    m.buffRing1.scale.setScalar(1.0 + thrust * 0.22);
+    m.buffRing2.position.y = (((p * 2.2) + 0.5) % 1.0) * 2.1 + 0.15;
+    m.buffRing2.rotation.z -= dt * 6.4;
+    m.buffRing2.scale.setScalar(0.92 + thrust * 0.24);
+
+    if (p >= 0.30 && !en.buffBeatsDone[0]) {
+      en.buffBeatsDone[0] = true;
+      SoundFX.playChargeUp(0.45);
+      spawnShockwave(en.group.position, 0x9b2c8e, 4.6, 0.42);
+      _sbSparkPos.set(en.group.position.x, en.group.position.y + 1.35, en.group.position.z);
+      spawnSparks(_sbSparkPos, 8, 0xf4a6c5, 5.5, 4.2);
+    }
+    if (p >= 0.68 && !en.buffBeatsDone[1]) {
+      en.buffBeatsDone[1] = true;
+      SoundFX.playSkillChime(440, 880);
+      spawnShockwave(en.group.position, 0xf4a6c5, 6.2, 0.48);
+      _sbSparkPos.set(en.group.position.x, en.group.position.y + 1.5, en.group.position.z);
+      spawnSparks(_sbSparkPos, 12, 0x9b2c8e, 7.2, 5.5);
+    }
+
+    if (p >= 1) {
+      en.buffTimer = 14.0;
+      en.hasUsedBuff = true;
+      en.botState = 'IDLE';
+      en.stateTimer = 0;
+      en.attackCooldown = 0.55 * diff.cdMult;
+      _sbSparkPos.set(en.group.position.x, en.group.position.y + 1.65, en.group.position.z);
+      spawnCrossGlint(_sbSparkPos, 0xf4a6c5, 3.6, 0.45);
+    }
+    return;
+  }
+
+  // =========================================================================
+  // 3. 狀態：ATK_RAPID（連續射擊：0.4s 舉臂前搖 -> 3~5 發粉紫光彈＋高頻震動）
+  // =========================================================================
+  if (en.botState === 'ATK_RAPID') {
+    const windupDur = 0.40 * diff.windupMult;
+    const shotInterval = isBuffed ? 0.135 : 0.185;
+    const recoverDur = 0.30;
+
+    en.group.rotation.y = lerpAngle(en.group.rotation.y, targetYaw, dt * 8.5);
+
+    if (en.stateTimer < windupDur) {
+      const p = en.stateTimer / windupDur;
+      m.bodyRoot.position.y = -0.05 * p;
+      m.torso.rotation.x = 0.05 * p;
+      m.rightArm.rotation.x = 0.12 + (-Math.PI / 2 - 0.12) * Math.min(1, p * 1.15);
+      m.rightArm.rotation.z = -0.08 * (1 - p);
+      m.leftArm.rotation.x = 0.06 + 0.18 * p;
+    } else if (en.rapidShotsFired < en.rapidShotsTotal) {
+      en.rapidShotTimer -= dt;
+      if (en.rapidShotTimer <= 0) {
+        en.rapidShotsFired++;
+        en.rapidShotTimer = shotInterval;
+        const shotDmg = Math.round((42 + (floorState.floor - 1) * 9) * dmgMult);
+        fireSakuraShot(shotDmg, 0.055);
+      }
+      // 高頻短距後座力震動
+      const vib = en.barrelRecoil * 0.55;
+      m.rightArm.rotation.x = -Math.PI / 2 - vib;
+      m.torso.rotation.x = 0.04 - vib * 0.35;
+      m.bodyRoot.position.y = -0.05;
+    } else {
+      const recElapsed = en.stateTimer - (windupDur + en.rapidShotsTotal * shotInterval);
+      const rp = Math.min(1, Math.max(0, recElapsed / recoverDur));
+      m.rightArm.rotation.x = -Math.PI / 2 + (0.12 + Math.PI / 2) * rp;
+      m.torso.rotation.x = 0.04 * (1 - rp);
+      m.bodyRoot.position.y = -0.05 * (1 - rp);
+      if (rp >= 1) {
+        en.botState = 'IDLE';
+        en.stateTimer = 0;
+        en.attackCooldown = 1.45 * diff.cdMult;
+      }
+    }
+    return;
+  }
+
+  // =========================================================================
+  // 4. 狀態：ATK_HEAVY（高後座力砲擊：0.8s 紮馬步蓄力＋直線預警 -> 擊發＋45°高揚後座力 0.6s）
+  // =========================================================================
+  if (en.botState === 'ATK_HEAVY') {
+    const chargeDur = 0.80 * diff.windupMult;
+    const recoverDur = 0.62;
+
+    if (en.stateTimer < chargeDur) {
+      const p = en.stateTimer / chargeDur;
+      // 前 70% 蓄力稍微追蹤，最後 30% 鎖定方向給玩家閃避空間
+      if (p < 0.72) {
+        en.group.rotation.y = lerpAngle(en.group.rotation.y, targetYaw, dt * 6.0);
+        en.heavyAimYaw = en.group.rotation.y;
+        en.heavyDir.set(Math.sin(en.heavyAimYaw), 0, Math.cos(en.heavyAimYaw)).normalize();
+        if (en.lineWarnMesh) {
+          en.lineWarnMesh.position.set(en.group.position.x, getGroundHeightAt(en.group.position.x, en.group.position.z) + 0.14, en.group.position.z);
+          en.lineWarnMesh.rotation.y = en.heavyAimYaw;
+        }
+      }
+
+      // 雙腿大步張開紮馬步蓄力姿勢
+      const brace = Math.sin(Math.min(1, p * 1.4) * (Math.PI / 2));
+      m.bodyRoot.position.y = -0.20 * brace;
+      m.leftLeg.pivot.position.x = m.leftLeg.baseX - 0.18 * brace;
+      m.rightLeg.pivot.position.x = m.rightLeg.baseX + 0.18 * brace;
+      m.leftLeg.pivot.rotation.z = -0.20 * brace;
+      m.rightLeg.pivot.rotation.z = 0.20 * brace;
+      m.leftLeg.pivot.rotation.x = -0.24 * brace;
+      m.rightLeg.pivot.rotation.x = -0.24 * brace;
+      m.leftLeg.shinPivot.rotation.x = 0.28 * brace;
+      m.rightLeg.shinPivot.rotation.x = 0.28 * brace;
+
+      m.torso.rotation.x = 0.10 * brace;
+      m.rightArm.rotation.x = -Math.PI / 2;
+      m.leftArm.rotation.x = -0.52 * brace;
+      m.leftArm.rotation.y = 0.25 * brace;
+
+      if (en.lineWarnMesh && en.lineWarnMesh.userData) {
+        const blink = 0.55 + 0.45 * Math.sin(elapsedTime * 26);
+        en.lineWarnMesh.userData.stripMat.opacity = 0.24 + p * 0.34 * blink;
+        en.lineWarnMesh.userData.coreMat.opacity = 0.48 + p * 0.48;
+      }
+      if (Math.random() < 0.32) {
+        m.muzzlePoint.getWorldPosition(_sbMuzzlePos);
+        spawnSparks(_sbMuzzlePos, 1, 0xf4a6c5, 4.5, 2.2);
+      }
+    } else {
+      if (!en.heavyFired) {
+        en.heavyFired = true;
+        clearSakuraBotTelegraphs(en, false);
+        m.muzzlePoint.getWorldPosition(_sbMuzzlePos);
+        const beamLen = 19.5;
+        _sbEndPos.copy(_sbMuzzlePos).addScaledVector(en.heavyDir, beamLen);
+        _sbEndPos.y = getGroundHeightAt(_sbEndPos.x, _sbEndPos.z) + 0.95;
+
+        spawnSakuraCannonBeam(_sbMuzzlePos, _sbEndPos);
+        SoundFX.playBeamLaser();
+        if (onShake) onShake(0.36);
+        en.barrelRecoil = 0.30;
+        en.muzzleFlashTimer = 0.14;
+
+        // 直線砲道傷害判定
+        const relX = player.pos.x - en.group.position.x;
+        const relZ = player.pos.z - en.group.position.z;
+        const proj = relX * en.heavyDir.x + relZ * en.heavyDir.z;
+        const perp = Math.abs(relX * (-en.heavyDir.z) + relZ * en.heavyDir.x);
+        if (proj > 0.3 && proj < beamLen + 0.6 && perp < 1.38 && Math.abs(player.pos.y - en.group.position.y) < 2.4) {
+          const heavyDmg = Math.round((92 + (floorState.floor - 1) * 18) * dmgMult);
+          onPlayerHit(heavyDmg, en.group.position);
+        }
+      }
+
+      // 高後座力動畫：右臂大幅向上高揚（約 45°）＋ 上半身明顯後仰，後搖約 0.62s
+      const rp = Math.min(1, (en.stateTimer - chargeDur) / recoverDur);
+      const kick = Math.pow(1 - rp, 1.55); // 擊發瞬間最大，隨後平滑回落
+      m.rightArm.rotation.x = -Math.PI / 2 - kick * 0.80; // -PI/2 再向上高揚 ~46°
+      m.torso.rotation.x = -kick * 0.36;                  // 上半身劇烈後仰
+      m.head.rotation.x = -kick * 0.22;
+      m.leftArm.rotation.x = -0.35 * kick + 0.06 * (1 - kick);
+      m.bodyRoot.position.y = -0.18 * (1 - rp * 0.85);
+
+      // 輕微後座力滑退
+      if (rp < 0.28) {
+        moveEntitySafely(en.group.position, -en.heavyDir.x * 2.2 * dt, -en.heavyDir.z * 2.2 * dt, 0.85);
+      }
+
+      if (rp >= 1) {
+        en.botState = 'IDLE';
+        en.stateTimer = 0;
+        en.attackCooldown = 1.95 * diff.cdMult;
+      }
+    }
+    return;
+  }
+
+  // =========================================================================
+  // 5. 狀態：ATK_LEAP（跳躍重擊＋補射連段：0.5s 蓄力紅圈 -> 拋物線砸地 -> 左拳衝擊波 -> 1~2 發水平補射）
+  // =========================================================================
+  if (en.botState === 'ATK_LEAP') {
+    const crouchDur = 0.50 * diff.windupMult;
+    const airDur = 0.60;
+    const slamHoldDur = 0.36;
+    const followShotInterval = isBuffed ? 0.20 : 0.26;
+    const t = en.stateTimer;
+
+    if (t < crouchDur) {
+      // Phase 1: 壓低重心蓄力＋地面紅光圓形預警圈
+      const p = t / crouchDur;
+      en.group.rotation.y = lerpAngle(en.group.rotation.y, Math.atan2(en.leapTargetPos.x - en.group.position.x, en.leapTargetPos.z - en.group.position.z), dt * 9);
+      m.bodyRoot.position.y = -0.30 * p;
+      m.torso.rotation.x = 0.28 * p;
+      m.leftLeg.pivot.rotation.x = -0.36 * p;
+      m.rightLeg.pivot.rotation.x = -0.36 * p;
+      m.leftLeg.shinPivot.rotation.x = 0.44 * p;
+      m.rightLeg.shinPivot.rotation.x = 0.44 * p;
+      m.leftArm.rotation.x = 0.35 * p;
+      m.rightArm.rotation.x = 0.22 * p;
+      m.leftLeg.jetFlame.visible = p > 0.45;
+      m.rightLeg.jetFlame.visible = p > 0.45;
+
+      if (en.circleWarnGroup && en.circleWarnGroup.userData) {
+        const rMax = en.circleWarnGroup.userData.radius;
+        en.circleWarnGroup.userData.pulseRing.scale.setScalar(1 + p * (rMax / 0.28));
+        en.circleWarnGroup.userData.fillMat.opacity = 0.16 + p * 0.26;
+      }
+    } else if (t < crouchDur + airDur) {
+      // Phase 2: 高高躍起拋物線砸向目標點（左拳高舉過頂）
+      const p = (t - crouchDur) / airDur;
+      const startY = en.leapStartPos.y;
+      const endY = en.leapTargetPos.y;
+      const arcH = 5.2 * Math.sin(p * Math.PI);
+      en.group.position.x = en.leapStartPos.x + (en.leapTargetPos.x - en.leapStartPos.x) * p;
+      en.group.position.z = en.leapStartPos.z + (en.leapTargetPos.z - en.leapStartPos.z) * p;
+      en.group.position.y = startY + (endY - startY) * p + arcH;
+
+      m.bodyRoot.position.y = 0;
+      m.torso.rotation.x = -0.18 + p * 0.52;
+      m.leftArm.rotation.x = -2.72 + Math.pow(p, 2.2) * 1.65; // 空中高舉左巨拳，落地前猛劈而下
+      m.rightArm.rotation.x = 0.42;
+      m.leftLeg.pivot.rotation.x = -0.25;
+      m.rightLeg.pivot.rotation.x = 0.22;
+      m.leftLeg.jetFlame.visible = true;
+      m.rightLeg.jetFlame.visible = true;
+
+      if (Math.random() < 0.38) {
+        _sbSparkPos.set(en.group.position.x, en.group.position.y + 0.4, en.group.position.z);
+        spawnSparks(_sbSparkPos, 1, 0xf4a6c5, 4.5, 3.0);
+      }
+      if (en.circleWarnGroup && en.circleWarnGroup.userData) {
+        en.circleWarnGroup.userData.outerMat.opacity = 0.65 + 0.35 * Math.sin(elapsedTime * 30);
+        en.circleWarnGroup.userData.fillMat.opacity = 0.32 + p * 0.25;
+      }
+    } else if (t < crouchDur + airDur + slamHoldDur) {
+      // Phase 3: 落地瞬間身體前傾、左拳重砸地面＋擴散衝擊波與範圍傷害
+      if (!en.leapLanded) {
+        en.leapLanded = true;
+        en.group.position.copy(en.leapTargetPos);
+        clearSakuraBotTelegraphs(en, false);
+        SoundFX.playHit(true);
+        if (onShake) onShake(0.46);
+        spawnSlamImpactVFX(en.group.position, 0xf4a6c5, 7.6);
+        spawnShockwave(en.group.position, 0x9b2c8e, 7.8, 0.52);
+        _sbSparkPos.set(en.group.position.x, en.group.position.y + 0.3, en.group.position.z);
+        spawnSparks(_sbSparkPos, 12, 0xf4a6c5, 9, 6);
+
+        const landDist = Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z);
+        if (landDist < 3.9 && Math.abs(player.pos.y - en.group.position.y) < 2.2) {
+          const slamDmg = Math.round((86 + (floorState.floor - 1) * 16) * dmgMult);
+          onPlayerHit(slamDmg, en.group.position);
+        }
+      }
+      const sp = (t - (crouchDur + airDur)) / slamHoldDur;
+      // 身體前傾左拳壓地 -> 後半緩緩撐起
+      const hold = 1 - Math.max(0, (sp - 0.45) / 0.55);
+      m.bodyRoot.position.y = -0.26 * hold;
+      m.torso.rotation.x = 0.54 * hold;
+      m.leftArm.rotation.x = -0.62 * hold;
+      m.leftArm.rotation.z = 0.14 * hold;
+      m.rightArm.rotation.x = 0.32 * hold - Math.PI / 2 * (1 - hold);
+      m.leftLeg.pivot.rotation.x = -0.35 * hold;
+      m.rightLeg.pivot.rotation.x = 0.25 * hold;
+    } else {
+      // Phase 4: 落地起身立即接續 1~2 發右臂水平補射
+      en.group.rotation.y = lerpAngle(en.group.rotation.y, targetYaw, dt * 10);
+      m.bodyRoot.position.y += (0 - m.bodyRoot.position.y) * Math.min(1, dt * 12);
+      m.torso.rotation.x += (0.04 - m.torso.rotation.x) * Math.min(1, dt * 12);
+      m.leftArm.rotation.x += (0.08 - m.leftArm.rotation.x) * Math.min(1, dt * 10);
+      m.leftLeg.pivot.rotation.x += (0 - m.leftLeg.pivot.rotation.x) * Math.min(1, dt * 10);
+      m.rightLeg.pivot.rotation.x += (0 - m.rightLeg.pivot.rotation.x) * Math.min(1, dt * 10);
+
+      if (en.leapFollowFired < en.leapFollowTotal) {
+        m.rightArm.rotation.x = -Math.PI / 2 - en.barrelRecoil * 0.55;
+        en.leapFollowTimer -= dt;
+        if (en.leapFollowTimer <= 0) {
+          en.leapFollowFired++;
+          en.leapFollowTimer = followShotInterval;
+          const followDmg = Math.round((46 + (floorState.floor - 1) * 9) * dmgMult);
+          fireSakuraShot(followDmg, 0.04);
+        }
+      } else {
+        en.leapFollowTimer -= dt;
+        m.rightArm.rotation.x += (0.12 - m.rightArm.rotation.x) * Math.min(1, dt * 9);
+        if (en.leapFollowTimer <= -0.28) {
+          en.botState = 'IDLE';
+          en.stateTimer = 0;
+          en.leapCooldown = 6.2 * diff.cdMult;
+          en.attackCooldown = 1.75 * diff.cdMult;
+        }
+      }
+    }
+    return;
+  }
+
+  // =========================================================================
+  // 6 & 7. 狀態：IDLE / MOVE 與 AI 決策切換
+  // =========================================================================
+  en.group.rotation.y = lerpAngle(en.group.rotation.y, targetYaw, dt * 5.2);
+
+  // AI 決策：冷卻完成且玩家在戰鬥範圍內
+  if (en.attackCooldown <= 0 && dist < 24 && Math.abs(player.pos.y - en.group.position.y) < 3.0 && player.state !== 'npMeltout') {
+    // (1) 血量低於 60% 時優先觸發一次自我強化 BUFF
+    if (!en.hasUsedBuff && en.hp < en.maxHp * 0.60) {
+      en.botState = 'BUFF';
+      en.stateTimer = 0;
+      en.buffBeatsDone = [false, false];
+      return;
+    }
+
+    // (2) 遠距離（>= 9.5m）：優先 ATK_RAPID 或 ATK_HEAVY
+    if (dist >= 9.5) {
+      if (Math.random() < 0.56) {
+        en.botState = 'ATK_RAPID';
+        en.stateTimer = 0;
+        en.rapidShotsTotal = isBuffed ? 5 : (3 + Math.floor(Math.random() * 3)); // 3~5 發
+        en.rapidShotsFired = 0;
+        en.rapidShotTimer = 0;
+        _sbSparkPos.set(en.group.position.x, en.group.position.y + 1.55, en.group.position.z);
+        spawnCrossGlint(_sbSparkPos, 0xf4a6c5, 2.8, 0.36);
+        return;
+      } else {
+        en.botState = 'ATK_HEAVY';
+        en.stateTimer = 0;
+        en.heavyFired = false;
+        en.heavyAimYaw = targetYaw;
+        en.heavyDir.set(Math.sin(targetYaw), 0, Math.cos(targetYaw)).normalize();
+        clearSakuraBotTelegraphs(en, false);
+        if (en.lineWarnMesh) {
+          en.lineWarnMesh.position.set(en.group.position.x, getGroundHeightAt(en.group.position.x, en.group.position.z) + 0.14, en.group.position.z);
+          en.lineWarnMesh.rotation.y = targetYaw;
+          en.lineWarnMesh.visible = true;
+        }
+        SoundFX.playChargeUp(0.78 * diff.windupMult);
+        _sbSparkPos.set(en.group.position.x, en.group.position.y + 1.55, en.group.position.z);
+        spawnCrossGlint(_sbSparkPos, 0x9b2c8e, 3.6, 0.55);
+        return;
+      }
+    }
+
+    // (3) 中／近距離（< 9.5m）：冷卻就緒時有機率發動 ATK_LEAP 跳躍重擊＋補射壓制
+    if (en.leapCooldown <= 0 && dist >= 2.8 && Math.random() < 0.48) {
+      en.botState = 'ATK_LEAP';
+      en.stateTimer = 0;
+      en.leapLanded = false;
+      en.leapFollowTotal = 1 + Math.floor(Math.random() * 2); // 1~2 發補射
+      en.leapFollowFired = 0;
+      en.leapFollowTimer = 0.08;
+      en.leapStartPos.copy(en.group.position);
+
+      // 鎖定玩家當前位置（限制最遠距離並確保落點可行走）
+      _sbLeapVec.subVectors(player.pos, en.group.position).setY(0);
+      const leapDist = Math.min(11.5, _sbLeapVec.length());
+      if (_sbLeapVec.lengthSq() > 0.001) _sbLeapVec.normalize().multiplyScalar(leapDist);
+      const candX = en.group.position.x + _sbLeapVec.x;
+      const candZ = en.group.position.z + _sbLeapVec.z;
+      const cgx = Math.floor((candX + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
+      const cgz = Math.floor((candZ + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
+      if (isCellWalkable(cgx, cgz)) {
+        en.leapTargetPos.set(candX, getGroundHeightAt(candX, candZ), candZ);
+      } else {
+        en.leapTargetPos.copy(en.group.position);
+      }
+      clearSakuraBotTelegraphs(en, false);
+      if (en.circleWarnGroup) {
+        en.circleWarnGroup.position.set(en.leapTargetPos.x, getGroundHeightAt(en.leapTargetPos.x, en.leapTargetPos.z) + 0.14, en.leapTargetPos.z);
+        en.circleWarnGroup.userData.pulseRing.scale.setScalar(1);
+        en.circleWarnGroup.visible = true;
+      }
+      SoundFX.playChargeUp(0.48 * diff.windupMult);
+      _sbSparkPos.set(en.group.position.x, en.group.position.y + 1.75, en.group.position.z);
+      spawnCrossGlint(_sbSparkPos, 0xff2a55, 3.6, 0.48);
+      return;
+    }
+
+    // 中／近距備選：快速連射或重砲
+    if (Math.random() < 0.62) {
+      en.botState = 'ATK_RAPID';
+      en.stateTimer = 0;
+      en.rapidShotsTotal = isBuffed ? 5 : (3 + Math.floor(Math.random() * 3));
+      en.rapidShotsFired = 0;
+      en.rapidShotTimer = 0;
+      _sbSparkPos.set(en.group.position.x, en.group.position.y + 1.55, en.group.position.z);
+      spawnCrossGlint(_sbSparkPos, 0xf4a6c5, 2.8, 0.36);
+      return;
+    } else {
+      en.botState = 'ATK_HEAVY';
+      en.stateTimer = 0;
+      en.heavyFired = false;
+      en.heavyAimYaw = targetYaw;
+      en.heavyDir.set(Math.sin(targetYaw), 0, Math.cos(targetYaw)).normalize();
+      clearSakuraBotTelegraphs(en, false);
+      if (en.lineWarnMesh) {
+        en.lineWarnMesh.position.set(en.group.position.x, getGroundHeightAt(en.group.position.x, en.group.position.z) + 0.14, en.group.position.z);
+        en.lineWarnMesh.rotation.y = targetYaw;
+        en.lineWarnMesh.visible = true;
+      }
+      SoundFX.playChargeUp(0.78 * diff.windupMult);
+      _sbSparkPos.set(en.group.position.x, en.group.position.y + 1.55, en.group.position.z);
+      spawnCrossGlint(_sbSparkPos, 0x9b2c8e, 3.6, 0.55);
+      return;
+    }
+  }
+
+  // 狀態切換：遠離時緩步重裝逼近（MOVE），進入理想中距離或過遠則穩定待機（IDLE）
+  if (dist > 6.2 && dist < 23 && player.state !== 'npMeltout') {
+    en.botState = 'MOVE';
+    const moveSpd = (en.isMidBoss ? 2.85 : 2.55) * (isBuffed ? 1.16 : 1.0);
+    const dir = toPlayer.clone().normalize();
+    moveEntitySafely(en.group.position, dir.x * moveSpd * dt, dir.z * moveSpd * dt, 0.88);
+
+    // 沉重低抬交替踏步動畫＋上半身略前傾
+    en.walkPhase += dt * (isBuffed ? 6.2 : 5.2);
+    const s = Math.sin(en.walkPhase);
+    const c = Math.cos(en.walkPhase);
+    m.bodyRoot.position.y = Math.abs(s) * 0.055;
+    m.torso.rotation.x = 0.13;
+    m.torso.rotation.z = s * 0.055;
+    m.head.rotation.x = -0.05;
+
+    m.leftLeg.pivot.position.x = m.leftLeg.baseX;
+    m.rightLeg.pivot.position.x = m.rightLeg.baseX;
+    m.leftLeg.pivot.rotation.z = 0;
+    m.rightLeg.pivot.rotation.z = 0;
+    m.leftLeg.pivot.rotation.x = s * 0.28;
+    m.leftLeg.shinPivot.rotation.x = Math.max(0, c) * 0.26;
+    m.rightLeg.pivot.rotation.x = -s * 0.28;
+    m.rightLeg.shinPivot.rotation.x = Math.max(0, -c) * 0.26;
+
+    m.leftArm.rotation.x = 0.08 - s * 0.18;
+    m.leftArm.rotation.y = 0;
+    m.leftArm.rotation.z = 0.08;
+    m.rightArm.rotation.x = 0.16 + s * 0.10;
+    m.rightArm.rotation.y = 0;
+    m.rightArm.rotation.z = -0.08;
+  } else {
+    en.botState = 'IDLE';
+    smoothResetPose(8 * dt);
+    // 雙腳微八字穩站、右臂垂掛身側、極小幅度重裝呼吸起伏
+    m.bodyRoot.position.y = Math.sin(elapsedTime * 2.2 + en.group.position.x) * 0.025;
+  }
+}
+
+// =========================================================================
+// 4.65 Sakura Hand（ID: 9939200）5 種動作狀態機與戰術支援／控場 AI
+// 狀態：IDLE | SKILL_SUPPORT | SKILL_DEBUFF_ZONE | SKILL_PULSE | HIT
+// =========================================================================
+function updateSakuraHand(en, dt, elapsedTime, player, diff, onPlayerHit, onShake) {
+  const m = en.model;
+  const dmgMult = (en.isMidBoss ? 1.32 : 1.0) * diff.dmgMult;
+
+  // 固定紮根地面（清空任何位移殘留）
+  en.knockback.set(0, 0, 0);
+  if (en.skillCooldown > 0) en.skillCooldown = Math.max(0, en.skillCooldown - dt);
+  if (en.supportCooldown > 0) en.supportCooldown = Math.max(0, en.supportCooldown - dt);
+  if (en.debuffCooldown > 0) en.debuffCooldown = Math.max(0, en.debuffCooldown - dt);
+  if (en.pulseCooldown > 0) en.pulseCooldown = Math.max(0, en.pulseCooldown - dt);
+
+  // 受擊瞬間白閃／平常櫻粉深玫紅質感
+  if (en.hitFlash > 0) {
+    en.hitFlash = Math.max(0, en.hitFlash - dt);
+    m.armMat.color.setHex(0xffffff);
+    m.armMat.emissive.setHex(0xffd1e3);
+    m.armMat.emissiveIntensity = 0.92;
+    m.rootMat.color.setHex(0xffd1e3);
+    m.rootMat.emissive.setHex(0xe86a9c);
+    m.rootMat.emissiveIntensity = 0.72;
+  } else {
+    m.armMat.color.setHex(0xe86a9c);
+    m.armMat.emissive.setHex(0x3b0b24);
+    m.armMat.emissiveIntensity = 0.20;
+    m.rootMat.color.setHex(0x9e285e);
+    m.rootMat.emissive.setHex(0x2a0618);
+    m.rootMat.emissiveIntensity = 0.26;
+  }
+
+  _shToPlayer.subVectors(player.pos, en.group.position).setY(0);
+  const dist = _shToPlayer.length();
+  const targetYaw = dist > 0.05 ? Math.atan2(_shToPlayer.x, _shToPlayer.z) : en.group.rotation.y;
+
+  // 追蹤玩家是否長時間貼臉（半徑 2.5 內）以觸發近身反制 SKILL_PULSE
+  if (dist <= 2.55 && Math.abs(player.pos.y - en.group.position.y) < 2.4 && player.state !== 'npMeltout') {
+    en.closeTimer += dt;
+  } else {
+    en.closeTimer = Math.max(0, en.closeTimer - dt * 1.4);
+  }
+
+  en.stateTimer += dt;
+
+  // =========================================================================
+  // 1. 狀態：HIT（受擊大幅向側後方彎折傾倒後彈回，sakuraCore 同步偏移晃動）
+  // =========================================================================
+  if (en.handState === 'HIT') {
+    const dur = 0.46;
+    const p = Math.min(1, en.stateTimer / dur);
+    // 急劇傾倒後彈性回彈阻尼曲線
+    const bend = Math.sin(p * Math.PI) * Math.pow(1 - p * 0.45, 0.7);
+    const wobble = Math.sin(p * Math.PI * 2.5) * (1 - p) * 0.16;
+
+    m.armPivot.rotation.z = en.hitLeanSide * (bend * 0.68 + wobble);
+    m.armPivot.rotation.x = -(bend * 0.44) + wobble * 0.5;
+    m.sakuraCore.position.set(
+      -en.hitLeanSide * (bend * 0.72 + wobble * 0.6),
+      2.66 - bend * 0.28,
+      -bend * 0.46
+    );
+    m.sakuraCore.rotation.z = en.hitLeanSide * bend * 0.55;
+    m.sakuraCore.rotation.y += dt * 3.5;
+    m.palmMagicGroup.scale.setScalar(1.0);
+
+    if (p >= 1) {
+      en.handState = 'IDLE';
+      en.stateTimer = 0;
+      m.sakuraCore.rotation.z = 0;
+    }
+    return;
+  }
+
+  // =========================================================================
+  // 2. 狀態：SKILL_SUPPORT（技能 1：櫻脈共振 — 1.0s 短促蓄力脈衝 -> 回血＋粉紅護盾＋連線）
+  // =========================================================================
+  if (en.handState === 'SKILL_SUPPORT') {
+    const chargeDur = 1.0;
+    const totalDur = 1.38;
+    const t = en.stateTimer;
+
+    if (t < chargeDur) {
+      const p = t / chargeDur;
+      // 掌心法陣亮起放大、櫻花短促脈衝震動蓄力
+      const pulse = 1.0 + 0.35 * Math.sin(t * 36);
+      m.palmMagicGroup.scale.setScalar(1.0 + p * 0.65 * pulse);
+      m.palmMagicGroup.rotation.y += dt * 6.5;
+      m.palmRingMat.opacity = 0.75 + 0.25 * Math.sin(t * 38);
+
+      const jitter = (0.04 + p * 0.08) * Math.sin(t * 52);
+      m.armPivot.rotation.x = -0.06 + jitter * 0.4;
+      m.armPivot.rotation.z = jitter * 0.3;
+      m.sakuraCore.position.set(jitter * 0.65, 2.74 + p * 0.24 + Math.abs(jitter), 0.08);
+      m.sakuraCore.rotation.y += dt * (3.5 + p * 7.5);
+      m.sakuraCore.scale.setScalar(1.0 + p * 0.22 + Math.sin(t * 38) * 0.07);
+
+      if (Math.random() < 0.30) {
+        m.sakuraCore.getWorldPosition(_shCoreWorld);
+        spawnSparks(_shCoreWorld, 1, 0xffd1e3, 3.8, 3.2);
+      }
+    } else {
+      if (!en.castExecuted) {
+        en.castExecuted = true;
+        m.sakuraCore.getWorldPosition(_shCoreWorld);
+        SoundFX.playSkillChime(587, 1046);
+        spawnShockwave(en.group.position, 0xffd1e3, 7.6, 0.52);
+        spawnSparks(_shCoreWorld, 10, 0xffd1e3, 6.2, 4.5);
+
+        // 搜尋場上其他存活友軍，依距離排序取最近 1~2 名
+        let best1 = null, d1 = Infinity;
+        let best2 = null, d2 = Infinity;
+        for (let i = 0; i < enemies.length; i++) {
+          const ally = enemies[i];
+          if (!ally || ally === en || ally.hp <= 0 || ally.dyingTimer > 0 || ally.kind === 'demonScale') continue;
+          const ad = en.group.position.distanceTo(ally.group.position);
+          if (ad < d1) {
+            best2 = best1; d2 = d1;
+            best1 = ally; d1 = ad;
+          } else if (ad < d2) {
+            best2 = ally; d2 = ad;
+          }
+        }
+
+        const targets = [];
+        if (best1) targets.push(best1);
+        if (best2) targets.push(best2);
+
+        if (targets.length > 0) {
+          for (let i = 0; i < targets.length; i++) {
+            const ally = targets[i];
+            const healAmt = Math.max(15, Math.round(ally.maxHp * 0.15));
+            ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+            if (ally.isBoss || ally.isMidBoss) updateBossHUD(ally);
+            attachSupportBuffHalo(ally, 10.0);
+            spawnSupportTether(_shCoreWorld, ally, 1.15);
+            _shSparkPos.set(ally.group.position.x, ally.group.position.y + 1.8, ally.group.position.z);
+            spawnDamageNumber(_shSparkPos, `+${healAmt} HP`, '#ff99cc', true);
+            spawnShockwave(ally.group.position, 0xffc2d9, 3.8, 0.38);
+          }
+        } else {
+          // 無其他友軍時替自身回血 10% 並展開粉紅護盾
+          const selfHeal = Math.max(15, Math.round(en.maxHp * 0.10));
+          en.hp = Math.min(en.maxHp, en.hp + selfHeal);
+          if (en.isMidBoss) updateBossHUD(en);
+          attachSupportBuffHalo(en, 10.0);
+          _shSparkPos.set(en.group.position.x, en.group.position.y + 2.1, en.group.position.z);
+          spawnDamageNumber(_shSparkPos, `+${selfHeal} SHIELD`, '#ffd1e3', true);
+        }
+      }
+
+      const rp = Math.min(1, (t - chargeDur) / (totalDur - chargeDur));
+      m.sakuraCore.scale.setScalar(1.22 - rp * 0.22);
+      m.palmMagicGroup.scale.setScalar(1.65 - rp * 0.65);
+      m.sakuraCore.rotation.y += dt * 4.5;
+      if (t >= totalDur) {
+        en.handState = 'IDLE';
+        en.stateTimer = 0;
+        en.castExecuted = false;
+        en.supportCooldown = 7.5 * diff.cdMult;
+        en.skillCooldown = 2.2 * diff.cdMult;
+        m.sakuraCore.scale.setScalar(1.0);
+      }
+    }
+    return;
+  }
+
+  // =========================================================================
+  // 3. 狀態：SKILL_DEBUFF_ZONE（技能 2：花瓣泥沼 — 1.5s 櫻花高速旋轉蓄力 -> 玩家腳下 3.5m 緩速結界）
+  // =========================================================================
+  if (en.handState === 'SKILL_DEBUFF_ZONE') {
+    const chargeDur = 1.5;
+    const totalDur = 1.88;
+    const t = en.stateTimer;
+
+    if (t < chargeDur) {
+      const p = t / chargeDur;
+      // 櫻花核心繞垂直軸高速旋轉蓄力，外層內層反向狂轉
+      const spinSpeed = 4.0 + p * 22.0;
+      m.sakuraCore.rotation.y += dt * spinSpeed;
+      m.innerLayer.rotation.y -= dt * (spinSpeed * 0.45);
+      m.sakuraCore.position.set(0, 2.76 + p * 0.36, 0.08);
+      m.sakuraCore.scale.setScalar(1.0 + p * 0.28);
+
+      m.palmMagicGroup.rotation.y -= dt * (5.0 + p * 12.0);
+      m.palmMagicGroup.scale.setScalar(1.0 + p * 0.55);
+      m.armPivot.rotation.x = -0.10 * p;
+      m.armPivot.rotation.z = Math.sin(t * 16) * 0.04 * p;
+
+      if (Math.random() < 0.35) {
+        m.sakuraCore.getWorldPosition(_shCoreWorld);
+        spawnSparks(_shCoreWorld, 1, 0xe86a9c, 5.0, 2.6);
+      }
+    } else {
+      if (!en.castExecuted) {
+        en.castExecuted = true;
+        SoundFX.playSkillChime(392, 659);
+        const dotDps = Math.round((18 + (floorState.floor - 1) * 4) * dmgMult);
+        spawnSakuraDebuffZone(player.pos, 3.5, 6.0, dotDps);
+        m.sakuraCore.getWorldPosition(_shCoreWorld);
+        spawnSparks(_shCoreWorld, 8, 0xe86a9c, 6.5, 4.0);
+      }
+
+      const rp = Math.min(1, (t - chargeDur) / (totalDur - chargeDur));
+      m.sakuraCore.rotation.y += dt * (18.0 * (1 - rp) + 1.0);
+      m.sakuraCore.scale.setScalar(1.28 - rp * 0.28);
+      m.palmMagicGroup.scale.setScalar(1.55 - rp * 0.55);
+
+      if (t >= totalDur) {
+        en.handState = 'IDLE';
+        en.stateTimer = 0;
+        en.castExecuted = false;
+        en.debuffCooldown = 8.5 * diff.cdMult;
+        en.skillCooldown = 2.0 * diff.cdMult;
+        m.sakuraCore.scale.setScalar(1.0);
+      }
+    }
+    return;
+  }
+
+  // =========================================================================
+  // 4. 狀態：SKILL_PULSE（近身反制：櫻根震波 — 後縮蓄力再重拍地面，擊退貼身玩家）
+  // =========================================================================
+  if (en.handState === 'SKILL_PULSE') {
+    const windupDur = 0.38;
+    const slamDur = 0.14;
+    const recoverDur = 0.44;
+    const t = en.stateTimer;
+
+    // 朝向玩家方向準備重拍
+    if (t < windupDur) {
+      let dYaw = targetYaw - en.group.rotation.y;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      en.group.rotation.y += dYaw * Math.min(1, dt * 10);
+
+      const p = t / windupDur;
+      // 手臂短暫後縮、五指微微收緊蓄力
+      m.armPivot.rotation.x = -0.38 * p;
+      m.armPivot.rotation.z = 0;
+      m.sakuraCore.position.set(0, 2.74 - 0.16 * p, -0.22 * p);
+      m.sakuraCore.rotation.y += dt * 9.0;
+      for (let i = 0; i < m.fingers.length; i++) {
+        m.fingers[i].base.rotation.x = -m.fingers[i].baseSplay * (1 - p * 0.55);
+      }
+    } else if (t < windupDur + slamDur) {
+      const p = (t - windupDur) / slamDur;
+      // 猛然往地面方向重拍
+      m.armPivot.rotation.x = -0.38 + 0.96 * p;
+      m.sakuraCore.position.set(0, 2.58 + 0.22 * p, -0.22 + 0.65 * p);
+
+      if (!en.castExecuted && p >= 0.72) {
+        en.castExecuted = true;
+        SoundFX.playHit(true);
+        if (onShake) onShake(0.28);
+        spawnShockwave(en.group.position, 0xe86a9c, 7.6, 0.46);
+        spawnShockwave(en.group.position, 0xffd1e3, 5.2, 0.36);
+        _shSparkPos.set(en.group.position.x, en.group.position.y + 0.6, en.group.position.z);
+        spawnSparks(_shSparkPos, 12, 0xffc2d9, 8.2, 4.5);
+
+        if (dist < 3.65 && Math.abs(player.pos.y - en.group.position.y) < 2.2) {
+          const pulseDmg = Math.round((34 + (floorState.floor - 1) * 6) * dmgMult);
+          onPlayerHit(pulseDmg, en.group.position);
+          if (dist > 0.05) {
+            _shPushVec.copy(_shToPlayer).divideScalar(dist).multiplyScalar(3.3);
+          } else {
+            _shPushVec.set(Math.sin(en.group.rotation.y) * 3.3, 0, Math.cos(en.group.rotation.y) * 3.3);
+          }
+          moveEntitySafely(player.pos, _shPushVec.x, _shPushVec.z, 0.5);
+        }
+      }
+    } else {
+      const rp = Math.min(1, (t - windupDur - slamDur) / recoverDur);
+      m.armPivot.rotation.x = 0.58 * (1 - rp);
+      m.sakuraCore.position.set(0, 2.74, 0.08 + 0.35 * (1 - rp));
+      for (let i = 0; i < m.fingers.length; i++) {
+        m.fingers[i].base.rotation.x = -m.fingers[i].baseSplay * (0.45 + 0.55 * rp);
+      }
+      if (rp >= 1) {
+        en.handState = 'IDLE';
+        en.stateTimer = 0;
+        en.castExecuted = false;
+        en.closeTimer = 0;
+        en.pulseCooldown = 5.5 * diff.cdMult;
+        en.skillCooldown = Math.max(en.skillCooldown, 1.2);
+      }
+    }
+    return;
+  }
+
+  // =========================================================================
+  // 5. 狀態：IDLE（紮根待機、浮空櫻花緩慢上下浮動並微幅自轉＋技能決策）
+  // =========================================================================
+  const aReset = Math.min(1, dt * 8);
+  m.armPivot.rotation.x += (Math.sin(elapsedTime * 1.6 + en.group.position.x) * 0.03 - m.armPivot.rotation.x) * aReset;
+  m.armPivot.rotation.z += (Math.cos(elapsedTime * 1.3 + en.group.position.z) * 0.025 - m.armPivot.rotation.z) * aReset;
+  m.palmMagicGroup.rotation.y += dt * 1.1;
+  m.palmMagicGroup.scale.setScalar(1.0 + Math.sin(elapsedTime * 2.6) * 0.06);
+  m.palmRingMat.opacity = 0.78 + Math.sin(elapsedTime * 3.0) * 0.14;
+  for (let i = 0; i < m.fingers.length; i++) {
+    m.fingers[i].base.rotation.x += (-m.fingers[i].baseSplay - m.fingers[i].base.rotation.x) * aReset;
+  }
+
+  m.sakuraCore.position.x += (0 - m.sakuraCore.position.x) * aReset;
+  m.sakuraCore.position.z += (0.08 - m.sakuraCore.position.z) * aReset;
+  m.sakuraCore.position.y = 2.74 + Math.sin(elapsedTime * 2.3 + en.group.position.x) * 0.13;
+  m.sakuraCore.rotation.y += dt * 0.92;
+  m.sakuraCore.rotation.z += (0 - m.sakuraCore.rotation.z) * aReset;
+
+  if (player.state === 'npMeltout' || dist > 26 || Math.abs(player.pos.y - en.group.position.y) > 4.0) return;
+
+  // (1) 近身反制優先：玩家貼臉半徑 2.5 內超過 1.1s 且冷卻完成 -> SKILL_PULSE
+  if (en.closeTimer >= 1.1 && en.pulseCooldown <= 0) {
+    en.handState = 'SKILL_PULSE';
+    en.stateTimer = 0;
+    en.castExecuted = false;
+    _shSparkPos.set(en.group.position.x, en.group.position.y + 1.9, en.group.position.z);
+    spawnCrossGlint(_shSparkPos, 0xff4d94, 3.2, 0.36);
+    SoundFX.playChargeUp(0.36);
+    return;
+  }
+
+  // (2) 戰術支援／控場技能決策
+  if (en.skillCooldown <= 0) {
+    // 檢查場上是否有其他存活友軍（有受傷或未掛護盾友軍時提高支援優先度）
+    let hasAlly = false;
+    let hasInjuredAlly = false;
+    for (let i = 0; i < enemies.length; i++) {
+      const a = enemies[i];
+      if (!a || a === en || a.hp <= 0 || a.dyingTimer > 0 || a.kind === 'demonScale') continue;
+      hasAlly = true;
+      if (a.hp < a.maxHp * 0.92 || !(a.supportBuffTimer > 0)) hasInjuredAlly = true;
+    }
+
+    const canSupport = en.supportCooldown <= 0 && (hasInjuredAlly || (!hasAlly && en.hp < en.maxHp * 0.85) || Math.random() < 0.42);
+    const canDebuff = en.debuffCooldown <= 0 && dist < 21;
+
+    if (canSupport && (!canDebuff || hasInjuredAlly || Math.random() < 0.55)) {
+      en.handState = 'SKILL_SUPPORT';
+      en.stateTimer = 0;
+      en.castExecuted = false;
+      SoundFX.playChargeUp(0.95);
+      _shSparkPos.set(en.group.position.x, en.group.position.y + 2.5, en.group.position.z);
+      spawnCrossGlint(_shSparkPos, 0xffd1e3, 3.4, 0.52);
+      return;
+    }
+
+    if (canDebuff) {
+      en.handState = 'SKILL_DEBUFF_ZONE';
+      en.stateTimer = 0;
+      en.castExecuted = false;
+      SoundFX.playChargeUp(1.35);
+      _shSparkPos.set(en.group.position.x, en.group.position.y + 2.6, en.group.position.z);
+      spawnCrossGlint(_shSparkPos, 0xe86a9c, 3.8, 0.65);
+      return;
+    }
+  }
+}
+
+// =========================================================================
+// 4.7 最終 BOSS：殺生院祈荒（魔性菩薩 / Beast III/R）預載快取 ＋ 精細骨架 ＋ 兩階段控制器
+// =========================================================================
+function createKiaraAuxRuneTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  const glow = ctx.createRadialGradient(0, 0, 10, 0, 0, 120);
+  glow.addColorStop(0.0, 'rgba(255, 62, 165, 0.42)');
+  glow.addColorStop(0.55, 'rgba(155, 44, 142, 0.24)');
+  glow.addColorStop(1.0, 'rgba(155, 44, 142, 0.0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(0, 0, 120, 0, Math.PI * 2); ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 92, 178, 0.92)';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath(); ctx.arc(0, 0, 110, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 6]);
+  ctx.beginPath(); ctx.arc(0, 0, 96, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 紫紅電子六芒召喚陣
+  ctx.strokeStyle = 'rgba(255, 132, 206, 0.85)';
+  ctx.lineWidth = 2.4;
+  for (let t = 0; t < 2; t++) {
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const a = (k * Math.PI * 2) / 3 + (t === 0 ? -Math.PI / 2 : Math.PI / 2);
+      const px = Math.cos(a) * 86;
+      const py = Math.sin(a) * 86;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 98, Math.sin(a) * 98);
+    ctx.lineTo(Math.cos(a) * 112, Math.sin(a) * 112);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const KIARA_ASSETS = (() => {
+  // 複用正規魔神柱風格：建立螺旋稜柱幾何與紫紅魔神柱表皮貼圖（全域共用零重複建立）
+  const auxArch = PILLAR_ARCHETYPES[1] || PILLAR_ARCHETYPES[0];
+  const auxH = 5.0;
+  const auxBodyGeo = new THREE.CylinderGeometry(0.24, 0.88, auxH, 16, 14, false);
+  const pos = auxBodyGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const normY = (y + auxH * 0.5) / auxH;
+    const ang = Math.atan2(z, x);
+    const twist = normY * Math.PI * 2.2;
+    const ridge = 1 + 0.14 * Math.sin((ang + twist) * 4) + 0.04 * Math.sin(normY * 22);
+    const r = Math.hypot(x, z) * ridge;
+    const nAng = ang + twist * 0.42;
+    pos.setXYZ(i, Math.cos(nAng) * r, y + auxH * 0.5, Math.sin(nAng) * r);
+  }
+  auxBodyGeo.computeVertexNormals();
+
+  return {
+    // 魔性菩薩背後金紫光輪（共用幾何與材質）
+    haloOuterGeo: new THREE.TorusGeometry(1.18, 0.048, 6, 24),
+    haloInnerGeo: new THREE.TorusGeometry(0.84, 0.032, 6, 20),
+    palmGlowGeo: new THREE.SphereGeometry(0.22, 8, 6),
+    chargeOrbGeo: new THREE.SphereGeometry(0.24, 8, 8),
+    chargeRingGeo: new THREE.TorusGeometry(0.34, 0.032, 5, 14),
+    // 金色蓮花光柱登場過場共用幾何與材質（取代簡陋剪影）
+    entranceOuterGeo: new THREE.CylinderGeometry(1.55, 2.35, 15.0, 18, 1, true),
+    entranceInnerGeo: new THREE.CylinderGeometry(0.55, 0.92, 15.0, 12, 1, true),
+    entranceRingGeo: new THREE.TorusGeometry(1.95, 0.075, 6, 24),
+    entranceOuterMat: new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.44,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    entranceInnerMat: new THREE.MeshBasicMaterial({
+      color: 0xffc6ec,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    // 強化版輔助魔神柱共用幾何與貼圖（正規魔神柱紋理＋多層節點環裝甲＋頂部旋轉眼球核心＋底座召喚陣）
+    auxBodyGeo,
+    auxPillarTex: createDemonPillarTexture(auxArch),
+    auxEyeTex: createDemonEyeTexture(auxArch),
+    auxArmorRingGeo: new THREE.TorusGeometry(0.76, 0.10, 6, 16),
+    auxTrimRingGeo: new THREE.TorusGeometry(0.84, 0.038, 6, 18),
+    auxSpikeGeo: new THREE.ConeGeometry(0.15, 0.64, 4),
+    auxEyeGeo: new THREE.SphereGeometry(0.38, 12, 10),
+    auxCoreHaloGeo: new THREE.TorusGeometry(0.58, 0.042, 6, 18),
+    auxBaseRuneGeo: new THREE.PlaneGeometry(3.8, 3.8),
+    auxArmorMat: new THREE.MeshStandardMaterial({
+      color: 0x2a0b22,
+      emissive: 0x4c1038,
+      emissiveIntensity: 0.40,
+      metalness: 0.68,
+      roughness: 0.30
+    }),
+    auxSpikeMat: new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0x92400e,
+      emissiveIntensity: 0.45,
+      metalness: 0.58,
+      roughness: 0.28
+    }),
+    auxBaseRuneMat: new THREE.MeshBasicMaterial({
+      map: createKiaraAuxRuneTexture(),
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    }),
+    // 共用發光材質（零 PointLight）
+    haloGoldMat: new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    haloMagMat: new THREE.MeshBasicMaterial({
+      color: 0xff4fa3,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    // 五停心觀（SE.RA.PH 難度限定）：柔和青金／淡白蓮花護盾光暈（共用材質、零 PointLight）
+    goteiCyanMat: new THREE.MeshBasicMaterial({
+      color: 0x99f6e4,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    goteiWhiteMat: new THREE.MeshBasicMaterial({
+      color: 0xfef9c3,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    palmGlowMat: new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    chargeOrbMat: new THREE.MeshBasicMaterial({ color: 0x9b2c8e }),
+    chargeRingMat: new THREE.MeshBasicMaterial({
+      color: 0xff4fa3,
+      transparent: true,
+      opacity: 0.90,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    pillarRuneMat: new THREE.MeshBasicMaterial({
+      color: 0xff2a85,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  };
+})();
+
+const _krToPlayer = new THREE.Vector3();
+const _krWorldPos = new THREE.Vector3();
+const _krTmpPos = new THREE.Vector3();
+const _krAimPos = new THREE.Vector3();
+
+// PMX 單例預載快取（於開局背景即預載並完成著色器預編譯，消除召喚瞬間掉幀至 3 FPS）
+const kiaraPmxCache = {
+  loading: false,
+  loaded: false,
+  failed: false,
+  promise: null,
+  mesh: null,
+  bones: null,
+  morphs: null,
+  baseScale: 1.0,
+  yOffset: 0
+};
+
+function findMmdBone(skeleton, names) {
+  if (!skeleton || !skeleton.bones) return null;
+  for (let i = 0; i < names.length; i++) {
+    const target = names[i];
+    for (let b = 0; b < skeleton.bones.length; b++) {
+      if (skeleton.bones[b].name === target) return skeleton.bones[b];
+    }
+  }
+  return null;
+}
+
+// 供 main.js 於遊戲初始化期間在背景靜默預載 Godless_Kiara.pmx 並執行隱藏 Shader Warm-up
+export function preloadKiaraAssets() {
+  if (kiaraPmxCache.loaded && kiaraPmxCache.mesh) {
+    return Promise.resolve(kiaraPmxCache);
+  }
+  if (kiaraPmxCache.promise) return kiaraPmxCache.promise;
+
+  kiaraPmxCache.loading = true;
+  kiaraPmxCache.failed = false;
+
+  kiaraPmxCache.promise = (async () => {
+    try {
+      const { MMDLoader } = await import('three/addons/loaders/MMDLoader.js');
+      const manager = new THREE.LoadingManager();
+      // 確保 PMX 內 Windows 反斜線 textures\*.png 正確轉為正斜線 URL
+      manager.setURLModifier((url) => url.replace(/\\/g, '/'));
+      const loader = new MMDLoader(manager);
+
+      const mesh = await new Promise((resolve, reject) => {
+        loader.load(
+          './assets/models/kiara/Godless_Kiara.pmx',
+          (mmdMesh) => resolve(mmdMesh),
+          undefined,
+          (err) => reject(err)
+        );
+      });
+
+      // 關閉 74 萬面模型的昂貴即時陰影，確保 60 FPS 穩定運行
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
+
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (let i = 0; i < mats.length; i++) {
+        const mt = mats[i];
+        if (!mt) continue;
+        mt.side = THREE.DoubleSide;
+        if (mt.emissive) {
+          mt.emissive.setHex(0x280d1c);
+          mt.emissiveIntensity = 0.24;
+        }
+        mt.needsUpdate = true;
+      }
+
+      // 僅載入時計算一次包圍盒，縮放為 Meltryllis（1.9m）的 1.32 倍（約 2.51 單位高）
+      const box = new THREE.Box3().setFromObject(mesh);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const rawH = Math.max(0.1, size.y);
+      const targetH = 1.9 * 1.32;
+      const baseScale = targetH / rawH;
+      mesh.scale.setScalar(baseScale);
+      mesh.position.set(0, -box.min.y * baseScale, 0);
+
+      // 取得完整 MMD 骨架（含腰、上半身、上半身2、首、頭、雙肩、雙腕、雙肘、雙手腕、雙足）
+      const skel = mesh.skeleton;
+      const bones = {
+        waist:      findMmdBone(skel, ['腰', 'waist', '下半身']),
+        upperBody:  findMmdBone(skel, ['上半身', 'upper body']),
+        upperBody2: findMmdBone(skel, ['上半身2', 'upper body 2']),
+        neck:       findMmdBone(skel, ['首', 'neck']),
+        head:       findMmdBone(skel, ['頭', 'head']),
+        shoulderL:  findMmdBone(skel, ['左肩', 'shoulder L']),
+        armL:       findMmdBone(skel, ['左腕', 'arm L', 'left arm']),
+        elbowL:     findMmdBone(skel, ['左ひじ', 'elbow L', 'left elbow']),
+        wristL:     findMmdBone(skel, ['左手首', 'wrist L', 'left wrist']),
+        shoulderR:  findMmdBone(skel, ['右肩', 'shoulder R']),
+        armR:       findMmdBone(skel, ['右腕', 'arm R', 'right arm']),
+        elbowR:     findMmdBone(skel, ['右ひじ', 'elbow R', 'right elbow']),
+        wristR:     findMmdBone(skel, ['右手首', 'wrist R', 'right wrist']),
+        legL:       findMmdBone(skel, ['左足', 'legL', 'left leg']),
+        kneeL:      findMmdBone(skel, ['左ひざ', 'kneeL', 'left knee']),
+        legR:       findMmdBone(skel, ['右足', 'legR', 'right leg']),
+        kneeR:      findMmdBone(skel, ['右ひざ', 'kneeR', 'right knee'])
+      };
+      const restRot = {};
+      Object.keys(bones).forEach(k => {
+        if (bones[k]) {
+          restRot[k] = { x: bones[k].rotation.x, y: bones[k].rotation.y, z: bones[k].rotation.z };
+        }
+      });
+      bones._rest = restRot;
+
+      // 安全搜尋 PMX 臉部 Morph（張口吹氣 / 閉眼微笑；若模型未含對應 Morph 亦絕不報錯）
+      const dict = mesh.morphTargetDictionary || null;
+      const findMorphIdx = (names) => {
+        if (!dict) return -1;
+        for (let i = 0; i < names.length; i++) {
+          if (dict[names[i]] !== undefined) return dict[names[i]];
+        }
+        const dictKeys = Object.keys(dict);
+        for (let i = 0; i < names.length; i++) {
+          const hit = dictKeys.find(k => k.includes(names[i]));
+          if (hit !== undefined) return dict[hit];
+        }
+        return -1;
+      };
+      const morphs = {
+        mouthIdx: findMorphIdx(['あ', 'お', 'わ', '口開け', 'a', 'o', 'mouth_open']),
+        smileIdx: findMorphIdx(['笑い', 'まばたき', 'にこり', '微笑', 'smile', 'blink', 'wink'])
+      };
+
+      kiaraPmxCache.mesh = mesh;
+      kiaraPmxCache.bones = bones;
+      kiaraPmxCache.morphs = morphs;
+      kiaraPmxCache.baseScale = baseScale;
+      kiaraPmxCache.yOffset = -box.min.y * baseScale;
+      kiaraPmxCache.loaded = true;
+      kiaraPmxCache.loading = false;
+
+      // 執行背景著色器預編譯（Shader Warm-up），徹底消除召喚瞬間 GPU 停頓
+      warmUpMeshInScene(mesh);
+      console.log('[Kiara PMX] 已於背景完成 Godless_Kiara.pmx 預載快取與著色器預編譯');
+      return kiaraPmxCache;
+    } catch (err) {
+      kiaraPmxCache.loading = false;
+      kiaraPmxCache.failed = true;
+      kiaraPmxCache.promise = null;
+      console.error(
+        '[Kiara PMX] 載入 assets/models/kiara/Godless_Kiara.pmx 失敗（請確認本機 HTTP 伺服器與貼圖路徑）：',
+        err
+      );
+      return null;
+    }
+  })();
+
+  return kiaraPmxCache.promise;
+}
+
+function attachCachedKiaraPMX(kiaraBoss) {
+  if (!kiaraPmxCache.loaded || !kiaraPmxCache.mesh || !kiaraBoss || !kiaraBoss.modelHolder) return false;
+  if (!kiaraBoss.kiaraRoot || !kiaraBoss.kiaraRoot.parent) return false;
+  const mesh = kiaraPmxCache.mesh;
+  if (mesh.parent) mesh.parent.remove(mesh);
+  mesh.visible = true;
+  kiaraBoss.modelHolder.add(mesh);
+  kiaraBoss.modelReady = true;
+  // 立刻寫入自然待機骨架姿勢，避免首幀出現僵硬 A-Pose
+  lerpKiaraBonePose(getKiaraIdlePose(0, kiaraBoss.phase === 'PHASE_2_GIANT'), 1.0);
+  return true;
+}
+
+// 強化版輔助魔神柱：正規螺旋魔神柱紋理 ＋ 多層節點環裝甲與尖刺 ＋ 頂部旋轉眼球核心 ＋ 底座紫紅召喚陣
+function spawnKiaraAuxPillar(parentKiara, x, z, sideIndex) {
+  const A = KIARA_ASSETS;
+  const baseY = getGroundHeightAt(x, z);
+  const grp = new THREE.Group();
+  grp.position.set(x, baseY, z);
+
+  // 1. 螺旋稜柱主體（沿用正規魔神柱高精細紋理，支援受擊瞬閃）
+  const shaftMat = new THREE.MeshStandardMaterial({
+    map: A.auxPillarTex,
+    color: 0xffe4f2,
+    emissive: 0x5c0f3c,
+    emissiveIntensity: 0.36,
+    metalness: 0.25,
+    roughness: 0.45
+  });
+  const bodyMesh = new THREE.Mesh(A.auxBodyGeo, shaftMat);
+  grp.add(bodyMesh);
+
+  // 2. 多層節點環裝甲與發光金紅稜刺
+  const bands = [];
+  for (let i = 0; i < 3; i++) {
+    const ringPivot = new THREE.Group();
+    const yPos = 1.05 + i * 1.25;
+    const sc = 1.08 - i * 0.18;
+    ringPivot.position.y = yPos;
+    ringPivot.scale.setScalar(sc);
+
+    const armorRing = new THREE.Mesh(A.auxArmorRingGeo, A.auxArmorMat);
+    armorRing.rotation.x = Math.PI / 2;
+    const trimRing = new THREE.Mesh(A.auxTrimRingGeo, A.pillarRuneMat);
+    trimRing.rotation.x = Math.PI / 2;
+    ringPivot.add(armorRing, trimRing);
+
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2 + i * 0.4;
+      const sp = new THREE.Mesh(A.auxSpikeGeo, A.auxSpikeMat);
+      sp.position.set(Math.cos(ang) * 0.86, 0, Math.sin(ang) * 0.86);
+      sp.rotation.z = -Math.PI * 0.38;
+      sp.rotation.y = -ang;
+      ringPivot.add(sp);
+    }
+    grp.add(ringPivot);
+    bands.push(ringPivot);
+  }
+
+  // 3. 頂部旋轉紫紅發光核心／魔神柱眼球
+  const eyeCrown = new THREE.Group();
+  eyeCrown.position.y = 5.38;
+  const eyeMat = new THREE.MeshBasicMaterial({ map: A.auxEyeTex });
+  const eyeSphere = new THREE.Mesh(A.auxEyeGeo, eyeMat);
+  const coreHaloA = new THREE.Mesh(A.auxCoreHaloGeo, A.pillarRuneMat);
+  const coreHaloB = new THREE.Mesh(A.auxCoreHaloGeo, A.haloGoldMat);
+  coreHaloB.rotation.x = Math.PI / 2;
+  coreHaloB.scale.setScalar(0.84);
+  eyeCrown.add(eyeSphere, coreHaloA, coreHaloB);
+  grp.add(eyeCrown);
+
+  // 4. 底部紫紅電子召喚魔法陣
+  const baseRune = new THREE.Mesh(A.auxBaseRuneGeo, A.auxBaseRuneMat);
+  baseRune.rotation.x = -Math.PI / 2;
+  baseRune.position.y = 0.06;
+  grp.add(baseRune);
+
+  grp.traverse(o => { o.castShadow = false; o.receiveShadow = false; });
+  scene.add(grp);
+
+  const diff = getDifficultyConfig();
+  const hpScale = 1 + (floorState.floor - 1) * 0.35;
+  const pMaxHp = Math.round(520 * hpScale * diff.hpMult);
+
+  const pillarObj = {
+    kind: 'kiaraPillar',
+    displayName: `輔助魔神柱 #${sideIndex + 1} (擊破破防)`,
+    group: grp,
+    shaftMat,
+    bands,
+    eyeCrown,
+    eyeSphere,
+    coreHaloA,
+    coreHaloB,
+    baseRune,
+    parentKiara,
+    isBoss: false,
+    isMidBoss: false,
+    hp: pMaxHp,
+    maxHp: pMaxHp,
+    hitFlash: 0,
+    dyingTimer: 0,
+    knockback: new THREE.Vector3(),
+    lightningTimer: 2.2 + sideIndex * 1.2,
+    onHit() {
+      this.hitFlash = 0.14;
+      this.knockback.set(0, 0, 0);
+    }
+  };
+  enemies.push(pillarObj);
+  spawnShockwave(new THREE.Vector3(x, baseY + 0.1, z), 0xff2a85, 5.8, 0.52);
+  spawnShockwave(new THREE.Vector3(x, baseY + 0.14, z), 0xfde047, 4.2, 0.42);
+  return pillarObj;
+}
+
+export function spawnKiaraBoss(x, z, playerPos = null, opts = {}) {
+  // 清除場上既有殺生院與其輔助魔神柱，確保唯一性
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    if (e.kind === 'kiaraBoss' || e.kind === 'kiaraPillar') {
+      scene.remove(e.group);
+      enemies.splice(i, 1);
+    }
+  }
+
+  const A = KIARA_ASSETS;
+  const baseY = getGroundHeightAt(x, z);
+  const diff = getDifficultyConfig();
+  const hpScale = 1 + (floorState.floor - 1) * 0.35;
+  // 血量全面上調（~1.7x），SE.RA.PH 最高難度額外啟用 FGO 多血條 Break Gauge（P1×2 + P2×2 = 4 條）
+  const useBreakGauge = diff.id === 'seraph';
+  const p1BarHp = Math.round((useBreakGauge ? 3600 : 6500) * hpScale * diff.hpMult);
+  const p2BarHp = Math.round((useBreakGauge ? 3800 : 6500) * hpScale * diff.hpMult);
+  const maxHp = p1BarHp;
+
+  // 一模多用根群組 kiaraRoot（PHASE_1_HUMAN 1.0x <-> PHASE_2_GIANT 38.0x 僅露出胸部以上）
+  const kiaraRoot = new THREE.Group();
+  kiaraRoot.position.set(x, baseY + 0.55, z);
+  if (playerPos) {
+    kiaraRoot.rotation.y = Math.atan2(playerPos.x - x, playerPos.z - z);
+  }
+
+  const modelHolder = new THREE.Group();
+  // Phase 1 本體抬升至 0.78 單位，腳尖與水平朝上純白雙掌表面 (~0.53) 保留優雅的懸浮間隙
+  modelHolder.position.y = 0.78;
+  kiaraRoot.add(modelHolder);
+
+  // Phase 1 專屬：左右對稱鏡像「純白發光＋亮黑尖銳指甲」雙手捧持（取代舊款背後雙色圓環）
+  const cradlingHands = createKiaraCradlingHandsPair();
+  kiaraRoot.add(cradlingHands.group);
+
+  // 金色蓮花光柱登場過場特效（移除簡陋備援剪影，改以金色蓮花光柱承接預載快取顯現）
+  const entranceGroup = new THREE.Group();
+  const entOuterMat = A.entranceOuterMat.clone();
+  const entInnerMat = A.entranceInnerMat.clone();
+  const entOuterBeam = new THREE.Mesh(A.entranceOuterGeo, entOuterMat);
+  entOuterBeam.position.y = 7.0;
+  const entInnerBeam = new THREE.Mesh(A.entranceInnerGeo, entInnerMat);
+  entInnerBeam.position.y = 7.0;
+  const entRingA = new THREE.Mesh(A.entranceRingGeo, A.haloGoldMat);
+  entRingA.rotation.x = Math.PI / 2;
+  entRingA.position.y = 0.25;
+  const entRingB = new THREE.Mesh(A.entranceRingGeo, A.haloMagMat);
+  entRingB.rotation.x = Math.PI / 2;
+  entRingB.position.y = 1.65;
+  entRingB.scale.setScalar(0.76);
+  entranceGroup.add(entOuterBeam, entInnerBeam, entRingA, entRingB);
+  kiaraRoot.add(entranceGroup);
+
+  // 背後金紫光輪（Phase 1 停用改由純白雙手捧持取代，僅於 Phase 2 巨型菩薩狀態背後顯現）
+  const haloGroup = new THREE.Group();
+  haloGroup.position.set(0, 2.02, -0.44);
+  haloGroup.visible = false;
+  const haloOuter = new THREE.Mesh(A.haloOuterGeo, A.haloGoldMat);
+  const haloInner = new THREE.Mesh(A.haloInnerGeo, A.haloMagMat);
+  haloGroup.add(haloOuter, haloInner);
+  kiaraRoot.add(haloGroup);
+
+  // 五停心觀專屬：青金／淡白蓮花護盾光環（僅於 SE.RA.PH 難度施放防禦強化期間顯示）
+  const defShieldHalo = new THREE.Group();
+  defShieldHalo.position.set(0, 1.88, 0.12);
+  defShieldHalo.visible = false;
+  const defRingOuter = new THREE.Mesh(A.haloOuterGeo, A.goteiCyanMat);
+  defRingOuter.scale.setScalar(1.06);
+  const defRingInner = new THREE.Mesh(A.haloInnerGeo, A.goteiWhiteMat);
+  defRingInner.scale.setScalar(1.12);
+  defShieldHalo.add(defRingOuter, defRingInner);
+  kiaraRoot.add(defShieldHalo);
+
+  // 推掌蓄力掌心紫金光球（對齊 Phase 1 抬升後之雙掌高度，共用幾何與材質）
+  const palmGlowL = new THREE.Mesh(A.palmGlowGeo, A.palmGlowMat);
+  palmGlowL.position.set(-0.55, 2.22, 0.48);
+  palmGlowL.visible = false;
+  const palmGlowR = new THREE.Mesh(A.palmGlowGeo, A.palmGlowMat);
+  palmGlowR.position.set(0.55, 2.22, 0.48);
+  palmGlowR.visible = false;
+  kiaraRoot.add(palmGlowL, palmGlowR);
+
+  // 身側 5 顆預載浮空蓄力能量球（ATK_ENERGY_ORBS 零配置重用）
+  const chargeOrbs = [];
+  for (let i = 0; i < 5; i++) {
+    const orbGrp = new THREE.Group();
+    orbGrp.visible = false;
+    const core = new THREE.Mesh(A.chargeOrbGeo, A.chargeOrbMat);
+    const ring = new THREE.Mesh(A.chargeRingGeo, A.chargeRingMat);
+    orbGrp.add(core, ring);
+    kiaraRoot.add(orbGrp);
+    chargeOrbs.push({ group: orbGrp, ring, launched: false });
+  }
+
+  kiaraRoot.traverse(o => { o.castShadow = false; o.receiveShadow = false; });
+  scene.add(kiaraRoot);
+
+  const kiaraBoss = {
+    kind: 'kiaraBoss',
+    displayName: '魔性菩薩・殺生院祈荒',
+    group: kiaraRoot,
+    kiaraRoot,
+    modelHolder,
+    cradlingHands,
+    modelReady: false,
+    cutsceneFreezeTimer: opts.skipCutscene ? 0 : 4.25,
+    entranceGroup,
+    entOuterMat,
+    entInnerMat,
+    entRingA,
+    entRingB,
+    entranceTimer: 1.05,
+    entranceDur: 1.05,
+    haloGroup,
+    haloOuter,
+    haloInner,
+    defShieldHalo,
+    defRingOuter,
+    defRingInner,
+    palmGlowL,
+    palmGlowR,
+    chargeOrbs,
+    baseY,
+    isBoss: true,
+    isMidBoss: false,
+    hp: maxHp,
+    maxHp,
+    p1BarHp,
+    p2BarHp,
+    useBreakGauge,
+    barStage: 0, // SE.RA.PH 多血條進度：0=P1條1, 1=P1條2, 2=P2條1, 3=P2最終條
+    breakInvulnTimer: 0,
+    np70ThresholdHp: Math.round(p1BarHp * 0.70),
+    npHpLocked: false,
+    pendingForcedNp: false,
+    hitFlash: 0,
+    dyingTimer: 0,
+    knockback: new THREE.Vector3(),
+    // 兩階段控制狀態（Phase 2：38 倍超巨型、置中於手掌正後方並下沉對齊，僅顯現胸部以上、巨角與微笑臉龐）
+    phase: 'PHASE_1_HUMAN', // 'PHASE_1_HUMAN' | 'PHASE_2_GIANT'
+    phase2TransitionTimer: 0,
+    phase2TransitionDur: 1.55,
+    phase2StartPos: new THREE.Vector3(x, baseY + 0.55, z),
+    phase2TargetPos: new THREE.Vector3(palmArenaState.centerX, palmArenaState.floorY - 62.5, palmArenaState.centerZ - 32.0),
+    phase2StartScale: 1.0,
+    phase2TargetScale: 38.0,
+    // 動作狀態機：IDLE | MOVE | HIT | STAGGER | ATK_PALM_WAVE | ATK_ENERGY_ORBS | ATK_SUMMON_PILLAR | ATK_NP_HEAVENS_HOLE | P2_SIGIL | P2_BEAM | P2_BREATH | P2_GOTEISHINKAN
+    bossState: 'IDLE',
+    stateTimer: 0,
+    attackCooldown: 1.8 * diff.cdMult,
+    pillarCooldown: 3.5 * diff.cdMult,
+    staggerTimer: 0,
+    defBuffTimer: 0,
+    goteiCooldown: 0,
+    npUsedOnce: false,
+    npCooldown: 0,
+    npHitStepsDone: 0,
+    npRiftResolved: false,
+    npPullDur: 2.8,
+    castDone: false,
+    orbTotal: 4,
+    orbLaunchedCount: 0,
+    orbLaunchTimer: 0,
+    p2CycleIdx: 0,
+    auxPillars: [],
+
+    // 二階段寬幅受擊判定對齊：回傳沿著手掌平台靠向殺生院前緣的最近受擊點（普攻／技能／寶具皆穩定命中）
+    getHitPoint(refPos, outVec) {
+      if (this.phase === 'PHASE_2_GIANT' && palmArenaState.active) {
+        const cx = palmArenaState.centerX;
+        const cz = palmArenaState.centerZ;
+        const rx = refPos ? Math.max(cx - 6.6, Math.min(cx + 6.6, refPos.x)) : cx;
+        const rz = refPos ? Math.max(cz - 6.6, Math.min(cz - 2.8, refPos.z)) : (cz - 5.0);
+        outVec.set(rx, palmArenaState.floorY, rz);
+        return outVec;
+      }
+      outVec.copy(this.kiaraRoot.position);
+      return outVec;
+    },
+
+    // 第二階段切換函式：強制切換至「真實女性手掌戰鬥平台」＋ 38 倍巨型上半身（僅顯示胸部以上）正對掌心
+    enterPhase2Giant(refPlayerPos = null, onShake = null) {
+      if (this.phase === 'PHASE_2_GIANT') return;
+      this.phase = 'PHASE_2_GIANT';
+      this.phase2TransitionTimer = 0.001;
+      this.entranceTimer = 0;
+      this.cutsceneFreezeTimer = 0;
+      stopKiaraNpWhiteArms();
+      stopKiaraGroundRift();
+      if (typeof window.__onKiaraPhase1NPEnd === 'function') window.__onKiaraPhase1NPEnd();
+      // 進入 Phase 2 巨型化時重置 modelHolder 偏移，維持精準胸部以上海平面構圖
+      if (this.modelHolder) this.modelHolder.position.y = 0;
+      if (this.entranceGroup) this.entranceGroup.visible = false;
+      if (this.cradlingHands && this.cradlingHands.group) this.cradlingHands.group.visible = false;
+      if (this.haloGroup) this.haloGroup.visible = true;
+
+      // 1. 啟動金色之海真實女性手掌平台並切換暖金色光影氛圍
+      const arena = activateKiaraPalmArena(true);
+      this.baseY = arena.floorY;
+
+      // 清除第一階段殘留之舊場地輔助魔神柱與彈幕
+      for (let k = enemies.length - 1; k >= 0; k--) {
+        if (enemies[k].kind === 'kiaraPillar') {
+          scene.remove(enemies[k].group);
+          enemies.splice(k, 1);
+        }
+      }
+      clearBlackHoles();
+
+      // 2. 還原 FGO 魔性菩薩掌上決戰壓迫比例：縮小手掌並將殺生院放大至 38 倍，胸部以下沒入雲海，僅顯示胸部以上、巨角、頭紗與微笑臉龐
+      this.phase2StartScale = 16.0;
+      this.phase2TargetScale = 38.0;
+      this.phase2StartPos.set(arena.centerX, arena.floorY - 82.0, arena.centerZ - 35.0);
+      this.phase2TargetPos.set(arena.centerX, arena.floorY - 62.5, arena.centerZ - 32.0);
+      this.kiaraRoot.position.copy(this.phase2StartPos);
+      this.kiaraRoot.scale.setScalar(this.phase2StartScale);
+      this.kiaraRoot.rotation.set(0, 0, 0); // 正面 (+Z) 置中俯視手掌平台
+
+      const p2Diff = getDifficultyConfig();
+      this.bossState = 'IDLE';
+      this.stateTimer = 0;
+      this.attackCooldown = (p2Diff && p2Diff.id === 'seraph') ? 1.75 : 2.3;
+      this.npHpLocked = false;
+      this.pendingForcedNp = false;
+      this.breakInvulnTimer = 0.9;
+      if (this.useBreakGauge) {
+        this.barStage = 2;
+        this.maxHp = this.p2BarHp;
+        this.hp = this.p2BarHp;
+      }
+      this.palmGlowL.visible = false;
+      this.palmGlowR.visible = false;
+      this.chargeOrbs.forEach(o => { o.group.visible = false; });
+
+      // 3. 通知 main.js 將玩家強制傳送至手掌平台中央並正面仰望巨型殺生院
+      if (typeof window.__onEnterKiaraPalmArena === 'function') {
+        window.__onEnterKiaraPalmArena(arena);
+      }
+
+      SoundFX.playBeamLaser();
+      if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('phase2');
+      if (onShake) onShake(0.62);
+      spawnShockwave(new THREE.Vector3(arena.centerX, arena.floorY + 0.1, arena.centerZ), 0xfde047, 15.0, 0.85);
+      spawnShockwave(new THREE.Vector3(arena.centerX, arena.floorY + 0.2, arena.centerZ - 5.0), 0xff4fa3, 12.0, 0.72);
+      showBanner('魔性菩薩・天上天下唯我獨尊', 'PHASE 2 // 掌上決戰！靠向掌心粉金光帶可直擊本體', 3600, true);
+      updateBossHUD(this);
+    },
+
+    onPillarDestroyed(onShake = null) {
+      if (this.hp <= 0 || this.dyingTimer > 0 || this.npHpLocked || this.breakInvulnTimer > 0) return;
+      const breakDmg = Math.round(this.maxHp * 0.08);
+      let nextHp = Math.max(1, this.hp - breakDmg);
+      // 70% 鎖血保護：未開過寶具前破柱傷害也不會跳過 70% 強制寶具
+      if (this.phase === 'PHASE_1_HUMAN' && !this.npUsedOnce && nextHp <= this.np70ThresholdHp) {
+        nextHp = this.np70ThresholdHp;
+        this.npHpLocked = true;
+        this.pendingForcedNp = true;
+      }
+      this.hp = nextHp;
+      this.staggerTimer = this.npHpLocked ? 0 : 3.2;
+      if (!this.npHpLocked) {
+        this.bossState = 'STAGGER';
+        this.stateTimer = 0;
+      }
+      this.palmGlowL.visible = false;
+      this.palmGlowR.visible = false;
+      this.chargeOrbs.forEach(o => { o.group.visible = false; });
+      SoundFX.playSkillChime(660, 1320);
+      if (onShake) onShake(0.32);
+      _krTmpPos.set(this.kiaraRoot.position.x, this.kiaraRoot.position.y + 1.8 * this.kiaraRoot.scale.x, this.kiaraRoot.position.z);
+      spawnDamageNumber(_krTmpPos, `-${breakDmg} 破防!`, '#fde047', true);
+      spawnShockwave(this.kiaraRoot.position, 0xfde047, 8.5, 0.55);
+      showBanner('輔助魔神柱破壞！', this.npHpLocked ? '觸發 70% 鎖血結界 // 殺生院即將強制解放寶具！' : '魔性菩薩破防硬直（3.2 秒內承受傷害 150%）', 2200, false);
+      updateBossHUD(this);
+    },
+
+    // SE.RA.PH 難度多血條 Break 結算（回傳 true 代表血條碎裂並補滿下一條血繼續戰鬥；false 代表正式擊破）
+    handleZeroHp(playerPos = null, onShake = null) {
+      if (!this.useBreakGauge) return false;
+
+      const pushPlayerAway = (originPos) => {
+        if (!playerPos) return;
+        const dx = playerPos.x - originPos.x;
+        const dz = playerPos.z - originPos.z;
+        const d = Math.hypot(dx, dz);
+        const dirX = d > 0.05 ? dx / d : 0;
+        const dirZ = d > 0.05 ? dz / d : 1;
+        moveEntitySafely(playerPos, dirX * 4.5, dirZ * 4.5, 0.7);
+      };
+
+      if (this.barStage === 0) {
+        // Phase 1 第 1 條血擊破 -> BREAK! 切入紫紅第 2 條滿血
+        this.barStage = 1;
+        this.maxHp = this.p1BarHp;
+        this.hp = this.p1BarHp;
+        this.breakInvulnTimer = 0.95;
+        this.staggerTimer = 0;
+        this.npHpLocked = false;
+        this.bossState = 'IDLE';
+        this.stateTimer = 0;
+        this.attackCooldown = 1.6;
+        SoundFX.playHit(true);
+        SoundFX.playSkillChime(880, 1760);
+        SoundFX.playBeamLaser();
+        if (onShake) onShake(0.58);
+        playBossBreakStampFX('BREAK!');
+        spawnShockwave(this.kiaraRoot.position, 0xff2a6d, 11.5, 0.65);
+        spawnShockwave(this.kiaraRoot.position, 0xfde047, 8.5, 0.50);
+        spawnSparks(this.kiaraRoot.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 26, 0xfde047, 10, 8);
+        pushPlayerAway(this.kiaraRoot.position);
+        showBanner('BREAK!! // PHASE 1 第二血條解放', '魔性菩薩靈基脈動強化！擊破本血條將迎來巨型化轉場', 2600, true);
+        updateBossHUD(this);
+        return true;
+      }
+
+      if (this.barStage === 1) {
+        // Phase 1 第 2 條血擊破 -> PHASE BREAK! 立即轉入 Phase 2 巨型化手掌決戰（滿血條 3）
+        SoundFX.playHit(true);
+        SoundFX.playSkillChime(988, 1976);
+        playBossBreakStampFX('PHASE BREAK!');
+        this.enterPhase2Giant(playerPos, onShake);
+        return true;
+      }
+
+      if (this.barStage === 2) {
+        // Phase 2 第 1 條血擊破 -> FINAL BREAK! 切入最終紅金滿血條 4
+        this.barStage = 3;
+        this.maxHp = this.p2BarHp;
+        this.hp = this.p2BarHp;
+        this.breakInvulnTimer = 0.95;
+        this.staggerTimer = 0;
+        this.bossState = 'IDLE';
+        this.stateTimer = 0;
+        this.attackCooldown = 1.8;
+        SoundFX.playHit(true);
+        SoundFX.playSkillChime(1046, 2093);
+        SoundFX.playBeamLaser();
+        if (onShake) onShake(0.62);
+        playBossBreakStampFX('FINAL BREAK!');
+        const palmCenter = new THREE.Vector3(palmArenaState.centerX, palmArenaState.floorY + 0.2, palmArenaState.centerZ - 2.0);
+        spawnShockwave(palmCenter, 0xfde047, 13.5, 0.72);
+        spawnShockwave(palmCenter, 0xff2a6d, 10.0, 0.56);
+        spawnSparks(palmCenter.clone().add(new THREE.Vector3(0, 1.4, 0)), 30, 0xfde047, 11, 9);
+        pushPlayerAway(palmCenter);
+        showBanner('FINAL BREAK!! // 最終血條解放', '魔性菩薩迎來最後抗衡！徹底斬斷金色之海的執念！', 2800, true);
+        updateBossHUD(this);
+        return true;
+      }
+
+      // barStage >= 3：第 4 條最終血條耗盡 -> 正式通關！
+      return false;
+    },
+
+    onHit(pushVec) {
+      if (this.hp <= 0 || this.dyingTimer > 0) return;
+      this.hitFlash = 0.12;
+      this.knockback.set(0, 0, 0);
+      if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('hit');
+      if (this.bossState === 'IDLE' || this.bossState === 'MOVE') {
+        this.bossState = 'HIT';
+        this.stateTimer = 0;
+      }
+      // 一般／休閒難度（單血條）：寶具結束且解鎖後，血量低於 50% 自動觸發 Phase 2 巨型化
+      if (
+        !this.useBreakGauge && this.phase === 'PHASE_1_HUMAN' &&
+        this.npUsedOnce && !this.npHpLocked && this.bossState !== 'ATK_NP_HEAVENS_HOLE' &&
+        this.hp <= this.maxHp * 0.50 && this.hp > 0
+      ) {
+        this.enterPhase2Giant(null, null);
+      }
+      updateBossHUD(this);
+    }
+  };
+
+  // 直接從預載快取掛載 PMX；若尚未完成背景下載則以金色蓮花光柱優雅等待，絕不顯示簡陋剪影
+  if (kiaraPmxCache.loaded && kiaraPmxCache.mesh) {
+    attachCachedKiaraPMX(kiaraBoss);
+  } else {
+    preloadKiaraAssets().then((cache) => {
+      if (cache && cache.loaded && cache.mesh) {
+        attachCachedKiaraPMX(kiaraBoss);
+        kiaraBoss.entranceTimer = 0.72;
+        kiaraBoss.entranceDur = 0.72;
+        spawnShockwave(kiaraBoss.kiaraRoot.position, 0xfde047, 10.5, 0.65);
+      } else if (kiaraBoss.kiaraRoot && kiaraBoss.kiaraRoot.parent) {
+        showBanner('殺生院模型載入失敗', '請檢查本機伺服器與 assets/models/kiara/Godless_Kiara.pmx（詳見 Console）', 4200, true);
+      }
+    });
+  }
+
+  enemies.push(kiaraBoss);
+  document.getElementById('boss-hud').style.display = 'block';
+  updateBossHUD(kiaraBoss);
+  setBossMusicMode(true);
+  if (typeof window.__onKiaraEntranceCutscene === 'function') {
+    window.__onKiaraEntranceCutscene(kiaraBoss, !!opts.skipCutscene);
+  }
+  spawnShockwave(new THREE.Vector3(x, baseY + 0.1, z), 0xfde047, 10.5, 0.72);
+  spawnShockwave(new THREE.Vector3(x, baseY + 0.16, z), 0xff4fa3, 8.2, 0.62);
+  if (opts.skipCutscene) {
+    showBanner('最終決戰：殺生院祈荒降臨', 'BEAST III/R // 魔性菩薩顯現', 2600, true);
+  }
+  return kiaraBoss;
+}
+
+export function triggerActiveKiaraPhase2(playerPos, onShake) {
+  let kiara = null;
+  for (let i = 0; i < enemies.length; i++) {
+    if (enemies[i].kind === 'kiaraBoss' && enemies[i].hp > 0) {
+      kiara = enemies[i];
+      break;
+    }
+  }
+  if (!kiara) {
+    const spot = findClearSpotInPlatform(playerPos, 9, 14);
+    kiara = spawnKiaraBoss(spot.x, spot.z, playerPos, { skipCutscene: true });
+  }
+  kiara.enterPhase2Giant(playerPos, onShake);
+  return kiara;
+}
+
+// 觸發 Phase 1 殺生院寶具「快楽天・胎蔵曼荼羅（Heaven's Hole）」（Stage 1.5 黑洞引力逃生判定 -> 完整 Stage 2~4 宇宙過場）
+function startKiaraNpSequence(kiara, playerPos, onShake) {
+  kiara.cutsceneFreezeTimer = 0;
+  kiara.bossState = 'ATK_NP_HEAVENS_HOLE';
+  kiara.stateTimer = 0;
+  kiara.npHitStepsDone = 0;
+  kiara.npRiftResolved = false;
+  kiara.npPullDur = 2.8;
+  kiara.npUsedOnce = true;
+  kiara.npCooldown = 35.0;
+  kiara.palmGlowL.visible = false;
+  kiara.palmGlowR.visible = false;
+  kiara.chargeOrbs.forEach(o => { o.group.visible = false; });
+
+  // 在殺生院與玩家之間劃開大型地面黑洞空間裂縫（偏向玩家身旁約 1.8 單位，確保有緊張拉扯感與逃脫空間）
+  const kPos = kiara.kiaraRoot.position;
+  let rx = playerPos ? (kPos.x * 0.32 + playerPos.x * 0.68) : kPos.x;
+  let rz = playerPos ? (kPos.z * 0.32 + playerPos.z * 0.68) : (kPos.z + 3.5);
+  const gx = Math.floor((rx + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
+  const gz = Math.floor((rz + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
+  if (!isCellWalkable(gx, gz) && playerPos) {
+    rx = playerPos.x;
+    rz = playerPos.z;
+  }
+  const riftYaw = playerPos ? Math.atan2(playerPos.x - kPos.x, playerPos.z - kPos.z) + Math.PI / 2 : 0;
+  _krTmpPos.set(rx, getGroundHeightAt(rx, rz), rz);
+
+  spawnKiaraNpWhiteArms(kPos);
+  spawnKiaraGroundRift(_krTmpPos, riftYaw, 4.8, kiara.npPullDur);
+  if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('np');
+  if (typeof window.__onKiaraPhase1NPPullStart === 'function') {
+    window.__onKiaraPhase1NPPullStart(kiara, _krTmpPos, 4.8, kiara.npPullDur);
+  }
+  if (onShake) onShake(0.26);
+}
+
+export function triggerKiaraPhase1NP(playerPos, onShake = null) {
+  let kiara = null;
+  for (let i = 0; i < enemies.length; i++) {
+    if (enemies[i].kind === 'kiaraBoss' && enemies[i].hp > 0) {
+      kiara = enemies[i];
+      break;
+    }
+  }
+  if (!kiara || kiara.phase === 'PHASE_2_GIANT') {
+    if (palmArenaState.active) activateKiaraPalmArena(false);
+    const spot = findClearSpotInPlatform(playerPos, 7, 11);
+    kiara = spawnKiaraBoss(spot.x, spot.z, playerPos, { skipCutscene: true });
+  }
+  startKiaraNpSequence(kiara, playerPos, onShake);
+  return kiara;
+}
+
+// 平滑插值驅動殺生院 MMD 主骨架（含腰、胸、肩、肘、腕多層次關節連動，擺脫僵硬感）
+function lerpKiaraBonePose(poseOffsets, alpha) {
+  const b = kiaraPmxCache.bones;
+  if (!b || !b._rest) return;
+  const a = Math.min(1, alpha);
+  const rest = b._rest;
+  const keys = [
+    'waist', 'upperBody', 'upperBody2', 'neck', 'head',
+    'shoulderL', 'armL', 'elbowL', 'wristL',
+    'shoulderR', 'armR', 'elbowR', 'wristR',
+    'legL', 'kneeL', 'legR', 'kneeR'
+  ];
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const bone = b[k];
+    const r = rest[k];
+    if (!bone || !r) continue;
+    const off = poseOffsets[k];
+    const tx = r.x + (off ? (off.x || 0) : 0);
+    const ty = r.y + (off ? (off.y || 0) : 0);
+    const tz = r.z + (off ? (off.z || 0) : 0);
+    bone.rotation.x += (tx - bone.rotation.x) * a;
+    bone.rotation.y += (ty - bone.rotation.y) * a;
+    bone.rotation.z += (tz - bone.rotation.z) * a;
+  }
+}
+
+function lerpKiaraFaceMorph(mouthTarget = 0, smileTarget = 0, alpha = 0.15) {
+  const mesh = kiaraPmxCache.mesh;
+  const m = kiaraPmxCache.morphs;
+  if (!mesh || !mesh.morphTargetInfluences || !m) return;
+  const inf = mesh.morphTargetInfluences;
+  const a = Math.min(1, alpha);
+  if (m.mouthIdx >= 0 && m.mouthIdx < inf.length) {
+    inf[m.mouthIdx] += (mouthTarget - inf[m.mouthIdx]) * a;
+  }
+  if (m.smileIdx >= 0 && m.smileIdx < inf.length) {
+    inf[m.smileIdx] += (smileTarget - inf[m.smileIdx]) * a;
+  }
+}
+
+// Phase 2 通用俯身施法／吹氣動作（可複用於「傲慢的吐息」「轉華的微笑」「獸的權能」「五停心觀」）
+function playKiaraBreathPose(mode = 'breath', elapsedTime = 0, alpha = 0.14) {
+  const sway = Math.sin(elapsedTime * 2.2) * 0.03;
+  if (mode === 'breath') {
+    // 俯身前傾約 14°~17° 俯視掌心 ＋ 微張口吹氣 Morph
+    lerpKiaraBonePose({
+      waist:      { x: 0.08, y: sway * 0.5 },
+      upperBody:  { x: 0.24, y: 0, z: sway * 0.4 },
+      upperBody2: { x: 0.14, y: 0 },
+      neck:       { x: 0.22, y: 0 },
+      head:       { x: 0.36, y: sway },
+      shoulderL:  { x: 0.10, z: -0.06 },
+      armL:       { x: 0.12, y: -0.36, z: -0.36 },
+      elbowL:     { y: -0.52 },
+      shoulderR:  { x: 0.10, z: 0.06 },
+      armR:       { x: 0.12, y: 0.36, z: 0.36 },
+      elbowR:     { y: 0.52 }
+    }, alpha);
+    lerpKiaraFaceMorph(0.68, 0.22, alpha);
+    return;
+  }
+  if (mode === 'smile') {
+    // 柔和前傾約 11°~13° 閉眼微笑姿態（轉華的微笑／五停心觀）
+    lerpKiaraBonePose({
+      waist:      { x: 0.05, y: sway * 0.4 },
+      upperBody:  { x: 0.16, y: 0, z: sway * 0.3 },
+      upperBody2: { x: 0.10, y: 0 },
+      neck:       { x: 0.18, y: 0 },
+      head:       { x: 0.30, y: sway * 1.1, z: 0.05 },
+      shoulderL:  { z: -0.08 },
+      armL:       { x: 0.08, y: -0.78, z: 0.16 },
+      elbowL:     { y: -0.62 },
+      shoulderR:  { z: 0.08 },
+      armR:       { x: 0.08, y: 0.78, z: -0.16 },
+      elbowR:     { y: 0.62 }
+    }, alpha);
+    lerpKiaraFaceMorph(0.06, 0.85, alpha);
+    return;
+  }
+  lerpKiaraFaceMorph(0.0, 0.18, alpha);
+}
+
+function getKiaraIdlePose(elapsedTime, isGiant = false) {
+  const br = Math.sin(elapsedTime * 1.9);
+  const brChest = Math.sin(elapsedTime * 1.9 - 0.45);
+  const brHead = Math.sin(elapsedTime * 1.9 - 0.85);
+  const sway = Math.sin(elapsedTime * 0.88);
+  const swayLag = Math.sin(elapsedTime * 0.88 - 0.4);
+  return {
+    // 腰部與胸腔分層呼吸起伏與柔和扭轉
+    waist:      { x: br * 0.025, y: sway * 0.055, z: sway * 0.024 },
+    upperBody:  { x: br * 0.052, y: swayLag * 0.042, z: -sway * 0.022 },
+    upperBody2: { x: brChest * 0.058, y: 0, z: swayLag * 0.018 },
+    neck:       { x: (isGiant ? 0.16 : -0.02) + brHead * 0.032, y: -sway * 0.03, z: sway * 0.02 },
+    head:       { x: (isGiant ? 0.28 : 0.04) + brHead * 0.038, y: Math.sin(elapsedTime * 0.72) * 0.075, z: -sway * 0.032 },
+    // 肩部隨呼吸微微起伏旋轉 ＋ 雙臂優雅微張 ＋ 手肘自然微彎
+    shoulderL:  { x: brChest * 0.042, y: -0.05 + sway * 0.03, z: -0.10 - br * 0.04 },
+    armL:       { x: 0.08 + brChest * 0.03, y: -0.18, z: -0.48 + br * 0.055 },
+    elbowL:     { x: 0.06, y: -0.46 - brChest * 0.065, z: -0.10 },
+    wristL:     { x: 0.10, y: 0.04, z: 0.15 + brHead * 0.04 },
+    shoulderR:  { x: brChest * 0.042, y: 0.05 + sway * 0.03, z: 0.10 + br * 0.04 },
+    armR:       { x: 0.08 + brChest * 0.03, y: 0.18, z: 0.48 - br * 0.055 },
+    elbowR:     { x: 0.06, y: 0.46 + brChest * 0.065, z: 0.10 },
+    wristR:     { x: 0.10, y: -0.04, z: -0.15 - brHead * 0.04 },
+    // 優雅浮空雙腿
+    legL:       { x: -0.14 + br * 0.04, y: 0, z: -0.04 },
+    kneeL:      { x: 0.26, y: 0, z: 0 },
+    legR:       { x: 0.08 - br * 0.04, y: 0, z: 0.04 },
+    kneeR:      { x: 0.32, y: 0, z: 0 }
+  };
+}
+
+function updateKiaraBoss(en, dt, elapsedTime, player, diff, onPlayerHit, onShake) {
+  // 1. 死亡消散演出（金色蓮華粒子消散並恢復場景氛圍）
+  if (en.dyingTimer > 0) {
+    en.dyingTimer -= dt;
+    en.haloGroup.rotation.z += dt * 6.0;
+    en.kiaraRoot.position.y += dt * 0.65;
+    lerpKiaraBonePose({
+      upperBody: { x: -0.25 }, head: { x: -0.28 },
+      armL: { y: -0.3, z: -0.25 }, armR: { y: 0.3, z: 0.25 }
+    }, dt * 5);
+    if (Math.random() < 0.45) {
+      _krTmpPos.set(
+        player.pos.x + (Math.random() - 0.5) * 6.0,
+        player.pos.y + 1.2 + Math.random() * 3.5,
+        player.pos.z + (Math.random() - 0.5) * 6.0
+      );
+      spawnDenseMistCloud(_krTmpPos, Math.random() < 0.5 ? 0xfde047 : 0xff4fa3, 1, 1.5, 2.8, 0.55);
+      spawnSparks(_krTmpPos, 2, 0xfde047, 5.5, 4.5);
+    }
+    if (en.dyingTimer <= 0) {
+      for (let k = enemies.length - 1; k >= 0; k--) {
+        if (enemies[k].kind === 'kiaraPillar') {
+          scene.remove(enemies[k].group);
+          enemies.splice(k, 1);
+        }
+      }
+      clearBlackHoles();
+      if (en.phase === 'PHASE_2_GIANT') activateKiaraPalmArena(false);
+      spawnShockwave(player.pos, 0xfde047, 14.0, 0.85);
+      scene.remove(en.group);
+      const idx = enemies.indexOf(en);
+      if (idx !== -1) enemies.splice(idx, 1);
+      if (player.lockedTarget === en) player.lockedTarget = null;
+      updateBossHUD(null);
+      setBossMusicMode(false);
+      if (window.switchYouTubeBGM) window.switchYouTubeBGM('labyrinth', true);
+      if (typeof window.__onKiaraBossDefeated === 'function') {
+        window.__onKiaraBossDefeated();
+      }
+    }
+    return;
+  }
+
+  // 2. 光輪旋轉（Phase 2）、純白雙手捧持微幅呼吸浮動（Phase 1）與金色蓮花光柱過場
+  if (en.haloGroup && en.haloGroup.visible) {
+    en.haloOuter.rotation.z += dt * 0.9;
+    en.haloInner.rotation.z -= dt * 1.4;
+  }
+  if (en.cradlingHands && en.cradlingHands.ready && en.cradlingHands.group.visible) {
+    // 雙手與殺生院本體同步做柔和上下浮動呼吸（帶細微相位延遲，營造被純白蓮掌托舉的失重莊嚴感）
+    const floatY = Math.sin(elapsedTime * 1.95 - 0.35) * 0.065;
+    const cupTilt = Math.sin(elapsedTime * 1.45) * 0.042;
+    const lh = en.cradlingHands.leftHand;
+    const rh = en.cradlingHands.rightHand;
+    if (lh && lh.userData) {
+      lh.position.y = lh.userData.baseY + floatY;
+      lh.rotation.z = lh.userData.baseRz + cupTilt;
+      lh.rotation.x = lh.userData.baseRx + Math.cos(elapsedTime * 1.95) * 0.024;
+    }
+    if (rh && rh.userData) {
+      rh.position.y = rh.userData.baseY + Math.sin(elapsedTime * 1.95 - 0.15) * 0.065;
+      rh.rotation.z = rh.userData.baseRz - cupTilt;
+      rh.rotation.x = rh.userData.baseRx + Math.cos(elapsedTime * 1.95 - 0.15) * 0.024;
+    }
+  }
+  if (en.hitFlash > 0) en.hitFlash = Math.max(0, en.hitFlash - dt);
+
+  // 「人類惡 變生」2.5 秒登場過場期間：暫停攻擊判定，僅呈現莊嚴浮空與雙手捧持呼吸
+  if (en.cutsceneFreezeTimer > 0) {
+    en.cutsceneFreezeTimer = Math.max(0, en.cutsceneFreezeTimer - dt);
+    en.kiaraRoot.position.y = en.baseY + 0.55 + Math.sin(elapsedTime * 2.2) * 0.18;
+    lerpKiaraBonePose(getKiaraIdlePose(elapsedTime, false), dt * 6);
+    if (en.entranceGroup && en.entranceGroup.visible) {
+      en.entRingA.rotation.z += dt * 2.8;
+      en.entRingB.rotation.z -= dt * 3.4;
+      if (en.modelReady && en.entranceTimer > 0) {
+        en.entranceTimer = Math.max(0, en.entranceTimer - dt);
+        const p = 1 - en.entranceTimer / Math.max(0.01, en.entranceDur);
+        const fade = 1 - p * p;
+        en.entOuterMat.opacity = 0.44 * fade;
+        en.entInnerMat.opacity = 0.65 * fade;
+        en.entranceGroup.scale.set(1 + p * 0.45, 1, 1 + p * 0.45);
+        en.entRingB.position.y = 0.4 + p * 3.2;
+        if (en.entranceTimer <= 0) en.entranceGroup.visible = false;
+      }
+    }
+    return;
+  }
+
+  if (en.entranceGroup && en.entranceGroup.visible) {
+    en.entRingA.rotation.z += dt * 2.8;
+    en.entRingB.rotation.z -= dt * 3.4;
+    if (!en.modelReady && !kiaraPmxCache.failed) {
+      // 背景模型仍在最後載入中：維持柔和金色蓮花光柱呼吸等待
+      const pulse = 0.72 + Math.sin(elapsedTime * 5.0) * 0.18;
+      en.entOuterMat.opacity = 0.38 * pulse;
+      en.entInnerMat.opacity = 0.56 * pulse;
+      en.entRingB.position.y = 1.4 + Math.sin(elapsedTime * 3.2) * 0.35;
+      return;
+    }
+    if (en.entranceTimer > 0) {
+      en.entranceTimer = Math.max(0, en.entranceTimer - dt);
+      const p = 1 - en.entranceTimer / Math.max(0.01, en.entranceDur);
+      const fade = 1 - p * p;
+      en.entOuterMat.opacity = 0.44 * fade;
+      en.entInnerMat.opacity = 0.65 * fade;
+      en.entranceGroup.scale.set(1 + p * 0.45, 1, 1 + p * 0.45);
+      en.entRingB.position.y = 0.4 + p * 3.2;
+      if (en.entranceTimer <= 0) {
+        en.entranceGroup.visible = false;
+      }
+    }
+  }
+
+  if (en.attackCooldown > 0) en.attackCooldown = Math.max(0, en.attackCooldown - dt);
+  if (en.pillarCooldown > 0) en.pillarCooldown = Math.max(0, en.pillarCooldown - dt);
+  if (en.goteiCooldown > 0) en.goteiCooldown = Math.max(0, en.goteiCooldown - dt);
+  if (en.npCooldown > 0) en.npCooldown = Math.max(0, en.npCooldown - dt);
+
+  // 五停心觀 8 秒防禦強化 Buff 倒數與青金／淡白蓮花護盾視覺
+  if (en.defBuffTimer > 0) {
+    const prevSec = Math.ceil(en.defBuffTimer);
+    en.defBuffTimer = Math.max(0, en.defBuffTimer - dt);
+    if (en.defShieldHalo) {
+      en.defShieldHalo.visible = true;
+      en.defRingOuter.rotation.z += dt * 1.6;
+      en.defRingInner.rotation.z -= dt * 2.2;
+      const pulse = 1.0 + Math.sin(elapsedTime * 5.2) * 0.045;
+      en.defShieldHalo.scale.setScalar(pulse);
+    }
+    if (Math.ceil(en.defBuffTimer) !== prevSec || en.defBuffTimer <= 0) {
+      updateBossHUD(en);
+    }
+  } else if (en.defShieldHalo && en.defShieldHalo.visible) {
+    en.defShieldHalo.visible = false;
+  }
+
+  const isGiant = en.phase === 'PHASE_2_GIANT';
+
+  // 3. Phase 2 巨型化平滑升起俯視演出（從金色雲海探出 20 倍震撼上半身）
+  if (isGiant && en.phase2TransitionTimer > 0 && en.phase2TransitionTimer < en.phase2TransitionDur) {
+    en.phase2TransitionTimer = Math.min(en.phase2TransitionDur, en.phase2TransitionTimer + dt);
+    const t = en.phase2TransitionTimer / en.phase2TransitionDur;
+    const ease = 1 - Math.pow(1 - t, 3);
+    const sc = en.phase2StartScale + (en.phase2TargetScale - en.phase2StartScale) * ease;
+    en.kiaraRoot.scale.setScalar(sc);
+    en.kiaraRoot.position.lerpVectors(en.phase2StartPos, en.phase2TargetPos, ease);
+    en.kiaraRoot.rotation.set(0, 0, 0);
+    lerpKiaraBonePose(getKiaraIdlePose(elapsedTime, true), dt * 6);
+    if (Math.random() < 0.45) {
+      spawnSparks(player.pos, 2, 0xfde047, 8, 6);
+    }
+    return;
+  }
+
+  // SE.RA.PH 最高難度下 Phase 2（巨型化）專屬強化：基礎招式傷害上調 +30%（不影響 CASUAL / STANDARD）
+  const p2SeraphDmgBoost = (isGiant && diff.id === 'seraph') ? 1.30 : 1.0;
+  const dmgMult = (isGiant ? 1.22 : 1.0) * diff.dmgMult * p2SeraphDmgBoost;
+
+  _krToPlayer.subVectors(player.pos, en.kiaraRoot.position).setY(0);
+  const dist = _krToPlayer.length();
+  const targetYaw = isGiant ? 0 : (dist > 0.05 ? Math.atan2(_krToPlayer.x, _krToPlayer.z) : en.kiaraRoot.rotation.y);
+
+  if (isGiant) {
+    // 巨型殺生院正中坐鎮於真實女性手掌後方 (-Z)，38 倍壓迫比例僅露出胸部以上、巨角、頭紗與微笑臉龐
+    en.kiaraRoot.rotation.y += (0 - en.kiaraRoot.rotation.y) * Math.min(1, dt * 4);
+    en.kiaraRoot.position.x = palmArenaState.centerX;
+    en.kiaraRoot.position.z = palmArenaState.centerZ - 32.0;
+    en.kiaraRoot.position.y = en.phase2TargetPos.y + Math.sin(elapsedTime * 1.35) * 0.55;
+  } else {
+    let dYaw = targetYaw - en.kiaraRoot.rotation.y;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    en.kiaraRoot.rotation.y += dYaw * Math.min(1, dt * 5.5);
+    en.kiaraRoot.position.y = en.baseY + 0.55 + Math.sin(elapsedTime * 2.2) * 0.18;
+  }
+
+  if (en.breakInvulnTimer > 0) en.breakInvulnTimer = Math.max(0, en.breakInvulnTimer - dt);
+
+  // 70% 鎖血強制寶具：一旦血量觸及 70% 鎖血門檻，無視硬直與冷卻立即強制展開「快楽天・胎蔵曼荼羅」！
+  if (en.phase === 'PHASE_1_HUMAN' && en.pendingForcedNp && en.bossState !== 'ATK_NP_HEAVENS_HOLE') {
+    en.pendingForcedNp = false;
+    en.staggerTimer = 0;
+    en.npHpLocked = true;
+    startKiaraNpSequence(en, player.pos, onShake);
+    updateBossHUD(en);
+    return;
+  }
+
+  en.stateTimer += dt;
+
+  // --- 狀態：STAGGER（輔助魔神柱擊破硬直，持續 3.2s） ---
+  if (en.bossState === 'STAGGER') {
+    en.staggerTimer = Math.max(0, en.staggerTimer - dt);
+    const sway = Math.sin(elapsedTime * 12) * 0.05;
+    en.modelHolder.rotation.x = -0.18;
+    en.modelHolder.rotation.z = sway;
+    lerpKiaraBonePose({
+      upperBody: { x: -0.26, z: sway },
+      head: { x: -0.22 },
+      armL: { y: -0.20, z: -0.28 },
+      armR: { y: 0.20, z: 0.28 },
+      elbowL: { y: -0.25 },
+      elbowR: { y: 0.25 }
+    }, dt * 8);
+    if (en.staggerTimer <= 0) {
+      en.bossState = 'IDLE';
+      en.stateTimer = 0;
+      en.modelHolder.rotation.set(0, 0, 0);
+      updateBossHUD(en);
+    }
+    return;
+  }
+
+  // --- 狀態：HIT（輕微受擊回饋） ---
+  if (en.bossState === 'HIT') {
+    const p = Math.min(1, en.stateTimer / 0.22);
+    const kick = Math.sin(p * Math.PI);
+    en.modelHolder.rotation.x = -kick * 0.12;
+    lerpKiaraBonePose({
+      upperBody: { x: -kick * 0.16 },
+      head: { x: -kick * 0.14 },
+      armL: { y: -0.15, z: -0.42 },
+      armR: { y: 0.15, z: 0.42 },
+      elbowL: { y: -0.35 },
+      elbowR: { y: 0.35 }
+    }, dt * 14);
+    if (p >= 1) {
+      en.modelHolder.rotation.x = 0;
+      en.bossState = 'IDLE';
+      en.stateTimer = 0;
+    }
+    return;
+  }
+
+  // =========================================================================
+  // Phase 2 掌上決戰專屬技能：轉華的微笑 / 傲慢的吐息 / 獸的權能 / (SE.RA.PH限定) 五停心觀
+  // =========================================================================
+  if (isGiant) {
+    // SE.RA.PH 最高難度專屬：Phase 2 技能冷卻縮短 22%，讓輪替更緊湊（不影響 CASUAL / STANDARD）
+    const p2CdMult = diff.cdMult * (diff.id === 'seraph' ? 0.78 : 1.0);
+    if (en.bossState === 'P2_SIGIL') {
+      // 轉華的微笑：俯身閉眼微笑畫印，於掌心生成 2 座大範圍六芒星法陣，1.5s 後爆發
+      const t = en.stateTimer;
+      playKiaraBreathPose('smile', elapsedTime, dt * 6);
+      if (!en.castDone && t >= 0.45) {
+        en.castDone = true;
+        SoundFX.playChargeUp(1.4);
+        if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('skill');
+        const sigilDmg = Math.round(92 * dmgMult);
+        spawnKiaraHexSigil(player.pos, sigilDmg, 1.5, 4.3);
+        const altX = player.pos.x > palmArenaState.centerX ? palmArenaState.centerX - 3.6 : palmArenaState.centerX + 3.6;
+        const altZ = palmArenaState.centerZ + (Math.random() - 0.5) * 4.6;
+        _krTmpPos.set(altX, palmArenaState.floorY, altZ);
+        spawnKiaraHexSigil(_krTmpPos, sigilDmg, 1.5, 3.8);
+        showBanner('轉華的微笑', '遠離掌心發光區域，1.5 秒後爆發大範圍傷害', 1650, false);
+      }
+      if (t >= 2.15) {
+        en.bossState = 'IDLE';
+        en.stateTimer = 0;
+        en.castDone = false;
+        en.attackCooldown = 2.0 * p2CdMult;
+      }
+      return;
+    }
+
+    if (en.bossState === 'P2_BEAM') {
+      // 傲慢的吐息：前傾張口由上往下吹出 3 層淡綠色流動風暴＋高速淡綠光粒
+      const t = en.stateTimer;
+      playKiaraBreathPose('breath', elapsedTime, dt * 7);
+      if (!en.castDone && t >= 0.38) {
+        en.castDone = true;
+        SoundFX.playChargeUp(1.05);
+        if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('atk');
+        const laneX = Math.max(palmArenaState.centerX - 5.2, Math.min(palmArenaState.centerX + 5.2, player.pos.x));
+        const stormDmg = Math.round(108 * dmgMult);
+        spawnKiaraHiganBeam(laneX, palmArenaState.centerZ, palmArenaState.floorY, stormDmg, 1.15 * diff.windupMult);
+        showBanner('傲慢的吐息', '由上而下的淡綠風暴，抓準時機以 [Shift] 閃避或拉開', 1750, false);
+      }
+      if (t >= 2.35) {
+        en.bossState = 'IDLE';
+        en.stateTimer = 0;
+        en.castDone = false;
+        en.attackCooldown = 2.1 * p2CdMult;
+      }
+      return;
+    }
+
+    if (en.bossState === 'P2_BREATH') {
+      // 獸的權能：蓄力後俯身張口釋放席捲全場的衝擊波，未以 Shift 閃避則陷入 1.5 秒暈眩
+      const t = en.stateTimer;
+      if (t < 0.85) {
+        lerpKiaraBonePose({
+          upperBody: { x: -0.16 },
+          neck: { x: -0.06 },
+          head: { x: -0.10 },
+          armL: { y: 0.25, z: 0.10 },
+          elbowL: { y: -0.20 },
+          armR: { y: -0.25, z: -0.10 },
+          elbowR: { y: 0.20 }
+        }, dt * 6);
+        lerpKiaraFaceMorph(0.32, 0.35, dt * 6);
+      } else {
+        playKiaraBreathPose('breath', elapsedTime, dt * 8);
+        if (!en.castDone) {
+          en.castDone = true;
+          SoundFX.playSlash(320, 0.35);
+          if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('atk');
+          if (onShake) onShake(0.42);
+          const breathDmg = Math.round(92 * dmgMult);
+          spawnKiaraBreathWave(palmArenaState.centerX, palmArenaState.centerZ, palmArenaState.floorY, breathDmg);
+          showBanner('獸的權能', '看準波峰按下 [Shift] 無敵幀穿越，否則將陷入暈眩', 1800, false);
+        }
+      }
+      if (t >= 2.35) {
+        en.bossState = 'IDLE';
+        en.stateTimer = 0;
+        en.castDone = false;
+        en.attackCooldown = 2.2 * p2CdMult;
+      }
+      return;
+    }
+
+    if (en.bossState === 'P2_GOTEISHINKAN') {
+      // 五停心觀（僅 SE.RA.PH 最高難度啟用）：回復約 9% HP ＋ 8 秒防禦強化（減傷 30%）
+      const t = en.stateTimer;
+      playKiaraBreathPose('smile', elapsedTime, dt * 6);
+      if (!en.castDone && t >= 0.65) {
+        en.castDone = true;
+        if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('skill');
+        const healAmt = Math.round(en.maxHp * 0.09);
+        en.hp = Math.min(en.maxHp, en.hp + healAmt);
+        en.defBuffTimer = 8.0;
+        en.goteiCooldown = 14.5;
+        SoundFX.playSkillChime(528, 1056);
+        spawnKiaraGoteishinkanVFX(palmArenaState.centerX, palmArenaState.centerZ, palmArenaState.floorY);
+        _krTmpPos.set(palmArenaState.centerX, palmArenaState.floorY + 3.2, palmArenaState.centerZ - 5.2);
+        spawnDamageNumber(_krTmpPos, `+${healAmt} 五停心觀`, '#6ee7b7', true);
+        showBanner('五停心觀', '殺生院施放精神治療術式：回復生命並獲得防禦強化', 2200, false);
+        updateBossHUD(en);
+      }
+      if (t >= 1.95) {
+        en.bossState = 'IDLE';
+        en.stateTimer = 0;
+        en.castDone = false;
+        en.attackCooldown = 2.0 * p2CdMult;
+      }
+      return;
+    }
+
+    // Phase 2 待機呼吸＋循環出招（SE.RA.PH 最高難度且 HP <= 60% 時自動加入「五停心觀」）
+    lerpKiaraBonePose(getKiaraIdlePose(elapsedTime, true), dt * 6);
+    lerpKiaraFaceMorph(0.0, 0.18, dt * 5);
+    if (en.attackCooldown <= 0 && player.state !== 'npMeltout') {
+      if (diff.id === 'seraph' && en.hp <= en.maxHp * 0.60 && en.goteiCooldown <= 0) {
+        en.bossState = 'P2_GOTEISHINKAN';
+        en.stateTimer = 0;
+        en.castDone = false;
+        SoundFX.playChargeUp(0.75);
+        return;
+      }
+      const p2Order = ['P2_SIGIL', 'P2_BEAM', 'P2_BREATH'];
+      en.bossState = p2Order[en.p2CycleIdx % p2Order.length];
+      en.p2CycleIdx++;
+      en.stateTimer = 0;
+      en.castDone = false;
+      if (en.bossState === 'P2_BREATH') {
+        SoundFX.playChargeUp(0.85);
+      }
+    }
+    return;
+  }
+
+  // =========================================================================
+  // Phase 1 專屬寶具演出：快楽天・胎蔵曼荼羅（Stage 1.5 黑洞引力逃生 2.8s -> 判定 -> Stage 2~4 完整宇宙過場 3.8s）
+  // =========================================================================
+  if (en.bossState === 'ATK_NP_HEAVENS_HOLE') {
+    const t = en.stateTimer;
+    const pullDur = en.npPullDur || 2.8;
+    // 全程維持莊嚴祈禱姿態（雙手合十微收胸前、微俯首閉眼微笑）
+    lerpKiaraBonePose({
+      waist:      { x: 0.04, y: 0, z: 0 },
+      upperBody:  { x: 0.10, y: 0, z: 0 },
+      upperBody2: { x: 0.06, y: 0, z: 0 },
+      neck:       { x: 0.14, y: 0, z: 0 },
+      head:       { x: 0.22, y: 0, z: 0 },
+      shoulderL:  { x: 0.18, y: 0.26, z: 0.10 },
+      armL:       { x: -0.22, y: -1.08, z: -0.22 },
+      elbowL:     { y: -1.32 },
+      wristL:     { x: 0.16, z: 0.42 },
+      shoulderR:  { x: 0.18, y: -0.26, z: -0.10 },
+      armR:       { x: -0.22, y: 1.08, z: 0.22 },
+      elbowR:     { y: 1.32 },
+      wristR:     { x: 0.16, z: -0.42 }
+    }, dt * 8);
+    lerpKiaraFaceMorph(0.06, 0.88, dt * 6);
+
+    // 2.8 秒引力倒數結束瞬間：結算玩家是否成功逃出地面黑洞裂縫半徑，並無論成敗皆無縫啟動 Stage 2~4 完整宇宙過場！
+    if (!en.npRiftResolved && t >= pullDur) {
+      en.npRiftResolved = true;
+      const rift = getKiaraGroundRiftState();
+      rift.resolved = true;
+      const dist2D = Math.hypot(player.pos.x - rift.pos.x, player.pos.z - rift.pos.z);
+      const escaped = dist2D > rift.radius;
+      if (typeof window.__onKiaraPhase1NPRiftResolve === 'function') {
+        window.__onKiaraPhase1NPRiftResolve(en, escaped);
+      }
+      if (!escaped && onShake) onShake(0.55);
+    }
+
+    // Stage 3（過場 1.4s ~ 2.1s = 總時間 pullDur + 1.42s ~ 2.06s）：5 段純白手影穿刺結算（逃出則顯示 EVADE / IMMUNE 0 傷害）
+    const pierceOffsets = [1.42, 1.58, 1.74, 1.90, 2.06];
+    while (en.npHitStepsDone < pierceOffsets.length && t >= pullDur + pierceOffsets[en.npHitStepsDone]) {
+      const hitIdx = en.npHitStepsDone++;
+      const perHitDmg = Math.round((34 + (floorState.floor - 1) * 6) * dmgMult);
+      SoundFX.playSlash(540 + hitIdx * 55, 0.15);
+      if (onShake) onShake(0.46);
+      if (typeof window.__onKiaraNpPierceHit === 'function') {
+        window.__onKiaraNpPierceHit(hitIdx, perHitDmg);
+      }
+    }
+
+    if (t >= pullDur + 3.82) {
+      stopKiaraNpWhiteArms();
+      stopKiaraGroundRift();
+      if (typeof window.__onKiaraPhase1NPEnd === 'function') {
+        window.__onKiaraPhase1NPEnd();
+      }
+      en.bossState = 'IDLE';
+      en.stateTimer = 0;
+      en.castDone = false;
+      en.attackCooldown = 2.4 * diff.cdMult;
+      if (en.npHpLocked) {
+        en.npHpLocked = false;
+        showBanner('寶具結界解除', '殺生院 70% 鎖血無敵狀態解除 // 開放繼續輸出！', 1800, false);
+        updateBossHUD(en);
+      }
+      // 單血條模式下，若血量低於 50% 則順接第二階段巨型化
+      if (!en.useBreakGauge && en.hp <= en.maxHp * 0.50 && en.hp > 0) {
+        en.enterPhase2Giant(player.pos, onShake);
+      }
+    }
+    return;
+  }
+
+  // =========================================================================
+  // Phase 1 人型招式 1：推掌擊打（ATK_PALM_WAVE 精細腰/肩/肘/腕連動三段關鍵影格）
+  // =========================================================================
+  if (en.bossState === 'ATK_PALM_WAVE') {
+    const t = en.stateTimer;
+    if (t < 0.50) {
+      // 0.0s ~ 0.5s 蓄力：腰部右轉蓄勁、右腿微後撤、雙肩收緊、雙肘折疊收至胸前聚氣
+      const p = t / 0.50;
+      en.palmGlowL.visible = true;
+      en.palmGlowR.visible = true;
+      en.palmGlowL.scale.setScalar(0.55 + p * 1.15);
+      en.palmGlowR.scale.setScalar(0.55 + p * 1.15);
+      lerpKiaraBonePose({
+        waist:      { x: -0.08, y: -0.24, z: -0.04 },
+        upperBody:  { x: -0.20, y: -0.22, z: -0.05 },
+        upperBody2: { x: -0.12, y: -0.14 },
+        neck:       { x: 0.06, y: 0.14 },
+        head:       { x: 0.08, y: 0.20 },
+        shoulderL:  { x: 0.10, y: 0.18, z: 0.14 },
+        armL:       { x: -0.16, y: -0.96, z: -0.20 },
+        elbowL:     { y: -1.24 },
+        wristL:     { x: -0.12, z: 0.38 },
+        shoulderR:  { x: 0.12, y: -0.26, z: -0.14 },
+        armR:       { x: -0.16, y: 1.00, z: 0.20 },
+        elbowR:     { y: 1.28 },
+        wristR:     { x: -0.14, z: -0.38 },
+        legL:       { x: -0.18 },
+        kneeL:      { x: 0.24 },
+        legR:       { x: 0.38 },
+        kneeR:      { x: 0.44 }
+      }, dt * 11);
+    } else if (t < 1.40) {
+      // 0.5s ~ 1.4s 推掌爆發：腰部與胸腔猛然前旋、左腿前跨、右肩送出、右臂筆直推出掌心朝外
+      if (!en.castDone && t >= 0.56) {
+        en.castDone = true;
+        en.palmGlowL.visible = false;
+        en.palmGlowR.visible = false;
+        SoundFX.playSlash(420, 0.22);
+        if (onShake) onShake(0.24);
+        const waveDmg = Math.round((78 + (floorState.floor - 1) * 14) * dmgMult);
+        spawnKiaraPalmWave(en.kiaraRoot.position, targetYaw, waveDmg, 1.08);
+      }
+      lerpKiaraBonePose({
+        waist:      { x: 0.10, y: 0.26, z: 0.04 },
+        upperBody:  { x: 0.24, y: 0.20, z: 0.05 },
+        upperBody2: { x: 0.14, y: 0.12 },
+        neck:       { x: -0.08, y: -0.14 },
+        head:       { x: -0.12, y: -0.18 },
+        shoulderL:  { x: -0.06, y: -0.24, z: 0.06 },
+        armL:       { x: 0.05, y: -1.22, z: -0.46 },
+        elbowL:     { y: -0.22 },
+        wristL:     { x: -0.36, z: 0.62 },
+        shoulderR:  { x: 0.08, y: 0.34, z: -0.05 },
+        armR:       { x: 0.02, y: 1.48, z: 0.54 },
+        elbowR:     { y: 0.05 },
+        wristR:     { x: -0.48, z: -0.74 }, // 掌心筆直朝外推掌！
+        legL:       { x: -0.40 },
+        kneeL:      { x: 0.36 },
+        legR:       { x: 0.24 },
+        kneeR:      { x: 0.20 }
+      }, dt * 13);
+    } else {
+      // 1.4s ~ 2.0s 收勢回正：平滑插值回到自然待機呼吸姿勢
+      lerpKiaraBonePose(getKiaraIdlePose(elapsedTime, false), dt * 6.5);
+      if (t >= 2.0) {
+        en.bossState = 'IDLE';
+        en.stateTimer = 0;
+        en.castDone = false;
+        en.attackCooldown = 1.65 * diff.cdMult;
+      }
+    }
+    return;
+  }
+
+  // --- Phase 1 招式 2：能量球連射（ATK_ENERGY_ORBS：3~5 顆紫洋紅球依序發射，可被電子牆阻擋！） ---
+  if (en.bossState === 'ATK_ENERGY_ORBS') {
+    const chargeDur = 0.65 * diff.windupMult;
+    const t = en.stateTimer;
+    const count = en.orbTotal;
+
+    if (t < chargeDur) {
+      const p = t / chargeDur;
+      lerpKiaraBonePose({
+        upperBody: { x: -0.06 },
+        head: { x: 0.05 },
+        armL: { y: -0.38, z: -0.10 },
+        elbowL: { y: -0.42 },
+        armR: { y: 0.38, z: 0.10 },
+        elbowR: { y: 0.42 }
+      }, dt * 8);
+      for (let i = 0; i < count; i++) {
+        const slot = en.chargeOrbs[i];
+        const frac = count > 1 ? (i / (count - 1)) - 0.5 : 0;
+        const arcAng = frac * 1.9;
+        slot.group.visible = true;
+        slot.group.position.set(
+          Math.sin(arcAng) * 1.45,
+          2.52 + Math.cos(arcAng) * 0.55 + Math.sin(elapsedTime * 6 + i) * 0.08,
+          0.45
+        );
+        slot.group.scale.setScalar(0.35 + p * 0.72);
+        slot.ring.rotation.x += dt * 5.0;
+        slot.ring.rotation.y += dt * 4.0;
+      }
+    } else if (en.orbLaunchedCount < count) {
+      en.orbLaunchTimer -= dt;
+      lerpKiaraBonePose({
+        upperBody: { x: 0.08 },
+        armL: { y: -0.85, z: -0.22 },
+        elbowL: { y: -0.22 },
+        armR: { y: 0.85, z: 0.22 },
+        elbowR: { y: 0.22 }
+      }, dt * 10);
+      for (let i = en.orbLaunchedCount; i < count; i++) {
+        en.chargeOrbs[i].ring.rotation.x += dt * 7.0;
+      }
+      if (en.orbLaunchTimer <= 0) {
+        const idx = en.orbLaunchedCount++;
+        en.orbLaunchTimer = 0.18;
+        const slot = en.chargeOrbs[idx];
+        slot.group.getWorldPosition(_krWorldPos);
+        slot.group.visible = false;
+        const orbDmg = Math.round((52 + (floorState.floor - 1) * 10) * dmgMult);
+        _krAimPos.copy(player.pos);
+        spawnDemonOrb(_krWorldPos, _krAimPos, orbDmg, {
+          speed: 15.8,
+          scale: 0.90,
+          coreColor: 0xff85c0,
+          ringColor: 0x9b2c8e
+        });
+        SoundFX.playSlash(720, 0.08);
+      }
+    } else {
+      lerpKiaraBonePose(getKiaraIdlePose(elapsedTime, false), dt * 7);
+      if (en.orbLaunchTimer <= -0.25) {
+        en.bossState = 'IDLE';
+        en.stateTimer = 0;
+        en.attackCooldown = 1.95 * diff.cdMult;
+      } else {
+        en.orbLaunchTimer -= dt;
+      }
+    }
+    return;
+  }
+
+  // --- Phase 1 招式 3：召喚魔神柱輔助（ATK_SUMMON_PILLAR：左右各召 1 根可破壞魔神柱） ---
+  if (en.bossState === 'ATK_SUMMON_PILLAR') {
+    const castDur = 0.85 * diff.windupMult;
+    const t = en.stateTimer;
+    if (t < castDur) {
+      lerpKiaraBonePose({
+        upperBody: { x: -0.10 },
+        head: { x: -0.08 },
+        armL: { y: -0.35, z: 0.35 },
+        elbowL: { y: -0.45 },
+        armR: { y: 0.35, z: -0.35 },
+        elbowR: { y: 0.45 }
+      }, dt * 7);
+      en.haloGroup.rotation.z += dt * 4.5;
+    } else {
+      if (!en.castDone) {
+        en.castDone = true;
+        SoundFX.playChargeUp(0.75);
+        if (onShake) onShake(0.32);
+
+        const rightX = Math.cos(targetYaw);
+        const rightZ = -Math.sin(targetYaw);
+        const anchorPos = en.kiaraRoot.position;
+        let spawned = 0;
+        [-1, 1].forEach((side, sIdx) => {
+          let px = anchorPos.x + rightX * side * 6.5;
+          let pz = anchorPos.z + rightZ * side * 6.5;
+          const gx = Math.floor((px + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
+          const gz = Math.floor((pz + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
+          if (!isCellWalkable(gx, gz)) {
+            const safe = findClearSpotInPlatform(player.pos, 5, 11);
+            px = safe.x;
+            pz = safe.z;
+          }
+          spawnKiaraAuxPillar(en, px, pz, sIdx);
+          spawned++;
+        });
+        if (spawned > 0) {
+          showBanner('魔神柱召喚！', '優先擊破左右輔助魔神柱可對殺生院造成破防硬直！', 2200, false);
+        }
+      }
+      lerpKiaraBonePose(getKiaraIdlePose(elapsedTime, false), dt * 6);
+      if (t >= castDur + 0.35) {
+        en.bossState = 'IDLE';
+        en.stateTimer = 0;
+        en.castDone = false;
+        en.pillarCooldown = 14.0 * diff.cdMult;
+        en.attackCooldown = 2.0 * diff.cdMult;
+      }
+    }
+    return;
+  }
+
+  // --- Phase 1 狀態：IDLE / MOVE 與自然浮空呼吸姿勢 ---
+  lerpKiaraBonePose(getKiaraIdlePose(elapsedTime, false), dt * 6.5);
+  if (dist > 11.5 && dist < 26 && player.state !== 'npMeltout') {
+    en.bossState = 'MOVE';
+    const spd = 3.4;
+    const dir = _krToPlayer.clone().normalize();
+    moveEntitySafely(en.kiaraRoot.position, dir.x * spd * dt, dir.z * spd * dt, 1.0);
+    en.baseY = getGroundHeightAt(en.kiaraRoot.position.x, en.kiaraRoot.position.z);
+  } else {
+    en.bossState = 'IDLE';
+  }
+
+  if (en.attackCooldown <= 0 && player.state !== 'npMeltout' && dist < 26) {
+    // 實戰自動觸發寶具「快楽天・胎蔵曼荼羅」：Phase 1 血量降至 70% 鎖血強制施放（SE.RA.PH 難度每 35 秒可再觸發）
+    const canTriggerNp =
+      (!en.npUsedOnce && en.hp <= en.np70ThresholdHp) ||
+      (diff.id === 'seraph' && en.npUsedOnce && en.npCooldown <= 0);
+    if (canTriggerNp) {
+      if (!en.npUsedOnce) en.npHpLocked = true;
+      startKiaraNpSequence(en, player.pos, onShake);
+      updateBossHUD(en);
+      return;
+    }
+
+    let alivePillars = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      if (enemies[i].kind === 'kiaraPillar' && enemies[i].hp > 0 && enemies[i].dyingTimer <= 0) alivePillars++;
+    }
+
+    if (alivePillars === 0 && en.pillarCooldown <= 0 && Math.random() < 0.42) {
+      en.bossState = 'ATK_SUMMON_PILLAR';
+      en.stateTimer = 0;
+      en.castDone = false;
+      SoundFX.playChargeUp(0.8);
+      if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('skill');
+      return;
+    }
+
+    if (Math.random() < 0.50) {
+      en.bossState = 'ATK_ENERGY_ORBS';
+      en.stateTimer = 0;
+      en.orbTotal = 3 + Math.floor(Math.random() * 3);
+      en.orbLaunchedCount = 0;
+      en.orbLaunchTimer = 0;
+      SoundFX.playChargeUp(0.6);
+      if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('atk');
+      return;
+    } else {
+      en.bossState = 'ATK_PALM_WAVE';
+      en.stateTimer = 0;
+      en.castDone = false;
+      SoundFX.playChargeUp(0.55);
+      if (typeof window.playKiaraVoice === 'function') window.playKiaraVoice('atk');
+      _krTmpPos.set(en.kiaraRoot.position.x, en.kiaraRoot.position.y + 1.5, en.kiaraRoot.position.z);
+      spawnCrossGlint(_krTmpPos, 0xfde047, 3.8, 0.52);
+      return;
+    }
+  }
+}
+
+function updateKiaraPillar(en, dt, elapsedTime, player, diff) {
+  en.knockback.set(0, 0, 0);
+  for (let i = 0; i < en.bands.length; i++) {
+    en.bands[i].rotation.y += dt * (i % 2 === 0 ? 1.8 : -2.2);
+  }
+  if (en.baseRune) {
+    en.baseRune.rotation.z += dt * 0.95;
+  }
+  if (en.eyeCrown) {
+    en.eyeCrown.position.y = 5.38 + Math.sin(elapsedTime * 3.2) * 0.14;
+    en.coreHaloA.rotation.z += dt * 2.8;
+    en.coreHaloA.rotation.x += dt * 1.4;
+    en.coreHaloB.rotation.y -= dt * 3.1;
+    if (en.eyeSphere && player && player.pos) {
+      const lookYaw = Math.atan2(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z);
+      en.eyeSphere.rotation.y = lookYaw;
+    }
+  }
+  if (en.hitFlash > 0) {
+    en.hitFlash = Math.max(0, en.hitFlash - dt);
+    en.shaftMat.emissive.setHex(0xffffff);
+    en.shaftMat.emissiveIntensity = 0.95;
+  } else {
+    en.shaftMat.emissive.setHex(0x5c0f3c);
+    en.shaftMat.emissiveIntensity = 0.36;
+  }
+
+  en.lightningTimer -= dt;
+  if (en.lightningTimer <= 0 && player.state !== 'npMeltout') {
+    en.lightningTimer = 4.0 * diff.cdMult;
+    const strikeDmg = Math.round((54 + (floorState.floor - 1) * 10) * diff.dmgMult);
+    spawnKiaraPillarLightning(player.pos, strikeDmg, 1.15 * diff.windupMult);
+  }
+}
+
+// =========================================================================
 // 5. 敵人、中級 Boss 與魔神柱 AI 更新迴圈
 // =========================================================================
 export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onShake, onPlayerStun) {
@@ -1493,14 +6051,16 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
 
     // 一般小怪／中級 Boss 死亡 0.42 秒霧氣碎裂消散動畫
     if (!en.isBoss && en.dyingTimer > 0) {
+      if (en.kind === 'sakuraBot') clearSakuraBotTelegraphs(en, false);
       en.dyingTimer -= dt;
       en.group.scale.multiplyScalar(Math.max(0.1, 1 - dt * 2.2));
       en.group.rotation.y += dt * 10;
-      if (Math.random() < 0.65) {
-        const mistCol = en.isMidBoss ? 0xffd54f : (en.kind === 'eater' ? 0xff7b00 : 0xc084fc);
-        spawnDenseMistCloud(en.group.position, mistCol, 2, 0.9, en.isMidBoss ? 2.6 : 1.6, 0.55);
+      if (Math.random() < 0.42) {
+        const mistCol = en.isMidBoss ? 0xffd54f : (en.kind === 'sakuraBot' ? 0xf4a6c5 : (en.kind === 'eater' ? 0xff7b00 : 0xc084fc));
+        spawnDenseMistCloud(en.group.position, mistCol, 1, 0.9, en.isMidBoss ? 2.4 : 1.5, 0.55);
       }
       if (en.dyingTimer <= 0) {
+        if (en.kind === 'sakuraBot') clearSakuraBotTelegraphs(en, true);
         spawnShockwave(en.group.position, en.isMidBoss ? 0xffd54f : 0xff4d94, en.isMidBoss ? 11.0 : 3.5, 0.5);
         scene.remove(en.group);
         enemies.splice(idx, 1);
@@ -1579,7 +6139,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
 
       if (en.emergeTimer > 0) {
         en.emergeTimer = Math.max(0, en.emergeTimer - dt);
-        en.group.position.y = en.baseY - (en.emergeTimer / 0.85) * 8.5;
+        en.group.position.y = en.baseY - (en.emergeTimer / 1.05) * 8.5;
       } else {
         en.group.position.y = en.baseY;
       }
@@ -1599,6 +6159,13 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
         sPosAttr.setXYZ(s, Math.cos(m.ang) * m.rad * rScale, sy, Math.sin(m.ang) * m.rad * rScale);
       }
       sPosAttr.needsUpdate = true;
+
+      // 魔神柱 2.2 秒登場過場期間：暫停所有攻擊與冷卻判定，結束後自動恢復開戰
+      if (en.cutsceneFreezeTimer > 0) {
+        en.cutsceneFreezeTimer = Math.max(0, en.cutsceneFreezeTimer - dt);
+        pm.pillarMesh.rotation.y += dt * 0.22;
+        continue;
+      }
 
       if (en.hitFlash > 0) {
         en.hitFlash -= dt;
@@ -1810,6 +6377,28 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
           SoundFX.playChargeUp(1.05 * diff.windupMult);
         }
       }
+      continue;
+    }
+
+    // --- B.5 菁英重裝單位：Sakura Bot（7 種動作狀態機） ---
+    if (en.kind === 'sakuraBot') {
+      updateSakuraBot(en, dt, elapsedTime, player, diff, onPlayerHit, onShake);
+      continue;
+    }
+
+    // --- B.6 固定式戰術支援／控場單位：Sakura Hand（5 種動作狀態機） ---
+    if (en.kind === 'sakuraHand') {
+      updateSakuraHand(en, dt, elapsedTime, player, diff, onPlayerHit, onShake);
+      continue;
+    }
+
+    // --- B.7 最終 BOSS：殺生院祈荒（魔性菩薩 / Beast III/R）與輔助魔神柱 ---
+    if (en.kind === 'kiaraBoss') {
+      updateKiaraBoss(en, dt, elapsedTime, player, diff, onPlayerHit, onShake);
+      continue;
+    }
+    if (en.kind === 'kiaraPillar') {
+      updateKiaraPillar(en, dt, elapsedTime, player, diff);
       continue;
     }
 

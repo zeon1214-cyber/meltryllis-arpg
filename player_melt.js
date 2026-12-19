@@ -907,16 +907,17 @@ function createStunStarHalo() {
   group.position.set(0, 2.08, 0);
   group.visible = false;
 
+  // 旋轉紫金色暈眩星環（共用輕量材質、零 PointLight）
   const ring1 = new THREE.Mesh(
-    new THREE.TorusGeometry(0.42, 0.016, 6, 32),
-    new THREE.MeshBasicMaterial({ color: 0x3b82f6 })
+    new THREE.TorusGeometry(0.44, 0.018, 6, 32),
+    new THREE.MeshBasicMaterial({ color: 0xc026d3, transparent: true, opacity: 0.92 })
   );
   ring1.rotation.x = Math.PI * 0.44;
   ring1.rotation.y = 0.14;
 
   const ring2 = new THREE.Mesh(
-    new THREE.TorusGeometry(0.36, 0.014, 6, 32),
-    new THREE.MeshBasicMaterial({ color: 0x60a5fa })
+    new THREE.TorusGeometry(0.36, 0.015, 6, 32),
+    new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.90 })
   );
   ring2.rotation.x = Math.PI * 0.46;
   ring2.rotation.y = -0.14;
@@ -926,11 +927,11 @@ function createStunStarHalo() {
   for (let i = 0; i < 4; i++) {
     const ang = (i / 4) * Math.PI * 2;
     const starMesh = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.085, 0),
-      new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xfbbf24 : 0xf97316 })
+      new THREE.OctahedronGeometry(0.09, 0),
+      new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xfbbf24 : 0xe879f9 })
     );
-    starMesh.scale.set(1.2, 1.2, 0.45);
-    starMesh.position.set(Math.cos(ang) * 0.42, Math.sin(ang) * 0.06, Math.sin(ang) * 0.42);
+    starMesh.scale.set(1.25, 1.25, 0.45);
+    starMesh.position.set(Math.cos(ang) * 0.44, Math.sin(ang) * 0.06, Math.sin(ang) * 0.44);
     group.add(starMesh);
     stars.push(starMesh);
   }
@@ -1755,7 +1756,8 @@ export function createMeltryllisModel() {
       state.startsWith('attack') ||
       state.startsWith('skill') ||
       state === 'npMeltout' ||
-      state === 'perfectCounter';
+      state === 'perfectCounter' ||
+      state === 'dodgeBackflip';
     const isHurtAction = state === 'hurt' || state === 'stunned';
 
     const targetAnger = isCombatAction ? 0.45 : (isHurtAction ? 0.36 : (state === 'ascSwitch' ? 0.18 : 0));
@@ -3041,6 +3043,313 @@ export function createMeltryllisModel() {
         }
       }
 
+    } else if (state === 'skillQ_stance') {
+      // [靈基 1 Q 魔劍反擊蓄力架勢（最長 2.5s）] progress = chargeRatio (0.0 -> 1.0)
+      const charge = Math.max(0, Math.min(1, progress));
+      const coil = Math.min(1, charge * 4.5);
+      const tenseVib = charge >= 0.80 ? Math.sin(t * 48) * 0.012 : Math.sin(t * 10) * 0.008;
+      pelvis.position.set(0, 1.12 - coil * 0.08 + tenseVib, 0);
+      pelvis.rotation.set(-0.20 * coil, -0.26 * coil, 0.05 * coil);
+      torso.rotation.set(-0.18 * coil, 0.24 * coil, 0);
+      head.rotation.set(0.12 * coil, -0.10 * coil, 0);
+      // 單足高抬提膝警戒架勢，蓄力越滿收腿越緊繃
+      bones.legR.rotation.set((-1.36 - charge * 0.16) * coil, 0, 0.14 * coil);
+      bones.kneeR.rotation.x = (1.46 + charge * 0.12) * coil;
+      bones.legL.rotation.set(0.10 * coil, 0, -0.04 * coil);
+      bones.kneeL.rotation.x = 0.14 * coil;
+      bones.armL.rotation.set(0.35 * coil, -0.25 * coil, -0.78 * coil);
+      bones.forearmL.rotation.set(-0.65 * coil, 0, 0.25 * coil);
+      bones.armR.rotation.set(-0.48 * coil, 0.28 * coil, 0.68 * coil);
+      bones.forearmR.rotation.set(-0.75 * coil, 0, -0.25 * coil);
+      updateHair(t, 0.52 + charge * 0.35, 0.55 + charge * 0.3, 10 + charge * 8, 0.08);
+      updateCoatFluidity(t, 0.38 + charge * 0.32, 0, -1, 10 + charge * 6, 0.11);
+
+    } else if (state === 'skillQ_counter') {
+      // [靈基 1 Q 魔劍反擊成功 3 段連擊（總長 2.25s）]
+      // 0.00~0.16: 1段反擊橫掃 | 0.16~0.36: 2段迴旋逆斬 | 0.36~0.66: 第3段 360° 前空翻高舉右腿刀刃 | 0.66~0.78: 垂直全力下劈 | 0.78~1.00: 緩衝收勢
+      if (progress < 0.16) {
+        const sub = progress / 0.16;
+        const sw = Math.sin(sub * Math.PI * 0.5);
+        pelvis.position.set(0, 1.12, 0);
+        pelvis.rotation.set(0.10, -0.55 + sw * 1.85, -0.20 * sw);
+        torso.rotation.set(0.12, 0.28, 0.10);
+        bones.legR.rotation.set(-1.54 * sw, 0, 0.36 * sw);
+        bones.kneeR.rotation.x = 0.0;
+        bones.legL.rotation.set(0.14, 0, -0.06);
+        bones.armL.rotation.set(0.22, 0, -1.12);
+        bones.armR.rotation.set(-0.22, 0, 1.12);
+        updateHair(t, 0.82, 0.75, 16, 0.10);
+        updateCoatFluidity(t, 0.62, 0.7, -0.7, 15, 0.14);
+      } else if (progress < 0.36) {
+        const sub = (progress - 0.16) / 0.20;
+        pelvis.position.set(0, 1.14 + Math.sin(sub * Math.PI) * 0.22, 0);
+        pelvis.rotation.set(0.16, 1.30 - sub * Math.PI * 1.4, 0.24 * Math.sin(sub * Math.PI));
+        torso.rotation.set(0.14, -0.25, -0.10);
+        bones.legL.rotation.set(-1.58 * Math.sin(sub * Math.PI), 0, -0.32);
+        bones.kneeL.rotation.x = 0.04;
+        bones.legR.rotation.set(0.18, 0, 0.08);
+        bones.armL.rotation.set(-0.25, 0, -1.15);
+        bones.armR.rotation.set(0.25, 0, 1.15);
+        updateHair(t, 0.88, 0.85, 18, 0.11);
+        updateCoatFluidity(t, 0.68, -0.6, -0.8, 16, 0.15);
+      } else if (progress < 0.66) {
+        // 第 3 段起跳：向前騰空 360° 前空翻，右腿刀刃（bones.legL -> GLB thigh_r）於頂點高舉過頭！
+        const flip = (progress - 0.36) / 0.30;
+        const arc = Math.sin(flip * Math.PI);
+        pelvis.position.set(0, 1.15 + arc * 1.95, 0);
+        pelvis.rotation.set(flip * Math.PI * 2, 0, 0);
+        torso.rotation.set(0.22 * (1 - flip), 0, 0);
+        head.rotation.set(-0.22, 0, 0);
+        // 右腿刀刃（thigh_r / bones.legL）高舉伸直蓄力下劈
+        bones.legL.rotation.set(-1.75 * Math.min(1, flip * 1.25), 0, -0.04);
+        bones.kneeL.rotation.x = 0.0;
+        bones.legR.rotation.set(0.62 * arc, 0, 0.10);
+        bones.kneeR.rotation.x = 0.72 * arc;
+        bones.armL.rotation.set(-0.85, 0, -1.05);
+        bones.armR.rotation.set(-0.85, 0, 1.05);
+        updateHair(t, 0.96, 1.20, 20, 0.12);
+        updateCoatFluidity(t, 0.84, 0, -1, 18, 0.18);
+      } else if (progress < 0.78) {
+        // 垂直重劈下落著地！
+        const slam = (progress - 0.66) / 0.12;
+        const ease = 1 - Math.pow(1 - slam, 3);
+        pelvis.position.set(0, 1.15 + (1 - ease) * 0.72 - ease * 0.22, 0);
+        pelvis.rotation.set(0.42 * ease, 0, 0);
+        torso.rotation.set(0.32 * ease, 0, 0);
+        head.rotation.set(-0.28 * ease, 0, 0);
+        bones.legL.rotation.set(-1.62 + ease * 0.38, 0, -0.04);
+        bones.kneeL.rotation.x = 0.0;
+        bones.legR.rotation.set(0.42, 0, 0.10);
+        bones.kneeR.rotation.x = 0.96;
+        bones.armR.rotation.set(-1.65, 0, 0.65);
+        bones.armL.rotation.set(0.45, 0, -0.95);
+        updateHair(t, 0.92, 1.10, 18, 0.12);
+        updateCoatFluidity(t, 0.76, 0, -1, 16, 0.16);
+      } else {
+        // 著地重劈短暫定格 → 優雅回正站姿
+        const rec = (progress - 0.78) / 0.22;
+        const hold = rec < 0.38 ? 0 : (rec - 0.38) / 0.62;
+        const ease = 1 - Math.pow(1 - hold, 2);
+        pelvis.position.set(0, 0.93 * (1 - ease) + 1.15 * ease, 0);
+        pelvis.rotation.set(0.42 * (1 - ease), 0, 0);
+        torso.rotation.set(0.32 * (1 - ease), 0, 0);
+        head.rotation.set(-0.28 * (1 - ease), 0, 0);
+        bones.legL.rotation.set(-1.24 * (1 - ease), 0, -0.04 * (1 - ease));
+        bones.kneeL.rotation.x = 0.0;
+        bones.legR.rotation.set(0.42 * (1 - ease), 0, 0.10 * (1 - ease));
+        bones.kneeR.rotation.x = 0.96 * (1 - ease);
+        bones.armR.rotation.set(-1.65 * (1 - ease), 0, 0.65 * (1 - ease));
+        bones.armL.rotation.set(0.45 * (1 - ease), 0, -0.95 * (1 - ease));
+        updateHair(t, 0.75 * (1 - ease) + 0.24 * ease, 0.65 * (1 - ease), 10, 0.08);
+        updateCoatFluidity(t, 0.60 * (1 - ease), 0, -1, 10, 0.10);
+      }
+
+    } else if (state === 'skillQ_follow') {
+      // [靈基 1 Q 反擊追擊派生：高速鎖定跳躍 360° 前空翻 ＋ 垂直重擊下劈（總長 1.15s）]
+      // 0.00~0.49: 騰空高速飛躍 360° 前空翻高舉右腿刀刃 | 0.49~0.64: 垂直全力下劈著地 | 0.64~1.00: 定格收勢站起
+      if (progress < 0.49) {
+        const flip = progress / 0.49;
+        const arc = Math.sin(flip * Math.PI);
+        pelvis.position.set(0, 1.15 + arc * 0.45, 0);
+        pelvis.rotation.set(flip * Math.PI * 2, 0, 0);
+        torso.rotation.set(0.24 * (1 - flip), 0, 0);
+        head.rotation.set(-0.24, 0, 0);
+        // 右腿刀刃（bones.legL -> GLB thigh_r）於頂點高舉伸直蓄力下劈
+        bones.legL.rotation.set(-1.78 * Math.min(1, flip * 1.3), 0, -0.04);
+        bones.kneeL.rotation.x = 0.0;
+        bones.legR.rotation.set(0.65 * arc, 0, 0.10);
+        bones.kneeR.rotation.x = 0.78 * arc;
+        bones.armL.rotation.set(-0.90, 0, -1.08);
+        bones.armR.rotation.set(-0.90, 0, 1.08);
+        updateHair(t, 0.96, 1.25, 22, 0.12);
+        updateCoatFluidity(t, 0.86, 0, -1, 18, 0.18);
+      } else if (progress < 0.64) {
+        const slam = (progress - 0.49) / 0.15;
+        const ease = 1 - Math.pow(1 - slam, 3);
+        pelvis.position.set(0, 1.15 + (1 - ease) * 0.55 - ease * 0.24, 0);
+        pelvis.rotation.set(0.45 * ease, 0, 0);
+        torso.rotation.set(0.34 * ease, 0, 0);
+        head.rotation.set(-0.30 * ease, 0, 0);
+        bones.legL.rotation.set(-1.66 + ease * 0.40, 0, -0.04);
+        bones.kneeL.rotation.x = 0.0;
+        bones.legR.rotation.set(0.44, 0, 0.10);
+        bones.kneeR.rotation.x = 0.98;
+        bones.armR.rotation.set(-1.68, 0, 0.68);
+        bones.armL.rotation.set(0.46, 0, -0.96);
+        updateHair(t, 0.94, 1.12, 18, 0.12);
+        updateCoatFluidity(t, 0.78, 0, -1, 16, 0.16);
+      } else {
+        const rec = (progress - 0.64) / 0.36;
+        const hold = rec < 0.36 ? 0 : (rec - 0.36) / 0.64;
+        const ease = 1 - Math.pow(1 - hold, 2);
+        pelvis.position.set(0, 0.91 * (1 - ease) + 1.15 * ease, 0);
+        pelvis.rotation.set(0.45 * (1 - ease), 0, 0);
+        torso.rotation.set(0.34 * (1 - ease), 0, 0);
+        head.rotation.set(-0.30 * (1 - ease), 0, 0);
+        bones.legL.rotation.set(-1.26 * (1 - ease), 0, -0.04 * (1 - ease));
+        bones.kneeL.rotation.x = 0.0;
+        bones.legR.rotation.set(0.44 * (1 - ease), 0, 0.10 * (1 - ease));
+        bones.kneeR.rotation.x = 0.98 * (1 - ease);
+        bones.armR.rotation.set(-1.68 * (1 - ease), 0, 0.68 * (1 - ease));
+        bones.armL.rotation.set(0.46 * (1 - ease), 0, -0.96 * (1 - ease));
+        updateHair(t, 0.76 * (1 - ease) + 0.24 * ease, 0.65 * (1 - ease), 10, 0.08);
+        updateCoatFluidity(t, 0.62 * (1 - ease), 0, -1, 10, 0.10);
+      }
+
+    } else if (state === 'skillR_follow') {
+      // [靈基 3 R 派生：敵人前後側快速 4 連穿梭踢擊（總長 1.44s）]
+      // 0.00~0.21 前低掃踢 | 0.21~0.42 後高空中弦月踢 | 0.42~0.63 左側橫向旋踢 | 0.63~0.84 右斜劈斬擊 | 0.84~1.00 優雅站定收勢
+      if (progress < 0.21) {
+        // 第 1 擊：前低高速貼地橫掃踢
+        const sub = progress / 0.21;
+        const sw = Math.sin(sub * Math.PI * 0.85);
+        pelvis.position.set(0, 0.92, 0);
+        pelvis.rotation.set(0.38, -0.65 + sw * 1.95, -0.24);
+        torso.rotation.set(0.22, 0.24, 0.12);
+        bones.legR.rotation.set(-1.42 * sw, 0, 0.58 * sw);
+        bones.kneeR.rotation.x = 0.0;
+        bones.legL.rotation.set(0.48, 0, -0.14);
+        bones.kneeL.rotation.x = 0.62;
+        bones.armL.rotation.set(0.35, 0, -1.18);
+        bones.armR.rotation.set(-0.35, 0, 1.18);
+        updateHair(t, 0.86, 0.95, 18, 0.10);
+        updateCoatFluidity(t, 0.70, 0.8, -0.6, 18, 0.16);
+      } else if (progress < 0.42) {
+        // 第 2 擊：後高凌空倒掛弦月踢
+        const sub = (progress - 0.21) / 0.21;
+        const sw = Math.sin(sub * Math.PI * 0.9);
+        pelvis.position.set(0, 1.28, 0);
+        pelvis.rotation.set(-0.46, 0.55 - sw * 1.95, 0.34);
+        torso.rotation.set(-0.28, -0.26, -0.18);
+        bones.legL.rotation.set(-1.72 * sw, 0, -0.45 * sw);
+        bones.kneeL.rotation.x = 0.0;
+        bones.legR.rotation.set(0.55, 0, 0.22);
+        bones.kneeR.rotation.x = 0.48;
+        bones.armL.rotation.set(-0.75, 0, -1.15);
+        bones.armR.rotation.set(0.45, 0, 1.15);
+        updateHair(t, 0.94, 1.05, 20, 0.11);
+        updateCoatFluidity(t, 0.78, -0.7, -0.7, 18, 0.16);
+      } else if (progress < 0.63) {
+        // 第 3 擊：左側高速水平迴旋橫踢
+        const sub = (progress - 0.42) / 0.21;
+        pelvis.position.set(0, 1.16, 0);
+        pelvis.rotation.set(0.14, -sub * Math.PI * 2.0, 0.38);
+        torso.rotation.set(-0.18, 0.22, 0.26);
+        bones.legR.rotation.set(-0.24, -0.42, 1.66);
+        bones.kneeR.rotation.x = 0.0;
+        bones.legL.rotation.set(0.18, 0, -0.26);
+        bones.kneeL.rotation.x = 0.22;
+        bones.armL.rotation.set(0.20, 0, -1.25);
+        bones.armR.rotation.set(0.20, 0, 1.25);
+        updateHair(t, 0.92, 0.92, 20, 0.11);
+        updateCoatFluidity(t, 0.74, Math.cos(pelvis.rotation.y), -Math.sin(pelvis.rotation.y), 18, 0.16);
+      } else if (progress < 0.84) {
+        // 第 4 擊：右斜劈終結斬擊（高舉右腿斜向斬落）
+        const sub = (progress - 0.63) / 0.21;
+        const cleave = 1 - Math.pow(1 - Math.min(1, sub / 0.62), 3);
+        pelvis.position.set(0, 1.24 - cleave * 0.18, 0);
+        pelvis.rotation.set(-0.22 + cleave * 0.56, 0.42 - cleave * 0.85, -0.36 + cleave * 0.52);
+        torso.rotation.set(0.24 * cleave, -0.22 * cleave, 0.12 * cleave);
+        bones.legL.rotation.set(-1.68 + cleave * 0.52, 0.14, -0.48 + cleave * 0.36);
+        bones.kneeL.rotation.x = 0.0;
+        bones.legR.rotation.set(0.32 * cleave, 0, 0.16);
+        bones.kneeR.rotation.x = 0.58 * cleave;
+        bones.armR.rotation.set(-0.85, 0, 1.12);
+        bones.armL.rotation.set(0.45, 0, -1.08);
+        updateHair(t, 0.90, 0.88, 18, 0.10);
+        updateCoatFluidity(t, 0.72, 0.5, -0.85, 16, 0.15);
+      } else {
+        // 優雅站定芭蕾收勢
+        const rec = (progress - 0.84) / 0.16;
+        const ease = 1 - Math.pow(1 - rec, 2.2);
+        pelvis.position.set(0, 1.06 * (1 - ease) + 1.15 * ease, 0);
+        pelvis.rotation.set(0.30 * (1 - ease), -0.35 * (1 - ease), 0.14 * (1 - ease));
+        torso.rotation.set(0.20 * (1 - ease), -0.18 * (1 - ease), 0);
+        bones.legL.rotation.set(-0.92 * (1 - ease), 0, -0.10 * (1 - ease));
+        bones.kneeL.rotation.x = 0.0;
+        bones.legR.rotation.set(0.28 * (1 - ease), 0, 0.14 * (1 - ease));
+        bones.kneeR.rotation.x = 0.48 * (1 - ease);
+        bones.armR.rotation.set(-0.55 * (1 - ease), 0, 0.88 * (1 - ease) + 0.14 * ease);
+        bones.armL.rotation.set(0.32 * (1 - ease), 0, -0.88 * (1 - ease) - 0.14 * ease);
+        updateHair(t, 0.72 * (1 - ease) + 0.24 * ease, 0.65 * (1 - ease), 10, 0.08);
+        updateCoatFluidity(t, 0.55 * (1 - ease), 0, -1, 10, 0.10);
+      }
+
+    } else if (state === 'dodgeBackflip') {
+      // [通用閃避派生：3 連後空翻踢擊 (0~0.533) -> 空中 0.25s 蓄力停頓 (0.533~0.672) -> 高速斜向飛踢突進 (0.672~0.82) -> 緩衝落地 (0.82~1.00)]
+      if (progress < 0.533) {
+        const flipPhase = (progress / 0.533) * 3.0;
+        const flipIdx = Math.min(2, Math.floor(flipPhase));
+        const flipT = flipPhase - flipIdx;
+        const kickLegAlt = flipIdx % 2 === 0;
+        pelvis.position.set(0, 1.15 + Math.sin(flipT * Math.PI) * 0.28, 0);
+        // 俐落 360° 後空翻（rotation.x 負向整圈）
+        pelvis.rotation.set(-flipT * Math.PI * 2, (kickLegAlt ? 0.16 : -0.16) * Math.sin(flipT * Math.PI), 0);
+        torso.rotation.set(-0.24, 0, 0);
+        head.rotation.set(0.22, 0, 0);
+        if (kickLegAlt) {
+          bones.legR.rotation.set(-1.62, 0, 0.18);
+          bones.kneeR.rotation.x = 0.0;
+          bones.legL.rotation.set(0.55, 0, -0.14);
+          bones.kneeL.rotation.x = 0.85;
+        } else {
+          bones.legL.rotation.set(-1.62, 0, -0.18);
+          bones.kneeL.rotation.x = 0.0;
+          bones.legR.rotation.set(0.55, 0, 0.14);
+          bones.kneeR.rotation.x = 0.85;
+        }
+        bones.armL.rotation.set(-0.45, 0, -1.12);
+        bones.armR.rotation.set(-0.45, 0, 1.12);
+        updateHair(t, 0.96, 1.15, 20, 0.12);
+        updateCoatFluidity(t, 0.82, 0, 1, 18, 0.16);
+      } else if (progress < 0.672) {
+        // 空中短暫 0.25s 蓄力滯空姿勢（收腿聚氣）
+        const ch = (progress - 0.533) / 0.139;
+        const vib = Math.sin(t * 42) * 0.015;
+        pelvis.position.set(0, 1.22 + vib, 0);
+        pelvis.rotation.set(0.28 + ch * 0.24, -0.22, 0);
+        torso.rotation.set(0.22, 0.22, 0);
+        head.rotation.set(-0.34, 0, 0);
+        bones.legR.rotation.set(-1.32, 0, 0.16);
+        bones.kneeR.rotation.x = 1.56;
+        bones.legL.rotation.set(-0.78, 0, -0.18);
+        bones.kneeL.rotation.x = 1.12;
+        bones.armL.rotation.set(0.85, 0, -0.95);
+        bones.armR.rotation.set(0.85, 0, 0.95);
+        updateHair(t, 0.85, 0.95, 16, 0.10);
+        updateCoatFluidity(t, 0.68, 0, -1, 14, 0.12);
+      } else if (progress < 0.82) {
+        // 高速斜向下飛踢突進（雙刃化作尖銳飛箭）
+        pelvis.position.set(0, 1.06, 0);
+        pelvis.rotation.set(0.92, 0.14, -0.12);
+        torso.rotation.set(0.28, -0.14, 0);
+        head.rotation.set(-0.68, 0, 0);
+        bones.legR.rotation.set(-1.62, 0, 0.06);
+        bones.kneeR.rotation.x = 0.0;
+        bones.legL.rotation.set(0.68, 0, -0.14);
+        bones.kneeL.rotation.x = 0.92;
+        bones.armL.rotation.set(1.18, 0, -0.78);
+        bones.armR.rotation.set(1.18, 0, 0.78);
+        updateHair(t, 0.98, 1.30, 22, 0.12);
+        updateCoatFluidity(t, 0.88, 0, -1, 20, 0.18);
+      } else {
+        // 安全落地緩衝並優雅站起
+        const land = (progress - 0.82) / 0.18;
+        const ease = 1 - Math.pow(1 - land, 2.2);
+        pelvis.position.set(0, 0.88 * (1 - ease) + 1.15 * ease, 0);
+        pelvis.rotation.set(0.38 * (1 - ease), 0, 0);
+        torso.rotation.set(0.24 * (1 - ease), 0, 0);
+        head.rotation.set(-0.28 * (1 - ease), 0, 0);
+        bones.legR.rotation.set(-0.85 * (1 - ease), 0, 0.12 * (1 - ease));
+        bones.kneeR.rotation.x = 1.12 * (1 - ease);
+        bones.legL.rotation.set(0.42 * (1 - ease), 0, -0.12 * (1 - ease));
+        bones.kneeL.rotation.x = 0.78 * (1 - ease);
+        bones.armL.rotation.set(0.65 * (1 - ease), 0, -0.82 * (1 - ease));
+        bones.armR.rotation.set(0.65 * (1 - ease), 0, 0.82 * (1 - ease));
+        updateHair(t, 0.70 * (1 - ease) + 0.24 * ease, 0.65 * (1 - ease), 10, 0.08);
+        updateCoatFluidity(t, 0.55 * (1 - ease), 0, -1, 10, 0.10);
+      }
+
 } else if (state === 'perfectDodge') {
       // 完美閃避 5 階段後空翻演出（對應圖 5~10）
       if (progress < 0.16) {
@@ -3923,14 +4232,58 @@ export function createMeltryllisModel() {
 
       } else if (progress < 0.76) {
         const subP = (progress - 0.46) / 0.30;
-        pelvis.position.set(0, 1.12 + Math.sin(subP * Math.PI) * 0.45, 0);
-        pelvis.rotation.set(0.28, subP * Math.PI * 16, -0.24);
-        bones.legR.rotation.set(-1.46, 0, 0.48);
-        bones.legL.rotation.set(0.55, 0, -0.18);
-        bones.armL.rotation.set(0.25, 0, -1.32);
-        bones.armR.rotation.set(0.25, 0, 1.32);
-        updateHair(t, 0.92, 0.78, 18, 0.10);
-        updateCoatFluidity(t, 0.68, Math.cos(pelvis.rotation.y), -Math.sin(pelvis.rotation.y), 18, 0.18);
+        if (subP < 0.78) {
+          // 漩渦前期貼地迴旋踢 → 中後期沿水龍捲螺旋盤旋上升
+          const spinLaps = subP < 0.15
+            ? (subP / 0.15) * Math.PI * 5.0
+            : Math.PI * 5.0 + ((subP - 0.15) / 0.63) * Math.PI * 13.0;
+          pelvis.position.set(0, 1.12 + Math.sin(subP * Math.PI) * 0.25, 0);
+          pelvis.rotation.set(0.24, -spinLaps, 0.24);
+          torso.rotation.set(-0.12, -0.18, 0.16);
+          head.rotation.set(0.10, 0.12, -0.14);
+          bones.legR.rotation.set(-1.52, 0, 0.54);
+          bones.kneeR.rotation.x = 0.06;
+          bones.legL.rotation.set(0.52, 0, -0.22);
+          bones.kneeL.rotation.x = 0.24;
+          bones.armL.rotation.set(0.22, 0, -1.36);
+          bones.armR.rotation.set(0.22, 0, 1.36);
+          updateHair(t, 0.94, 0.82, 18, 0.10);
+          updateCoatFluidity(t, 0.72, Math.cos(pelvis.rotation.y), -Math.sin(pelvis.rotation.y), 18, 0.18);
+        } else {
+          // 漩渦頂端躍出 → 空中優雅收勢旋轉（結束旋轉）→ 平滑下落著地緩衝
+          const landT = (subP - 0.78) / 0.22;
+          if (landT < 0.48) {
+            const airT = landT / 0.48;
+            const airEase = 1 - Math.pow(1 - airT, 2.2);
+            pelvis.position.set(0, 1.18 + Math.sin(airT * Math.PI) * 0.14, 0);
+            pelvis.rotation.set(-0.14 * (1 - airT), -airEase * Math.PI * 2, 0.12 * (1 - airT));
+            torso.rotation.set(-0.16 * (1 - airT), 0.22 * (1 - airT), -0.08 * (1 - airT));
+            head.rotation.set(0.14 * (1 - airT), 0, 0);
+            bones.legR.rotation.set(-0.85 * (1 - airT * 0.5), 0, 0.26 * (1 - airT * 0.4));
+            bones.kneeR.rotation.x = 1.15 - airT * 0.45;
+            bones.legL.rotation.set(0.45 * (1 - airT * 0.5), 0, -0.14);
+            bones.kneeL.rotation.x = 0.28 + airT * 0.35;
+            bones.armL.rotation.set(-0.28, 0, -1.24 + airT * 0.32);
+            bones.armR.rotation.set(-0.28, 0, 1.24 - airT * 0.32);
+            updateHair(t, 0.88, 0.72, 14, 0.10);
+            updateCoatFluidity(t, 0.62, Math.cos(pelvis.rotation.y), -Math.sin(pelvis.rotation.y), 14, 0.14);
+          } else {
+            const decT = (landT - 0.48) / 0.52;
+            const crouch = decT * decT;
+            pelvis.position.set(0, 1.16 - crouch * 0.34, 0);
+            pelvis.rotation.set(0.32 * crouch, 0.48 * crouch, 0);
+            torso.rotation.set(0.18 * crouch, -0.48 * crouch, 0);
+            head.rotation.set(-0.32 * crouch, 0.25 * crouch, 0);
+            bones.legL.rotation.set(-0.98 * crouch, 0, -0.22 * crouch);
+            bones.kneeL.rotation.x = 0.24 + crouch * 1.14;
+            bones.legR.rotation.set(-0.68 * crouch, 0, 0.25 * crouch);
+            bones.kneeR.rotation.x = 0.22 + crouch * 0.96;
+            bones.armR.rotation.set(0.75 * crouch, 0, 0.92 - crouch * 0.27);
+            bones.armL.rotation.set(-0.65 * crouch, -0.4 * crouch, -0.92 + crouch * 0.47);
+            updateHair(t, 0.65 - crouch * 0.18, 0.55, 11, 0.08);
+            updateCoatFluidity(t, 0.42 - crouch * 0.20, 0, -1, 11, 0.10);
+          }
+        }
 
       } else if (progress < 0.87) {
         const subP = (progress - 0.76) / 0.11;
@@ -3948,28 +4301,59 @@ export function createMeltryllisModel() {
         updateCoatFluidity(t, 0.22, 0.4 * subP, -0.9, 10, 0.08);
 
       } else {
+        // 終結技：順時針 360° 迴旋蓄勢（rotation.y 遞減負向）→ 左腳（+X 側 thigh_l / legR）筆直高抬面向攝影機定格！
         const subP = (progress - 0.87) / 0.13;
-        const ext = Math.min(1, subP / 0.25);
+        if (subP < 0.28) {
+          const spinT = subP / 0.28;
+          const easeSpin = 1 - Math.pow(1 - spinT, 2.2);
+          pelvis.position.set(0, 0.92 + Math.sin(spinT * Math.PI) * 0.28, 0);
+          // 順時針旋轉（俯視順時針 = rotation.y 負值遞減：0 -> -2π）
+          pelvis.rotation.set(0.18 * (1 - spinT), -easeSpin * Math.PI * 2, 0.14 * spinT);
+          torso.rotation.set(0.12 * (1 - spinT), 0.35 * Math.sin(spinT * Math.PI), 0.10 * spinT);
+          head.rotation.set(-0.18 * (1 - spinT), -0.22 * (1 - spinT), -0.14 * spinT);
 
-        pelvis.position.set(0, 1.24 + Math.sin(ext * Math.PI * 0.5) * 0.10, 0);
-        pelvis.rotation.set(-0.24 * ext, -0.22 * ext, -0.46 * ext);
+          // 左腳（bones.legR -> GLB thigh_l）芭蕾 Passe 提膝蓄力，右腳（bones.legL -> thigh_r）單足軸心順時針旋轉
+          bones.legR.rotation.set(-1.18, 0, 0.38);
+          bones.kneeR.rotation.x = 1.52;
+          bones.legL.rotation.set(0.14, 0, -0.16);
+          bones.kneeL.rotation.x = 0.16;
 
-        torso.rotation.set(-0.34 * ext, 0.28 * ext, -0.36 * ext);
-        head.rotation.set(0.36 * ext, -0.18 * ext, 0.62 * ext);
+          bones.armR.rotation.set(0.35, 0.55, 0.92);
+          bones.forearmR.rotation.set(-0.85, 0, -0.32);
+          bones.armL.rotation.set(0.35, -0.55, -0.92);
+          bones.forearmL.rotation.set(-0.85, 0, 0.32);
 
-        bones.legL.rotation.set(0.18 * ext, -0.12 * ext, -1.62 * ext);
-        bones.kneeL.rotation.x = 0.0;
+          updateHair(t, 0.95, 0.88, 20, 0.10);
+          updateCoatFluidity(t, 0.68, Math.cos(pelvis.rotation.y), -Math.sin(pelvis.rotation.y), 18, 0.18);
+        } else {
+          const extRaw = Math.min(1, (subP - 0.28) / 0.16);
+          const ext = 1 - Math.pow(1 - extRaw, 3);
 
-        bones.legR.rotation.set(-0.14 * ext, 0.10 * ext, 0.44 * ext);
-        bones.kneeR.rotation.x = 0.04;
+          pelvis.position.set(0, 1.24 + Math.sin(ext * Math.PI * 0.5) * 0.12, 0);
+          // 終結定格朝向往攝影機方向微轉 +30°（rotation.y: -0.34 -> +0.18，+Math.PI/6），讓胸口與臉龐正對鏡頭露出眼神
+          pelvis.rotation.set(-0.18 * ext, 0.18 * ext, 0.38 * ext);
 
-        bones.armR.rotation.set(-0.95 * ext, 0.35 * ext, 0.82 * ext);
-        bones.forearmR.rotation.set(-1.35 * ext, 0, -0.45 * ext);
-        bones.armL.rotation.set(0.45 * ext, -0.25 * ext, -1.05 * ext);
-        bones.forearmL.rotation.set(-0.35 * ext, 0, 0.35 * ext);
+          // 稍微抬起下巴並轉向鏡頭，避免領口遮擋臉部
+          torso.rotation.set(-0.20 * ext, 0.26 * ext, 0.28 * ext);
+          head.rotation.set(0.08 * ext, 0.34 * ext, -0.32 * ext);
 
-        updateHair(t, 0.96, 0.85, 15, 0.09);
-        updateCoatFluidity(t, 0.52 * ext, -0.82, -0.58, 13, 0.15);
+          // 左腳（bones.legR -> GLB thigh_l / foot_l）筆直高抬並向前微扣，維持腳尖刀刃與鞋跟直指攝影機！
+          bones.legR.rotation.set(-0.24 * ext, -0.60 * ext, 1.54 * ext);
+          bones.kneeR.rotation.x = 0.0;
+
+          // 右腳（bones.legL -> GLB thigh_r）挺直支撐地面
+          bones.legL.rotation.set(0.12 * ext, -0.08 * ext, -0.36 * ext);
+          bones.kneeL.rotation.x = 0.04;
+
+          // 雙臂優雅向外展開壓低（避免袖口與手臂擋住臉部與視線）
+          bones.armL.rotation.set(0.18 * ext, 0.25 * ext, -1.05 * ext);
+          bones.forearmL.rotation.set(-0.32 * ext, 0, 0.25 * ext);
+          bones.armR.rotation.set(0.32 * ext, -0.22 * ext, 0.68 * ext);
+          bones.forearmR.rotation.set(-0.22 * ext, 0, -0.18 * ext);
+
+          updateHair(t, 0.96, 0.85, 15, 0.09);
+          updateCoatFluidity(t, 0.55 * ext, 0.82, -0.58, 13, 0.15);
+        }
       }
     }
 

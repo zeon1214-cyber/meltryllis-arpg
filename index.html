@@ -170,9 +170,81 @@
       box-shadow: 0 0 22px rgba(253, 224, 71, 0.95), inset 0 0 14px rgba(251, 191, 36, 0.55);
       animation: comboGlow 0.55s infinite alternate;
     }
+    .skill-slot.combo-ready-cyan {
+      border-color: #7df9ff;
+      box-shadow: 0 0 22px rgba(56, 189, 248, 0.96), inset 0 0 14px rgba(125, 249, 255, 0.58);
+      animation: comboGlowCyan 0.45s infinite alternate;
+    }
+    .skill-slot.swallow-ready {
+      border-color: rgba(125, 249, 255, 0.92);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.65), inset 0 0 10px rgba(186, 230, 253, 0.30);
+    }
     @keyframes comboGlow {
       from { transform: scale(1); }
       to { transform: scale(1.07); }
+    }
+    @keyframes comboGlowCyan {
+      from { transform: scale(1); box-shadow: 0 0 16px rgba(56, 189, 248, 0.85), inset 0 0 10px rgba(125, 249, 255, 0.45); }
+      to { transform: scale(1.08); box-shadow: 0 0 28px rgba(125, 249, 255, 1), inset 0 0 16px rgba(224, 242, 254, 0.75); }
+    }
+    /* 靈基 1 [Q] 魔劍反擊蓄力計時條（位於技能列正上方，純 CSS 零 GPU 負擔） */
+    #q-counter-bar-wrap {
+      position: fixed;
+      left: 50%;
+      bottom: 104px;
+      transform: translateX(-50%);
+      width: 280px;
+      padding: 6px 12px 8px;
+      border-radius: 10px;
+      background: rgba(6, 14, 34, 0.82);
+      border: 1.5px solid rgba(56, 189, 248, 0.78);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(8px);
+      z-index: 48;
+      display: none;
+      pointer-events: none;
+    }
+    #q-counter-bar-wrap.active { display: block; }
+    #q-counter-bar-wrap.perfect-zone {
+      border-color: #fde047;
+      box-shadow: 0 0 24px rgba(253, 224, 71, 0.85), inset 0 0 12px rgba(254, 240, 138, 0.25);
+    }
+    .qcb-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.9px;
+      color: #bae6fd;
+      margin-bottom: 5px;
+      font-family: monospace;
+    }
+    #q-counter-bar-wrap.perfect-zone .qcb-header { color: #fef08a; }
+    .qcb-track {
+      position: relative;
+      height: 10px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.92);
+      overflow: hidden;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+    }
+    #q-counter-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 6px;
+      background: linear-gradient(90deg, #0ea5e9 0%, #7df9ff 48%, #fde047 82%, #ffffff 100%);
+      box-shadow: 0 0 12px rgba(125, 249, 255, 0.9);
+      transition: width 0.03s linear;
+    }
+    .qcb-perfect-mark {
+      position: absolute;
+      left: 80%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #fef08a;
+      box-shadow: 0 0 6px #fde047;
     }
     .lock-overlay {
       position: absolute;
@@ -207,7 +279,13 @@
       display: none;
       pointer-events: none;
     }
-    .skill-slot.combo-ready .combo-badge { display: block; }
+    .combo-badge.cyan {
+      background: linear-gradient(90deg, #0ea5e9, #7df9ff);
+      color: #031526;
+      box-shadow: 0 0 12px rgba(125, 249, 255, 0.95);
+    }
+    .skill-slot.combo-ready .combo-badge,
+    .skill-slot.combo-ready-cyan .combo-badge { display: block; }
     .skill-slot img.skill-img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .skill-slot .skill-key {
       position: absolute;
@@ -360,6 +438,92 @@
       width: 100%;
       background: linear-gradient(90deg, #b91c1c, #ff2a6d, #ff9e00);
       transition: width 0.12s;
+    }
+    #boss-bar-fill.bar-violet {
+      background: linear-gradient(90deg, #581c87, #a855f7, #ec4899);
+    }
+    #boss-bar-fill.bar-gold {
+      background: linear-gradient(90deg, #b45309, #f59e0b, #fef08a);
+    }
+    #boss-bar-fill.bar-final {
+      background: linear-gradient(90deg, #991b1b, #e11d48, #fde047);
+    }
+    #boss-bar-fill.bar-locked {
+      box-shadow: 0 0 14px rgba(125, 249, 255, 0.95);
+      filter: brightness(1.18);
+    }
+    /* FGO 經典菱形／盾牌狀 BREAK 多血條指示器（僅 SE.RA.PH 難度顯示） */
+    .boss-break-row {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 5px;
+      gap: 8px;
+    }
+    .boss-break-row.visible { display: flex; }
+    .boss-break-pips {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .break-pip {
+      width: 13px;
+      height: 13px;
+      transform: rotate(45deg);
+      border: 1.5px solid #fde047;
+      background: linear-gradient(135deg, #ff4fa3, #9b2c8e);
+      box-shadow: 0 0 10px rgba(255, 79, 163, 0.9), inset 0 0 4px #ffffff;
+      transition: all 0.35s ease;
+    }
+    .break-pip.gold {
+      background: linear-gradient(135deg, #fef08a, #d97706);
+      box-shadow: 0 0 10px rgba(253, 224, 71, 0.95), inset 0 0 4px #ffffff;
+    }
+    .break-pip.broken {
+      background: rgba(30, 41, 59, 0.72);
+      border-color: rgba(148, 163, 184, 0.45);
+      box-shadow: none;
+      transform: rotate(45deg) scale(0.76);
+      opacity: 0.45;
+    }
+    .boss-break-label {
+      font-family: monospace;
+      font-size: 10px;
+      font-weight: 900;
+      letter-spacing: 1.4px;
+      color: #fde68a;
+      text-shadow: 0 0 8px rgba(251, 191, 36, 0.75);
+    }
+    #boss-break-fx {
+      position: fixed;
+      top: 86px;
+      left: 50%;
+      transform: translateX(-50%) scale(1.3);
+      z-index: 215;
+      font-family: 'Noto Serif TC', Georgia, serif;
+      font-size: clamp(32px, 4.8vw, 56px);
+      font-weight: 900;
+      letter-spacing: 0.22em;
+      color: #fffbeb;
+      -webkit-text-stroke: 1.5px #e11d48;
+      text-shadow:
+        0 0 18px #fde047,
+        0 0 42px #ff2a6d,
+        0 4px 16px rgba(0, 0, 0, 0.95);
+      pointer-events: none;
+      opacity: 0;
+      display: none;
+    }
+    #boss-break-fx.active {
+      display: block;
+      animation: bossBreakStamp 1.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @keyframes bossBreakStamp {
+      0%   { opacity: 0; transform: translateX(-50%) scale(2.1) rotate(-4deg); filter: blur(4px); }
+      14%  { opacity: 1; transform: translateX(-50%) scale(0.96) rotate(0deg); filter: blur(0px); }
+      24%  { opacity: 1; transform: translateX(-50%) scale(1.04) rotate(0deg); }
+      72%  { opacity: 1; transform: translateX(-50%) scale(1.00) rotate(0deg); }
+      100% { opacity: 0; transform: translateX(-50%) scale(1.22) translateY(-14px); filter: blur(2px); }
     }
 
     #lockon-reticle {
@@ -756,9 +920,8 @@
       z-index: 100;
       background: #040b1a;
       display: flex;
-      align-items: flex-end;
-      justify-content: flex-start;
-      padding: 0 0 7vh 18.5%;
+      align-items: center;
+      justify-content: center;
       transition: opacity 0.6s ease, visibility 0.6s ease;
     }
     #title-screen.hidden {
@@ -766,10 +929,17 @@
       visibility: hidden;
       pointer-events: none;
     }
+    /* 與 16:9 主視覺背景嚴格對齊的舞台容器，確保任何螢幕比例下 UI 皆穩穩落在背景圖金框內 */
+    .title-stage {
+      position: relative;
+      width: min(100vw, 177.7778vh);
+      height: min(100vh, 56.25vw);
+      overflow: hidden;
+    }
     .title-bg-layer {
       position: absolute;
       inset: 0;
-      background-size: contain;
+      background-size: 100% 100%;
       background-repeat: no-repeat;
       background-position: center;
       transition: opacity 1.6s ease-in-out;
@@ -777,113 +947,548 @@
     #title-bg-1 { background-image: url('./title_1.jpeg'); opacity: 1; }
     #title-bg-2 { background-image: url('./title_2.jpeg'); opacity: 0; }
 
+    /* 左下雙欄集中容器：等比例放大 ~1.2 倍，飽滿貼合副標題正下方與 Ver 1.27 版權字正上方 */
+    .title-hub {
+      position: absolute;
+      left: 5.4%;
+      bottom: 8.6%;
+      z-index: 6;
+      width: 41.5%;
+      min-width: 445px;
+      max-width: 575px;
+      display: flex;
+      align-items: stretch;
+      gap: 14px;
+    }
+
+    /* 左欄（約 60%）：難度選擇與 GAME START */
     .title-menu-card {
-      position: relative;
-      z-index: 5;
-      width: 360px;
-      padding: 18px 20px;
-      background: rgba(6, 16, 38, 0.72);
-      border: 1.5px solid rgba(92, 225, 230, 0.7);
-      border-radius: 12px;
-      backdrop-filter: blur(8px);
-      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(56, 189, 248, 0.14);
+      flex: 0 0 60%;
+      min-width: 0;
+      padding: 13px 15px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: rgba(6, 16, 38, 0.78);
+      border: 1.5px solid rgba(92, 225, 230, 0.74);
+      border-radius: 11px;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.64), inset 0 0 18px rgba(56, 189, 248, 0.15);
     }
 
     .diff-header {
-      font-size: 11px;
+      font-size: 11.5px;
       font-weight: 800;
-      letter-spacing: 2px;
+      letter-spacing: 1.7px;
       color: #93c5fd;
       text-align: center;
-      margin-bottom: 8px;
+      margin-bottom: 7px;
     }
-    .diff-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 14px; }
+    .diff-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
     .diff-btn {
       width: 100%;
-      padding: 8px 12px;
+      padding: 7px 11px;
       text-align: left;
-      background: rgba(12, 28, 64, 0.78);
-      border: 1.5px solid rgba(148, 163, 184, 0.4);
-      border-radius: 6px;
+      background: rgba(12, 28, 64, 0.82);
+      border: 1.5px solid rgba(148, 163, 184, 0.38);
+      border-radius: 7px;
       color: #e2f1ff;
       cursor: pointer;
       transition: all 0.18s;
     }
-    .diff-btn:hover { border-color: #7cebff; transform: translateX(4px); }
-    .diff-btn .d-title { font-size: 13px; font-weight: 800; letter-spacing: 0.8px; }
-    .diff-btn .d-desc { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
+    .diff-btn:hover { border-color: #7cebff; transform: translateX(3px); }
+    .diff-btn .d-title { font-size: 13.5px; font-weight: 800; letter-spacing: 0.45px; line-height: 1.22; }
+    .diff-btn .d-desc {
+      font-size: 11px;
+      color: #cbd5e1;
+      margin-top: 2px;
+      line-height: 1.24;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
     .diff-btn.active[data-diff="casual"] {
       border-color: #38bdf8;
-      background: linear-gradient(90deg, rgba(14, 116, 144, 0.65), rgba(12, 28, 64, 0.85));
-      box-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+      background: linear-gradient(90deg, rgba(14, 116, 144, 0.68), rgba(12, 28, 64, 0.88));
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
     }
     .diff-btn.active[data-diff="standard"] {
       border-color: #fbbf24;
-      background: linear-gradient(90deg, rgba(180, 83, 9, 0.65), rgba(12, 28, 64, 0.85));
-      box-shadow: 0 0 14px rgba(251, 191, 36, 0.45);
+      background: linear-gradient(90deg, rgba(180, 83, 9, 0.68), rgba(12, 28, 64, 0.88));
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.45);
     }
     .diff-btn.active[data-diff="seraph"] {
       border-color: #f43f5e;
-      background: linear-gradient(90deg, rgba(159, 18, 57, 0.7), rgba(12, 28, 64, 0.85));
-      box-shadow: 0 0 14px rgba(244, 63, 94, 0.5);
+      background: linear-gradient(90deg, rgba(159, 18, 57, 0.72), rgba(12, 28, 64, 0.88));
+      box-shadow: 0 0 12px rgba(244, 63, 94, 0.5);
     }
+    .diff-btn.locked {
+      opacity: 0.56;
+      filter: saturate(0.45);
+      border-color: rgba(148, 163, 184, 0.28);
+      background: rgba(10, 18, 40, 0.74);
+      cursor: not-allowed;
+    }
+    .diff-btn.locked:hover {
+      border-color: rgba(244, 63, 94, 0.55);
+      transform: none;
+    }
+    .diff-btn.locked .d-title { color: #cbd5e1; }
+    .diff-btn.locked .d-desc { color: #fda4af; }
+    .diff-lock-badge {
+      display: inline-block;
+      margin-right: 4px;
+      font-size: 12px;
+      vertical-align: 1px;
+    }
+    .diff-btn.lock-shake {
+      animation: diffLockedShake 0.36s ease;
+    }
+    @keyframes diffLockedShake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-5px); }
+      45% { transform: translateX(5px); }
+      70% { transform: translateX(-3px); }
+    }
+
+    /* ================= 靈基修復（一次免費復活）與二度戰敗結算彈窗 ================= */
+    #revive-modal, #defeat-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 420;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 42%, rgba(28, 8, 28, 0.82) 0%, rgba(4, 8, 22, 0.94) 100%);
+      backdrop-filter: blur(8px);
+      padding: 20px;
+    }
+    #revive-modal.show, #defeat-modal.show { display: flex; }
+    .revive-card, .defeat-card {
+      width: min(490px, 92vw);
+      background: linear-gradient(160deg, rgba(16, 22, 52, 0.95) 0%, rgba(28, 10, 34, 0.96) 100%);
+      border: 1.5px solid rgba(251, 191, 36, 0.65);
+      border-radius: 14px;
+      padding: 26px 28px 24px;
+      text-align: center;
+      box-shadow: 0 0 42px rgba(251, 191, 36, 0.28), inset 0 0 24px rgba(244, 63, 94, 0.14);
+      color: #f8fafc;
+    }
+    .defeat-card {
+      border-color: rgba(244, 63, 94, 0.65);
+      box-shadow: 0 0 44px rgba(244, 63, 94, 0.30), inset 0 0 24px rgba(56, 189, 248, 0.10);
+    }
+    .command-seal-emblem {
+      width: 68px;
+      height: 68px;
+      margin: 0 auto 12px;
+      border-radius: 50%;
+      border: 2px solid rgba(251, 191, 36, 0.78);
+      background: radial-gradient(circle, rgba(244, 63, 94, 0.35) 0%, rgba(127, 29, 29, 0.18) 65%, transparent 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 30px;
+      color: #fde047;
+      text-shadow: 0 0 18px rgba(244, 63, 94, 0.95), 0 0 26px rgba(251, 191, 36, 0.85);
+      box-shadow: 0 0 24px rgba(244, 63, 94, 0.45);
+      animation: sealPulse 2.2s ease-in-out infinite;
+    }
+    @keyframes sealPulse {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 22px rgba(244, 63, 94, 0.42); }
+      50% { transform: scale(1.06); box-shadow: 0 0 34px rgba(251, 191, 36, 0.72); }
+    }
+    .revive-tag, .defeat-tag {
+      font-family: monospace;
+      font-size: 11px;
+      letter-spacing: 3px;
+      color: #fde68a;
+      margin-bottom: 6px;
+    }
+    .defeat-tag { color: #fda4af; }
+    .revive-title, .defeat-title {
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: 2px;
+      margin: 0 0 10px;
+      color: #fffbeb;
+      text-shadow: 0 0 16px rgba(251, 191, 36, 0.55);
+    }
+    .defeat-title {
+      color: #fff1f2;
+      text-shadow: 0 0 16px rgba(244, 63, 94, 0.65);
+    }
+    .revive-desc, .defeat-desc {
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: #e2e8f0;
+      margin: 0 0 18px;
+    }
+    .defeat-tip-box {
+      background: rgba(14, 116, 144, 0.24);
+      border: 1px solid rgba(56, 189, 248, 0.52);
+      border-radius: 9px;
+      padding: 10px 14px;
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: #bae6fd;
+      line-height: 1.55;
+    }
+    .revive-confirm-btn {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 9px;
+      border: 2px solid #fde047;
+      background: linear-gradient(90deg, #b91c1c, #e11d48, #d97706);
+      color: #ffffff;
+      font-size: 15.5px;
+      font-weight: 900;
+      letter-spacing: 1.8px;
+      cursor: pointer;
+      box-shadow: 0 0 22px rgba(244, 63, 94, 0.55);
+      transition: transform 0.15s, filter 0.15s;
+    }
+    .revive-confirm-btn:hover { transform: scale(1.02); filter: brightness(1.12); }
+    .revive-giveup-btn {
+      margin-top: 10px;
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.36);
+      background: rgba(15, 23, 42, 0.72);
+      color: #94a3b8;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.16s;
+    }
+    .revive-giveup-btn:hover { border-color: #fda4af; color: #ffe4e6; }
+    .defeat-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .defeat-retreat-btn {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 9px;
+      border: 2px solid #38bdf8;
+      background: linear-gradient(90deg, #0369a1, #0284c7, #2563eb);
+      color: #ffffff;
+      font-size: 14.5px;
+      font-weight: 900;
+      letter-spacing: 1.2px;
+      cursor: pointer;
+      box-shadow: 0 0 20px rgba(56, 189, 248, 0.45);
+      transition: transform 0.15s, filter 0.15s;
+    }
+    .defeat-retreat-btn:hover { transform: scale(1.02); filter: brightness(1.12); }
+    .defeat-sub-row {
+      display: flex;
+      gap: 10px;
+    }
+    .defeat-secondary-btn {
+      flex: 1;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      background: rgba(15, 23, 42, 0.85);
+      color: #e2e8f0;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.16s;
+    }
+    .defeat-secondary-btn:hover { border-color: #fbbf24; color: #fef08a; background: rgba(30, 41, 59, 0.92); }
 
     .start-main-btn {
       width: 100%;
-      padding: 11px 0;
+      padding: 10.5px 0;
       font-size: 15px;
       font-weight: 900;
-      letter-spacing: 3px;
+      letter-spacing: 2.2px;
       color: #fff;
       background: linear-gradient(90deg, #2563eb, #0ea5e9, #ec4899);
       border: 2px solid #fde047;
       border-radius: 8px;
       cursor: pointer;
-      box-shadow: 0 0 18px rgba(56, 189, 248, 0.5);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.52);
       transition: transform 0.15s, filter 0.15s;
-      margin-bottom: 9px;
+      margin-bottom: 0;
     }
     .start-main-btn:hover { transform: scale(1.02); filter: brightness(1.15); }
 
-    .title-sub-btns { display: flex; gap: 8px; }
-    .title-sub-btn {
+    /* 右欄（約 40%）：垂直排列四顆功能按鈕，高度與左欄完全齊平 */
+    .title-right-dock {
       flex: 1;
-      padding: 6px 0;
-      font-size: 12px;
-      font-weight: 700;
-      background: rgba(15, 32, 70, 0.85);
-      color: #bae6fd;
-      border: 1px solid rgba(92, 225, 230, 0.45);
-      border-radius: 6px;
-      cursor: pointer;
+      min-width: 0;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 7px;
+      background: rgba(6, 16, 38, 0.78);
+      border: 1.5px solid rgba(92, 225, 230, 0.74);
+      border-radius: 11px;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.64), inset 0 0 18px rgba(56, 189, 248, 0.15);
     }
-    .title-sub-btn:hover { border-color: #fde047; color: #fff; }
+    .title-sub-btn {
+      width: 100%;
+      flex: 1;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.85px;
+      background: rgba(14, 34, 74, 0.86);
+      color: #d6f0ff;
+      border: 1px solid rgba(92, 225, 230, 0.54);
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.16s;
+      white-space: nowrap;
+    }
+    .title-sub-btn:hover {
+      border-color: #fde047;
+      background: rgba(28, 60, 124, 0.94);
+      color: #fff;
+      transform: translateY(-1px);
+    }
+    .title-patch-btn {
+      border-color: rgba(251, 191, 36, 0.55);
+      background: linear-gradient(90deg, rgba(24, 34, 76, 0.9), rgba(56, 22, 68, 0.86));
+      color: #fef3c7;
+    }
+    .title-patch-btn:hover {
+      border-color: #fde047;
+      background: linear-gradient(90deg, rgba(37, 56, 118, 0.95), rgba(88, 28, 102, 0.94));
+      color: #fffbeb;
+    }
 
-    #guide-modal {
+    @media (max-height: 760px), (max-width: 1280px) {
+      .title-hub {
+        left: 5.0%;
+        bottom: 8.4%;
+        width: 41.5%;
+        min-width: 390px;
+        max-width: 500px;
+        gap: 10px;
+      }
+      .title-menu-card, .title-right-dock { padding: 9px 11px; }
+      .diff-header { font-size: 10.5px; margin-bottom: 5px; }
+      .diff-list { gap: 4px; margin-bottom: 7px; }
+      .diff-btn { padding: 5px 8px; }
+      .diff-btn .d-title { font-size: 12px; }
+      .diff-btn .d-desc { font-size: 10px; }
+      .start-main-btn { padding: 8px 0; font-size: 13px; }
+      .title-sub-btn { padding: 6px 8px; font-size: 12px; }
+    }
+
+    #guide-modal, #patch-notes-modal {
       position: fixed;
       inset: 0;
-      z-index: 120;
+      z-index: 125;
       background: rgba(4, 10, 26, 0.86);
-      backdrop-filter: blur(8px);
+      backdrop-filter: blur(10px);
       display: none;
       align-items: center;
       justify-content: center;
+      padding: 20px;
     }
 
-    #guide-modal.show { display: flex; }
+    #guide-modal.show, #patch-notes-modal.show { display: flex; }
     .guide-box {
-      width: 520px;
-      max-width: 92vw;
+      width: 620px;
+      max-width: 94vw;
+      max-height: 86vh;
+      overflow-y: auto;
       background: linear-gradient(160deg, rgba(12, 28, 66, 0.96), rgba(26, 14, 52, 0.96));
       border: 1.5px solid #5ce1e6;
-      border-radius: 12px;
-      padding: 24px;
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.8);
+      border-radius: 14px;
+      padding: 24px 26px;
+      box-shadow: 0 12px 38px rgba(0, 0, 0, 0.84), inset 0 0 22px rgba(56, 189, 248, 0.12);
     }
-    .guide-box h3 { color: #fde047; font-size: 20px; margin-bottom: 12px; letter-spacing: 2px; }
-    .guide-box ul { list-style: none; font-size: 13px; line-height: 1.85; color: #dbeafe; margin-bottom: 18px; }
+    .guide-box h3 { color: #fde047; font-size: 20px; margin-bottom: 14px; letter-spacing: 2px; }
+    .guide-box ul { list-style: none; font-size: 13px; line-height: 1.82; color: #dbeafe; margin-bottom: 14px; }
     .guide-box li b { color: #7cebff; }
+    .guide-section-box {
+      background: rgba(8, 19, 46, 0.72);
+      border: 1px solid rgba(92, 225, 230, 0.36);
+      border-left: 3px solid #fde047;
+      border-radius: 9px;
+      padding: 11px 14px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      line-height: 1.72;
+      color: #e2e8f0;
+    }
+    .guide-section-box.cg-accent {
+      border-left-color: #f472b6;
+      background: rgba(34, 12, 46, 0.62);
+    }
+    .guide-section-title {
+      font-weight: 900;
+      font-size: 13.5px;
+      color: #fde68a;
+      letter-spacing: 1px;
+      margin-bottom: 4px;
+    }
+    .guide-section-box.cg-accent .guide-section-title { color: #fbcfe8; }
+    .guide-section-box b { color: #7cebff; }
+
+    /* ================= 遊戲更新日誌（PATCH NOTES）玻璃擬態彈窗 ================= */
+    .patch-box {
+      width: 680px;
+      max-width: 94vw;
+      max-height: 86vh;
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(155deg, rgba(11, 22, 54, 0.94) 0%, rgba(30, 12, 48, 0.95) 100%);
+      border: 1.5px solid rgba(251, 191, 36, 0.65);
+      border-radius: 15px;
+      padding: 22px 26px 20px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.85), 0 0 32px rgba(56, 189, 248, 0.22), inset 0 0 24px rgba(244, 114, 182, 0.10);
+      color: #f1f5f9;
+    }
+    .patch-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.28);
+    }
+    .patch-head h3 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: 2px;
+      color: #fde047;
+      text-shadow: 0 0 14px rgba(251, 191, 36, 0.45);
+    }
+    .patch-head-sub {
+      font-family: monospace;
+      font-size: 11px;
+      color: #7dd3fc;
+      letter-spacing: 2px;
+      margin-top: 3px;
+    }
+    .patch-scroll {
+      overflow-y: auto;
+      padding-right: 6px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .patch-version-card {
+      background: rgba(8, 18, 42, 0.72);
+      border: 1px solid rgba(92, 225, 230, 0.35);
+      border-radius: 11px;
+      padding: 14px 16px;
+    }
+    .patch-version-card.latest {
+      border-color: rgba(251, 191, 36, 0.58);
+      background: linear-gradient(135deg, rgba(24, 18, 56, 0.82), rgba(46, 14, 46, 0.76));
+      box-shadow: inset 0 0 20px rgba(251, 191, 36, 0.08);
+    }
+    .patch-ver-header {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .patch-ver-pill {
+      font-family: monospace;
+      font-size: 12px;
+      font-weight: 900;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #0ea5e9, #6366f1);
+      color: #ffffff;
+      letter-spacing: 1px;
+    }
+    .patch-version-card.latest .patch-ver-pill {
+      background: linear-gradient(90deg, #f59e0b, #ec4899);
+      color: #fffbeb;
+    }
+    .patch-ver-title {
+      font-size: 15px;
+      font-weight: 900;
+      color: #fffbeb;
+      letter-spacing: 0.8px;
+    }
+    .patch-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13px;
+      line-height: 1.72;
+      color: #dbeafe;
+    }
+    .patch-list li { margin-bottom: 6px; }
+    .patch-list li:last-child { margin-bottom: 0; }
+    .patch-list b { color: #fde68a; }
+
+    /* ================= 一次性啟動標題畫面（Startup Splash Screen） ================= */
+    #startup-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 500;
+      background: #000000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      opacity: 1;
+      transition: opacity 0.85s ease;
+      overflow: hidden;
+    }
+    #startup-splash.active { display: flex; }
+    #startup-splash.fade-out {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #startup-splash-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      opacity: 0;
+      transform: scale(1.03);
+      transition: opacity 0.8s ease, transform 3.4s ease-out;
+      user-select: none;
+      pointer-events: none;
+    }
+    #startup-splash.revealed #startup-splash-img {
+      opacity: 1;
+      transform: scale(1.0);
+    }
+    .startup-splash-skip {
+      position: absolute;
+      right: 26px;
+      bottom: 22px;
+      font-family: monospace;
+      font-size: 12px;
+      letter-spacing: 2px;
+      color: rgba(226, 241, 255, 0.72);
+      background: rgba(6, 12, 28, 0.56);
+      border: 1px solid rgba(125, 211, 252, 0.35);
+      border-radius: 999px;
+      padding: 5px 14px;
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+      animation: splashSkipPulse 2s ease-in-out infinite;
+    }
+    @keyframes splashSkipPulse {
+      0%, 100% { opacity: 0.45; }
+      50% { opacity: 0.92; }
+    }
 
       /* 音訊設定彈窗 */
     #audio-modal {
@@ -934,6 +1539,1909 @@
     }
     .audio-val { font-family: monospace; color: #7cebff; font-size: 11px; }
 
+    /* =====================================================================
+       [PAUSE MENU / MEMORY GALLERY / LIGHTBOX / MEMORY TOAST]
+       SE.RA.PH 深海電子毛玻璃質感 ＋ 青藍電路細線 ＋ 金色點綴
+       ===================================================================== */
+    .title-gallery-btn {
+      width: 100%;
+      flex: 1.45;
+      padding: 10px 12px;
+      margin-bottom: 0;
+      border-radius: 8px;
+      border: 1.5px solid rgba(92, 225, 230, 0.76);
+      background: linear-gradient(135deg, rgba(14, 42, 92, 0.92), rgba(48, 20, 82, 0.92));
+      color: #e0f7ff;
+      font-size: 13.5px;
+      font-weight: 800;
+      letter-spacing: 0.9px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
+      transition: all 0.2s;
+    }
+    .title-gallery-btn:hover {
+      border-color: #fde047;
+      box-shadow: 0 0 22px rgba(253, 224, 71, 0.5);
+      transform: translateY(-2px);
+    }
+    .gallery-prog-pill {
+      padding: 2px 10px;
+      border-radius: 12px;
+      background: rgba(251, 191, 36, 0.2);
+      border: 1px solid rgba(253, 224, 71, 0.75);
+      color: #fef08a;
+      font-family: monospace;
+      font-size: 13px;
+      font-weight: 900;
+    }
+    @media (max-height: 760px), (max-width: 1280px) {
+      .title-gallery-btn { padding: 7px 9px; font-size: 12px; gap: 4px; }
+      .gallery-prog-pill { font-size: 11.5px; padding: 1px 8px; }
+    }
+
+    /* 暫停選單 */
+    #pause-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      background: rgba(4, 10, 26, 0.78);
+      backdrop-filter: blur(10px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    #pause-modal.show { display: flex; }
+    .pause-box {
+      width: 380px;
+      max-width: 92vw;
+      background: linear-gradient(160deg, rgba(10, 24, 58, 0.94), rgba(22, 12, 46, 0.94));
+      border: 1.5px solid rgba(92, 225, 230, 0.75);
+      border-radius: 14px;
+      padding: 24px 24px 20px;
+      box-shadow: 0 14px 44px rgba(0, 0, 0, 0.82), 0 0 28px rgba(56, 189, 248, 0.25);
+      text-align: center;
+    }
+    .pause-box h3 {
+      color: #fef08a;
+      font-size: 18px;
+      letter-spacing: 2.5px;
+      margin-bottom: 4px;
+      text-shadow: 0 0 12px rgba(251, 191, 36, 0.5);
+    }
+    .pause-sub {
+      font-size: 11px;
+      color: #7cebff;
+      letter-spacing: 1.5px;
+      margin-bottom: 18px;
+    }
+    .pause-btn {
+      width: 100%;
+      padding: 11px 14px;
+      margin-bottom: 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(92, 225, 230, 0.48);
+      background: rgba(16, 36, 80, 0.8);
+      color: #e6f4ff;
+      font-size: 13.5px;
+      font-weight: 800;
+      letter-spacing: 1.2px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: all 0.18s;
+    }
+    .pause-btn.primary {
+      background: linear-gradient(90deg, #0ea5e9, #6366f1);
+      border-color: #bae6fd;
+      justify-content: center;
+      color: #fff;
+    }
+    .pause-btn:hover {
+      border-color: #fde047;
+      background: rgba(30, 58, 120, 0.95);
+      transform: translateY(-1px);
+    }
+    .pause-btn.primary:hover {
+      filter: brightness(1.12);
+    }
+
+    /* 記憶相簿 Grid Modal */
+    #gallery-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 140;
+      background:
+        radial-gradient(circle at 20% 15%, rgba(56, 189, 248, 0.16), transparent 45%),
+        radial-gradient(circle at 80% 85%, rgba(168, 85, 247, 0.18), transparent 45%),
+        rgba(4, 11, 28, 0.88);
+      backdrop-filter: blur(18px);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 28px;
+      overflow-y: auto;
+    }
+    #gallery-modal.show { display: flex; }
+    .gallery-shell {
+      width: 1260px;
+      max-width: 96vw;
+      background: rgba(7, 18, 44, 0.78);
+      border: 1.5px solid rgba(92, 225, 230, 0.58);
+      border-radius: 14px;
+      padding: 20px 24px 26px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.85), inset 0 0 28px rgba(56, 189, 248, 0.12);
+      position: relative;
+    }
+    .gallery-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid rgba(92, 225, 230, 0.32);
+    }
+    .gallery-title-group h2 {
+      font-size: 22px;
+      letter-spacing: 3px;
+      color: #e0f7ff;
+      text-shadow: 0 0 14px rgba(56, 189, 248, 0.65);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .gallery-title-group p {
+      font-size: 12px;
+      color: #93c5fd;
+      margin-top: 4px;
+      letter-spacing: 0.8px;
+    }
+    .gallery-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .gallery-dev-btn {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px dashed rgba(251, 191, 36, 0.65);
+      background: rgba(52, 34, 10, 0.62);
+      color: #fde047;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.16s;
+    }
+    .gallery-dev-btn:hover {
+      background: rgba(120, 65, 12, 0.85);
+      border-color: #fef08a;
+    }
+    .gallery-close-btn {
+      padding: 7px 16px;
+      border-radius: 6px;
+      border: 1.5px solid rgba(92, 225, 230, 0.7);
+      background: rgba(18, 42, 92, 0.85);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      cursor: pointer;
+      transition: all 0.16s;
+    }
+    .gallery-close-btn:hover {
+      border-color: #fde047;
+      background: rgba(37, 99, 235, 0.9);
+    }
+    #gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+    @media (max-width: 1120px) {
+      #gallery-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (max-width: 760px) {
+      #gallery-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+      #gallery-modal { padding: 12px; }
+      .gallery-shell { padding: 14px; }
+    }
+    .gallery-card {
+      border-radius: 10px;
+      overflow: hidden;
+      background: rgba(9, 22, 52, 0.92);
+      border: 1.5px solid rgba(92, 225, 230, 0.34);
+      transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+      position: relative;
+    }
+    .gallery-card.unlocked { cursor: pointer; }
+    .gallery-card.unlocked:hover {
+      transform: translateY(-5px) scale(1.028);
+      border-color: #7df9ff;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.75), 0 0 22px rgba(56, 189, 248, 0.62);
+    }
+    .gallery-card.locked {
+      border-color: rgba(100, 116, 139, 0.38);
+      opacity: 0.92;
+    }
+    .gc-thumb-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+      background: #040b1d;
+    }
+    .gc-thumb {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.35s ease;
+    }
+    .gallery-card.unlocked:hover .gc-thumb {
+      transform: scale(1.06);
+    }
+    .gc-locked-bg {
+      background: linear-gradient(135deg, #050c1e 0%, #101935 50%, #090d20 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 10px;
+    }
+    .gc-noise-grid {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(56, 189, 248, 0.08) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56, 189, 248, 0.08) 1px, transparent 1px);
+      background-size: 16px 16px;
+      opacity: 0.7;
+      pointer-events: none;
+    }
+    .gc-lock-core {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .gc-lock-icon { font-size: 24px; filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.5)); }
+    .gc-lock-label {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 1.5px;
+      color: #67e8f9;
+      font-family: monospace;
+    }
+    .gc-lock-hint {
+      font-size: 10.5px;
+      color: #cbd5e1;
+      line-height: 1.35;
+      max-width: 92%;
+    }
+    .gc-badge {
+      position: absolute;
+      top: 7px;
+      left: 7px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(4, 12, 30, 0.85);
+      border: 1px solid rgba(253, 224, 71, 0.7);
+      color: #fef08a;
+      font-size: 10px;
+      font-weight: 900;
+      font-family: monospace;
+      z-index: 3;
+    }
+    .gc-cat {
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(14, 116, 144, 0.78);
+      border: 1px solid rgba(125, 249, 255, 0.65);
+      color: #e0f7ff;
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      z-index: 3;
+    }
+    .gc-info {
+      padding: 9px 11px 11px;
+      border-top: 1px solid rgba(92, 225, 230, 0.22);
+    }
+    .gc-chapter {
+      font-size: 9.5px;
+      color: #7cebff;
+      letter-spacing: 1px;
+      font-family: monospace;
+      margin-bottom: 3px;
+    }
+    .gc-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 全螢幕 CG 鑑賞模式（Lightbox） */
+    #cg-lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 160;
+      background: rgba(2, 6, 16, 0.96);
+      display: none;
+      flex-direction: column;
+      user-select: none;
+    }
+    #cg-lightbox.show { display: flex; }
+    #lightbox-stage {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #lightbox-img {
+      max-width: 96vw;
+      max-height: 92vh;
+      object-fit: contain;
+      border-radius: 4px;
+      box-shadow: 0 0 42px rgba(0, 0, 0, 0.9), 0 0 24px rgba(56, 189, 248, 0.2);
+      transform-origin: center center;
+      will-change: transform;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    #cg-lightbox.pure-mode #lightbox-img {
+      max-width: 100vw;
+      max-height: 100vh;
+      border-radius: 0;
+    }
+    .lb-ui-layer {
+      transition: opacity 0.24s ease;
+    }
+    #cg-lightbox.pure-mode .lb-ui-layer {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .lb-topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 165;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 22px;
+      background: linear-gradient(180deg, rgba(4, 10, 26, 0.92) 0%, rgba(4, 10, 26, 0) 100%);
+    }
+    .lb-num {
+      font-family: monospace;
+      font-size: 12px;
+      font-weight: 800;
+      color: #fde047;
+      letter-spacing: 1.5px;
+    }
+    .lb-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .lb-btn {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(92, 225, 230, 0.58);
+      background: rgba(10, 24, 58, 0.84);
+      color: #e0f7ff;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.16s;
+    }
+    .lb-btn:hover {
+      border-color: #fde047;
+      background: rgba(30, 64, 138, 0.92);
+      color: #fff;
+    }
+    .lb-nav-arrow {
+      position: fixed;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 165;
+      width: 48px;
+      height: 76px;
+      border-radius: 10px;
+      border: 1.5px solid rgba(92, 225, 230, 0.55);
+      background: rgba(8, 20, 50, 0.78);
+      color: #e0f7ff;
+      font-size: 24px;
+      font-weight: 900;
+      cursor: pointer;
+      transition: all 0.18s;
+    }
+    .lb-nav-arrow:hover {
+      border-color: #fde047;
+      background: rgba(30, 64, 138, 0.92);
+      color: #fef08a;
+    }
+    #btn-lightbox-prev { left: 18px; }
+    #btn-lightbox-next { right: 18px; }
+    .lb-caption {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      z-index: 165;
+      width: 780px;
+      max-width: 92vw;
+      background: rgba(6, 16, 40, 0.86);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(92, 225, 230, 0.55);
+      border-left: 4px solid #fde047;
+      border-radius: 10px;
+      padding: 12px 18px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.78);
+    }
+    .lb-caption-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      margin-bottom: 4px;
+    }
+    #lightbox-title { font-size: 16px; font-weight: 900; color: #fef08a; }
+    #lightbox-chapter { font-size: 11px; color: #7cebff; font-family: monospace; letter-spacing: 1px; }
+    #lightbox-story { font-size: 12.5px; color: #dbeafe; line-height: 1.55; }
+
+    /* 獲得記憶碎片 3 秒非中斷橫幅（含 CG 縮圖） */
+    #memory-toast {
+      position: fixed;
+      top: 96px;
+      left: 50%;
+      transform: translate(-50%, -18px);
+      z-index: 230;
+      pointer-events: none;
+      opacity: 0;
+      overflow: hidden;
+      transition: opacity 0.35s ease, transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 20px 12px 14px;
+      max-width: 92vw;
+      background: linear-gradient(120deg, rgba(8, 22, 56, 0.94), rgba(38, 16, 68, 0.94));
+      border: 1.5px solid #fde047;
+      border-radius: 12px;
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.82), 0 0 24px rgba(56, 189, 248, 0.45);
+      backdrop-filter: blur(14px);
+    }
+    #memory-toast.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+    /* 後日談 CG（cg_09~cg_13）專屬：純白／櫻花粉金玻璃擬態 ＋ 金粉閃光掃過 (Shine Effect) */
+    #memory-toast.toast-epilogue {
+      background: linear-gradient(125deg, rgba(255, 250, 252, 0.92), rgba(255, 228, 240, 0.90) 56%, rgba(254, 243, 199, 0.88));
+      border: 2px solid #f9a8d4;
+      box-shadow:
+        0 12px 36px rgba(157, 23, 77, 0.35),
+        0 0 28px rgba(253, 224, 71, 0.52),
+        inset 0 0 18px rgba(255, 255, 255, 0.85);
+    }
+    #memory-toast.toast-epilogue .mt-tag {
+      color: #be185d;
+      text-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+    }
+    #memory-toast.toast-epilogue #memory-toast-title {
+      color: #4c0519;
+      text-shadow: 0 0 10px rgba(253, 224, 71, 0.72);
+    }
+    #memory-toast.toast-epilogue #memory-toast-sub {
+      color: #831843;
+    }
+    #memory-toast.toast-epilogue #memory-toast-thumb {
+      border-color: #f59e0b;
+      box-shadow: 0 0 16px rgba(245, 158, 11, 0.55);
+    }
+    .mt-shine {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      background: linear-gradient(
+        112deg,
+        transparent 25%,
+        rgba(255, 250, 210, 0.82) 48%,
+        rgba(255, 255, 255, 0.96) 52%,
+        rgba(253, 224, 71, 0.55) 58%,
+        transparent 75%
+      );
+      transform: translateX(-130%);
+    }
+    #memory-toast.show.toast-epilogue .mt-shine {
+      opacity: 1;
+      animation: mtGoldShineSweep 1.15s cubic-bezier(0.22, 1, 0.36, 1) 0.12s forwards;
+    }
+    @keyframes mtGoldShineSweep {
+      0%   { transform: translateX(-130%); opacity: 0.95; }
+      100% { transform: translateX(135%); opacity: 0; }
+    }
+
+    /* 隱藏彩蛋 cg_14（Alter 反轉）專屬：漆黑底＋鮮紅紫紅邊框＋故障震動 Glitch＋斜切速度線 */
+    #memory-toast.toast-alter {
+      background: linear-gradient(120deg, rgba(6, 1, 8, 0.97), rgba(32, 3, 20, 0.96) 60%, rgba(10, 1, 14, 0.98));
+      border: 2px solid #ff1e56;
+      box-shadow:
+        0 0 28px rgba(255, 30, 86, 0.85),
+        0 0 56px rgba(192, 38, 211, 0.65),
+        inset 0 0 22px rgba(255, 30, 86, 0.35);
+    }
+    #memory-toast.show.toast-alter {
+      animation: alterToastGlitch 0.52s steps(2, end) 1;
+    }
+    #memory-toast.toast-alter .mt-tag {
+      color: #ff4d6d;
+      letter-spacing: 2.2px;
+      text-shadow: 0 0 10px rgba(255, 30, 86, 0.95);
+    }
+    #memory-toast.toast-alter #memory-toast-title {
+      color: #ffe4e6;
+      text-shadow:
+        0 0 10px rgba(255, 30, 86, 1.0),
+        0 0 24px rgba(220, 38, 38, 0.95),
+        0 0 42px rgba(192, 38, 211, 0.85);
+    }
+    #memory-toast.toast-alter #memory-toast-sub {
+      color: #fda4af;
+    }
+    #memory-toast.toast-alter #memory-toast-thumb {
+      border-color: #ff1e56;
+      box-shadow: 0 0 18px rgba(255, 30, 86, 0.85);
+    }
+    .mt-speedlines {
+      position: absolute;
+      inset: -20%;
+      pointer-events: none;
+      opacity: 0;
+      background: repeating-linear-gradient(
+        -24deg,
+        transparent 0px,
+        transparent 14px,
+        rgba(255, 30, 86, 0.24) 14px,
+        rgba(255, 30, 86, 0.24) 17px,
+        transparent 17px,
+        transparent 32px,
+        rgba(192, 38, 211, 0.22) 32px,
+        rgba(192, 38, 211, 0.22) 34px
+      );
+    }
+    #memory-toast.show.toast-alter .mt-speedlines {
+      opacity: 1;
+      animation: alterSpeedLinesFlash 1.2s ease-out forwards;
+    }
+    @keyframes alterToastGlitch {
+      0%   { transform: translate(-50%, 0) skewX(0deg); filter: hue-rotate(0deg); }
+      18%  { transform: translate(calc(-50% - 10px), -3px) skewX(-8deg); filter: hue-rotate(25deg) contrast(1.3); }
+      36%  { transform: translate(calc(-50% + 9px), 3px) skewX(7deg); filter: hue-rotate(-20deg) contrast(1.4); }
+      56%  { transform: translate(calc(-50% - 5px), -2px) skewX(-4deg); }
+      76%  { transform: translate(calc(-50% + 4px), 1px) skewX(3deg); }
+      100% { transform: translate(-50%, 0) skewX(0deg); filter: none; }
+    }
+    @keyframes alterSpeedLinesFlash {
+      0%   { opacity: 0.95; transform: translateX(-18%); }
+      100% { opacity: 0.26; transform: translateX(12%); }
+    }
+
+    /* 相簿放大檢視器：cg_09 羈絆 5 專屬語音播放按鈕 */
+    #btn-lightbox-voice {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      border: 1.5px solid #f9a8d4;
+      background: linear-gradient(90deg, rgba(131, 24, 67, 0.88), rgba(157, 23, 77, 0.88));
+      color: #fff1f2;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      cursor: pointer;
+      box-shadow: 0 0 14px rgba(244, 114, 182, 0.55);
+      transition: all 0.18s ease;
+    }
+    #btn-lightbox-voice:hover {
+      border-color: #fde047;
+      transform: scale(1.04);
+      box-shadow: 0 0 20px rgba(253, 224, 71, 0.65);
+    }
+    #btn-lightbox-voice.playing {
+      border-color: #7df9ff;
+      background: linear-gradient(90deg, rgba(14, 116, 144, 0.92), rgba(190, 24, 93, 0.92));
+      box-shadow: 0 0 18px rgba(125, 249, 255, 0.72);
+    }
+
+    /* =========================================================================
+       通關後日談輪播演出（Epilogue Carousel：Ken Burns 微移放大 ＋ 字幕 ＋ 語音）
+       ========================================================================= */
+    #epilogue-carousel {
+      position: fixed;
+      inset: 0;
+      z-index: 220;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, #160c24 0%, #05020a 78%, #020105 100%);
+      opacity: 0;
+      transition: opacity 0.55s ease;
+      overflow: hidden;
+    }
+    #epilogue-carousel.show {
+      display: flex;
+      opacity: 1;
+    }
+    #epilogue-carousel.epi-secret-mode {
+      background: radial-gradient(circle at 50% 50%, #2a0414 0%, #070106 72%, #000000 100%);
+    }
+    .epi-frame {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .epi-slide-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      z-index: 1;
+      transform: scale(1.0);
+      transition: opacity 1.05s ease-in-out;
+      will-change: transform, opacity;
+      pointer-events: none;
+    }
+    .epi-slide-img.is-prev {
+      z-index: 1;
+      opacity: 0;
+    }
+    .epi-slide-img.is-active {
+      z-index: 2;
+      opacity: 1;
+      animation: epiKenBurns 13s ease-in-out forwards;
+    }
+    #epilogue-carousel.paused .epi-slide-img.is-active {
+      animation-play-state: paused;
+    }
+    #epilogue-carousel.epi-secret-mode .epi-slide-img.is-active {
+      animation: epiSecretGlitchIn 0.45s steps(2, end) 1, epiKenBurns 10.5s ease-in-out 0.45s forwards;
+    }
+    @keyframes epiKenBurns {
+      0%   { transform: scale(1.00) translate(0%, 0%); }
+      100% { transform: scale(1.09) translate(-1.4%, -1.0%); }
+    }
+    @keyframes epiSecretGlitchIn {
+      0%   { filter: contrast(1.9) hue-rotate(30deg); transform: scale(1.05) translateX(-14px); }
+      35%  { filter: invert(0.18) contrast(1.6); transform: scale(1.02) translateX(12px); }
+      70%  { filter: contrast(1.4) saturate(1.4); transform: scale(1.01) translateX(-6px); }
+      100% { filter: none; transform: scale(1.00) translateX(0); }
+    }
+    .epi-vignette {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      background:
+        linear-gradient(180deg, rgba(4, 2, 12, 0.72) 0%, transparent 20%, transparent 58%, rgba(4, 2, 12, 0.94) 100%);
+    }
+    .epi-topbar {
+      position: absolute;
+      top: 20px;
+      left: 26px;
+      right: 26px;
+      z-index: 6;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .epi-badge {
+      font-family: monospace;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 2.2px;
+      color: #fde68a;
+      background: rgba(12, 16, 38, 0.76);
+      border: 1px solid rgba(253, 224, 71, 0.55);
+      border-radius: 999px;
+      padding: 6px 14px;
+      backdrop-filter: blur(8px);
+    }
+    #epilogue-carousel.epi-secret-mode .epi-badge {
+      color: #ff4d6d;
+      border-color: rgba(255, 30, 86, 0.85);
+      box-shadow: 0 0 18px rgba(255, 30, 86, 0.55);
+    }
+    .epi-ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .epi-btn {
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(10, 16, 36, 0.78);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: all 0.16s ease;
+    }
+    .epi-btn:hover {
+      border-color: #fde047;
+      background: rgba(30, 41, 82, 0.92);
+      color: #fef08a;
+    }
+    .epi-subtitle-box {
+      position: absolute;
+      left: 50%;
+      bottom: 42px;
+      transform: translateX(-50%);
+      z-index: 6;
+      width: min(86vw, 900px);
+      padding: 18px 28px 20px;
+      border-radius: 14px;
+      background: rgba(8, 12, 28, 0.78);
+      border: 1px solid rgba(249, 168, 212, 0.42);
+      backdrop-filter: blur(12px);
+      text-align: center;
+      box-shadow: 0 10px 36px rgba(0, 0, 0, 0.65);
+    }
+    #epilogue-carousel.epi-secret-mode .epi-subtitle-box {
+      background: rgba(16, 2, 10, 0.88);
+      border-color: rgba(255, 30, 86, 0.78);
+      box-shadow: 0 0 28px rgba(255, 30, 86, 0.45);
+    }
+    #epi-sub-chapter {
+      font-family: monospace;
+      font-size: 11px;
+      letter-spacing: 2.4px;
+      color: #f9a8d4;
+      margin-bottom: 4px;
+    }
+    #epilogue-carousel.epi-secret-mode #epi-sub-chapter {
+      color: #ff4d6d;
+    }
+    #epi-sub-title {
+      font-family: 'Noto Serif TC', Georgia, serif;
+      font-size: clamp(20px, 2.8vw, 30px);
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      color: #fffbeb;
+      text-shadow: 0 0 16px rgba(253, 224, 71, 0.48);
+      margin-bottom: 10px;
+    }
+    #epilogue-carousel.epi-secret-mode #epi-sub-title {
+      color: #ffe4e6;
+      text-shadow: 0 0 16px rgba(255, 30, 86, 0.95);
+    }
+    #epi-sub-story {
+      font-family: 'Noto Serif TC', Georgia, serif;
+      font-size: clamp(13px, 1.5vw, 17px);
+      line-height: 1.75;
+      color: #f1f5f9;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+    }
+    #epi-voice-pill {
+      display: none;
+      margin-top: 10px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      color: #7df9ff;
+    }
+    #btn-epi-skip {
+      position: absolute;
+      right: 28px;
+      bottom: 24px;
+      z-index: 8;
+      padding: 8px 18px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(253, 224, 71, 0.72);
+      background: rgba(12, 18, 42, 0.84);
+      color: #fef08a;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 1.2px;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: all 0.18s ease;
+    }
+    #btn-epi-skip:hover {
+      background: rgba(190, 24, 93, 0.90);
+      border-color: #ffffff;
+      color: #ffffff;
+    }
+
+    /* 記憶相簿右上角常駐「播放後日談輪播」按鈕 */
+    .gallery-epilogue-btn {
+      padding: 7px 14px;
+      border-radius: 7px;
+      border: 1.5px solid #f9a8d4;
+      background: linear-gradient(90deg, rgba(131, 24, 67, 0.88), rgba(190, 24, 93, 0.86));
+      color: #fff1f2;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      cursor: pointer;
+      box-shadow: 0 0 14px rgba(244, 114, 182, 0.42);
+      transition: all 0.18s ease;
+    }
+    .gallery-epilogue-btn:hover:not(:disabled) {
+      border-color: #fde047;
+      background: linear-gradient(90deg, rgba(157, 23, 77, 0.96), rgba(219, 39, 119, 0.96));
+      color: #fef08a;
+      box-shadow: 0 0 18px rgba(253, 224, 71, 0.55);
+    }
+    .gallery-epilogue-btn:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+      border-color: rgba(148, 163, 184, 0.45);
+      background: rgba(15, 23, 42, 0.72);
+      color: #94a3b8;
+      box-shadow: none;
+    }
+
+    /* =========================================================================
+       Meltryllis 靈基 1 / 3 專屬寶具全畫面 Cut-in（0.80s 高速衝入 → 推進 → 斜切白閃）
+       ========================================================================= */
+    #melt-np-cutin {
+      position: fixed;
+      inset: 0;
+      z-index: 225;
+      display: none;
+      overflow: hidden;
+      pointer-events: none;
+      background: rgba(4, 10, 26, 0.55);
+    }
+    #melt-np-cutin.active {
+      display: block;
+      animation: meltCutinWrap 1.50s linear forwards;
+    }
+    .mnc-card {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      transform: translateX(105%) skewX(-10deg) scale(1.14);
+      will-change: transform, clip-path, opacity;
+    }
+    #melt-np-cutin.active .mnc-card {
+      animation: meltCutinMotion 1.50s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    #melt-np-cutin-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .mnc-edge-flash {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      border: 6px solid rgba(125, 249, 255, 0.95);
+      box-shadow:
+        inset 0 0 48px rgba(125, 249, 255, 0.92),
+        inset 0 0 96px rgba(255, 255, 255, 0.65);
+      opacity: 0;
+    }
+    #melt-np-cutin.asc3 .mnc-edge-flash {
+      border-color: rgba(224, 242, 254, 0.98);
+      box-shadow:
+        inset 0 0 56px rgba(186, 230, 253, 0.95),
+        inset 0 0 110px rgba(255, 255, 255, 0.82);
+    }
+    #melt-np-cutin.active .mnc-edge-flash {
+      animation: meltCutinEdgeFlash 1.50s ease-out forwards;
+    }
+    .mnc-caption {
+      position: absolute;
+      left: clamp(24px, 4.5vw, 68px);
+      bottom: clamp(28px, 6vh, 64px);
+      z-index: 4;
+      pointer-events: none;
+      opacity: 0;
+    }
+    #melt-np-cutin.active .mnc-caption {
+      animation: meltCutinCaption 1.50s ease-out forwards;
+    }
+    .mnc-sub {
+      font-family: monospace;
+      font-size: clamp(11px, 1.25vw, 15px);
+      font-weight: 800;
+      letter-spacing: 3.2px;
+      color: #7df9ff;
+      text-shadow: 0 0 14px rgba(56, 189, 248, 0.95), 0 2px 8px rgba(0, 0, 0, 0.95);
+      margin-bottom: 4px;
+    }
+    .mnc-title {
+      font-family: 'Noto Serif TC', 'PMingLiU', 'Songti TC', Georgia, serif;
+      font-size: clamp(32px, 5.2vw, 68px);
+      font-weight: 900;
+      letter-spacing: 0.16em;
+      color: #ffffff;
+      -webkit-text-stroke: 1px rgba(56, 189, 248, 0.85);
+      text-shadow:
+        0 0 16px rgba(125, 249, 255, 0.95),
+        0 0 38px rgba(37, 99, 235, 0.92),
+        0 4px 16px rgba(0, 0, 0, 0.95);
+    }
+    .mnc-white-flash {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 50%, #ffffff 0%, #e0f7ff 65%, #bae6fd 100%);
+      opacity: 0;
+    }
+    #melt-np-cutin.active .mnc-white-flash {
+      animation: meltCutinWhiteOut 1.50s ease-in-out forwards;
+    }
+
+    @keyframes meltCutinWrap {
+      0%   { opacity: 1; }
+      94%  { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    /* 0.00-0.15s (0%-10%): 高速斜切滑入 | 0.15-1.25s (10%-83%): 緩慢推進定格 1.0->1.06 | 1.25-1.50s (83%-100%): 白閃斜切劃出 */
+    @keyframes meltCutinMotion {
+      0%   { transform: translateX(105%) skewX(-10deg) scale(1.14); clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); opacity: 0.72; }
+      10%  { transform: translateX(0%) skewX(0deg) scale(1.00); clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); opacity: 1; }
+      83%  { transform: translateX(-1.0%) skewX(0deg) scale(1.06); clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); opacity: 1; }
+      100% { transform: translateX(-16%) skewX(8deg) scale(1.12); clip-path: polygon(100% 0, 100% 0, 82% 100%, 100% 100%); opacity: 0; }
+    }
+    @keyframes meltCutinEdgeFlash {
+      0%   { opacity: 0.96; }
+      10%  { opacity: 1.00; }
+      24%  { opacity: 0.26; }
+      83%  { opacity: 0.34; }
+      100% { opacity: 0; }
+    }
+    @keyframes meltCutinCaption {
+      0%, 6%  { opacity: 0; transform: translateX(-32px); }
+      14%     { opacity: 1; transform: translateX(0); }
+      82%     { opacity: 1; transform: translateX(8px); }
+      100%    { opacity: 0; transform: translateX(34px); }
+    }
+    @keyframes meltCutinWhiteOut {
+      0%, 81% { opacity: 0; }
+      90%     { opacity: 0.94; }
+      100%    { opacity: 0; }
+    }
+
+    /* ===================================================================== */
+    /* SE.RA.PH 終章謝幕演出（Stage 1 金色之海道別 4.5s -> Stage 2 靈子轉移 2.5s） */
+    /* ===================================================================== */
+    #seraph-ending-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 245;
+      background: #030712;
+      display: none;
+      opacity: 0;
+      overflow: hidden;
+      transition: opacity 0.65s ease;
+    }
+    #seraph-ending-overlay.active {
+      display: block;
+      opacity: 1;
+    }
+    #btn-ending-skip {
+      position: absolute;
+      top: 24px;
+      right: 28px;
+      z-index: 20;
+      padding: 8px 18px;
+      border-radius: 999px;
+      border: 1px solid rgba(186, 230, 253, 0.72);
+      background: rgba(6, 14, 34, 0.72);
+      color: #e0f2fe;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 1.2px;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+      transition: all 0.2s ease;
+    }
+    #btn-ending-skip:hover {
+      background: rgba(56, 189, 248, 0.35);
+      color: #ffffff;
+      transform: translateY(-1px);
+    }
+    .ending-stage {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 1.1s ease;
+    }
+    .ending-stage.show {
+      opacity: 1;
+    }
+    #ending-farewell-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scale(1.0) translate(0, 0);
+      will-change: transform;
+    }
+    #ending-stage-farewell.show #ending-farewell-img {
+      animation: endingKenBurns 10.5s ease-out forwards;
+    }
+    @keyframes endingKenBurns {
+      from { transform: scale(1.0) translate(0%, 0%); }
+      to   { transform: scale(1.08) translate(0%, -1.6%); }
+    }
+    .ending-gold-motes {
+      position: absolute;
+      inset: 0;
+      background-image:
+        radial-gradient(2.5px 2.5px at 14% 78%, rgba(254, 240, 138, 0.9), transparent),
+        radial-gradient(2px 2px at 28% 62%, rgba(255, 255, 255, 0.85), transparent),
+        radial-gradient(3px 3px at 46% 84%, rgba(253, 224, 71, 0.85), transparent),
+        radial-gradient(2px 2px at 66% 72%, rgba(254, 249, 195, 0.9), transparent),
+        radial-gradient(2.8px 2.8px at 82% 80%, rgba(253, 224, 71, 0.8), transparent),
+        radial-gradient(2px 2px at 36% 42%, rgba(255, 255, 255, 0.75), transparent),
+        radial-gradient(2.5px 2.5px at 74% 38%, rgba(254, 240, 138, 0.82), transparent);
+      animation: endingMotesFloat 4.8s ease-out infinite;
+      pointer-events: none;
+    }
+    @keyframes endingMotesFloat {
+      0%   { transform: translateY(16px); opacity: 0.2; }
+      45%  { opacity: 0.95; }
+      100% { transform: translateY(-48px); opacity: 0; }
+    }
+    .ending-vignette {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(8, 12, 26, 0.12) 0%, rgba(8, 12, 26, 0.05) 52%, rgba(5, 10, 24, 0.86) 100%);
+      pointer-events: none;
+    }
+    .ending-subtitle-box {
+      position: absolute;
+      left: 50%;
+      bottom: clamp(36px, 7vh, 72px);
+      transform: translateX(-50%);
+      width: min(860px, 88vw);
+      text-align: center;
+      z-index: 5;
+      pointer-events: none;
+    }
+    .ending-sub-tag {
+      font-family: monospace;
+      font-size: 12px;
+      letter-spacing: 3.2px;
+      color: #fde68a;
+      text-shadow: 0 0 12px rgba(251, 191, 36, 0.75);
+      margin-bottom: 12px;
+      opacity: 0.92;
+    }
+    .ending-sub-line {
+      font-family: 'Noto Serif TC', 'PMingLiU', 'Songti TC', Georgia, serif;
+      font-size: clamp(19px, 2.5vw, 28px);
+      font-weight: 700;
+      line-height: 1.75;
+      letter-spacing: 0.10em;
+      color: #fffdf5;
+      text-shadow: 0 0 18px rgba(251, 191, 36, 0.65), 0 2px 10px rgba(0, 0, 0, 0.95);
+      opacity: 0;
+      transform: translateY(12px);
+      transition: opacity 1.05s ease, transform 1.05s ease;
+    }
+    .ending-sub-line.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Stage 2: 靈子轉移（Rayshift）青白色垂直光柱 ＋ 掃描線 */
+    #ending-stage-rayshift {
+      background: radial-gradient(circle at 50% 50%, #0b2748 0%, #041024 62%, #020612 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .rayshift-pillars {
+      position: absolute;
+      inset: 0;
+      background:
+        repeating-linear-gradient(
+          90deg,
+          transparent 0px,
+          transparent 34px,
+          rgba(125, 249, 255, 0.14) 38px,
+          rgba(255, 255, 255, 0.55) 41px,
+          rgba(56, 189, 248, 0.16) 44px,
+          transparent 50px
+        );
+      filter: blur(0.6px);
+      animation: rayshiftScroll 0.85s linear infinite;
+      opacity: 0.85;
+    }
+    .rayshift-core-beam {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent 22%, rgba(56, 189, 248, 0.22) 38%, rgba(224, 242, 254, 0.72) 50%, rgba(56, 189, 248, 0.22) 62%, transparent 78%);
+      animation: rayshiftPulse 1.2s ease-in-out infinite alternate;
+    }
+    .rayshift-scanlines {
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(0deg, rgba(186, 230, 253, 0.08) 0px, rgba(186, 230, 253, 0.08) 1px, transparent 1px, transparent 5px);
+      pointer-events: none;
+    }
+    @keyframes rayshiftScroll {
+      from { transform: scaleY(1.0) translateY(0%); }
+      to   { transform: scaleY(1.06) translateY(-4%); }
+    }
+    @keyframes rayshiftPulse {
+      from { opacity: 0.55; transform: scaleX(0.92); }
+      to   { opacity: 1.0; transform: scaleX(1.12); }
+    }
+    .rayshift-center-card {
+      position: relative;
+      z-index: 6;
+      text-align: center;
+      padding: 28px 46px;
+      border-radius: 14px;
+      background: rgba(3, 14, 34, 0.74);
+      border: 1.5px solid rgba(125, 249, 255, 0.85);
+      box-shadow: 0 0 42px rgba(56, 189, 248, 0.55), inset 0 0 24px rgba(186, 230, 253, 0.18);
+      backdrop-filter: blur(10px);
+    }
+    #rayshift-status-en {
+      font-family: monospace;
+      font-size: clamp(13px, 1.5vw, 17px);
+      font-weight: 900;
+      letter-spacing: 4px;
+      color: #7df9ff;
+      text-shadow: 0 0 14px rgba(56, 189, 248, 0.95);
+      margin-bottom: 10px;
+    }
+    #rayshift-status-zh {
+      font-family: 'Noto Serif TC', 'PMingLiU', Georgia, serif;
+      font-size: clamp(22px, 3.0vw, 34px);
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      color: #ffffff;
+      text-shadow: 0 0 22px rgba(125, 249, 255, 0.92), 0 0 40px rgba(37, 99, 235, 0.75);
+      transition: all 0.4s ease;
+    }
+    #rayshift-status-zh.done {
+      color: #fef9c3;
+      text-shadow: 0 0 24px rgba(253, 224, 71, 0.92), 0 0 46px rgba(56, 189, 248, 0.85);
+    }
+    #memory-toast-thumb {
+      width: 112px;
+      height: 63px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1.5px solid #7df9ff;
+      flex-shrink: 0;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+    }
+    .mt-tag {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 1.8px;
+      color: #7df9ff;
+      font-family: monospace;
+      margin-bottom: 2px;
+    }
+    #memory-toast-title {
+      font-size: 15px;
+      font-weight: 900;
+      color: #fef08a;
+      text-shadow: 0 0 10px rgba(251, 191, 36, 0.45);
+    }
+    #memory-toast-sub {
+      font-size: 11px;
+      color: #dbeafe;
+      margin-top: 2px;
+    }
+
+    /* =========================================================================
+       最終 BOSS 殺生院祈荒「人類惡 變生」2.5 秒全螢幕登場過場動畫
+       ========================================================================= */
+    #kiara-cutscene-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 210;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      pointer-events: none;
+      background: radial-gradient(
+        circle at 50% 50%,
+        rgba(126, 12, 78, 0.90) 0%,
+        rgba(34, 4, 28, 0.95) 52%,
+        rgba(6, 1, 10, 0.98) 100%
+      );
+      opacity: 0;
+    }
+    #kiara-cutscene-overlay.active {
+      display: flex;
+      animation: kiaraOverlayLifecycle 4.30s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .kc-stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #kiara-cutscene-overlay.active .kc-stage {
+      animation: kiaraCutsceneShake 0.54s ease-out 0.24s 1;
+    }
+    .kc-mandala-wrap {
+      position: absolute;
+      width: min(76vmin, 660px);
+      height: min(76vmin, 660px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.92;
+      filter: drop-shadow(0 0 24px rgba(236, 72, 153, 0.72)) drop-shadow(0 0 54px rgba(147, 51, 234, 0.52));
+    }
+    #kiara-cutscene-overlay.active .kc-mandala-svg {
+      width: 100%;
+      height: 100%;
+      animation: kiaraMandalaSpin 26s linear infinite, kiaraMandalaReveal 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .kc-diamond {
+      position: absolute;
+      width: min(40vmin, 340px);
+      height: min(40vmin, 340px);
+      border: 2px solid rgba(244, 114, 182, 0.88);
+      box-shadow:
+        0 0 18px rgba(236, 72, 153, 0.78),
+        inset 0 0 18px rgba(168, 85, 247, 0.45);
+      transform: rotate(45deg) scale(0.18);
+      opacity: 0;
+    }
+    #kiara-cutscene-overlay.active .kc-diamond-1 {
+      border-color: rgba(255, 168, 224, 0.96);
+      animation: kiaraDiamondExpand 3.20s cubic-bezier(0.16, 1, 0.3, 1) 0.08s forwards;
+    }
+    #kiara-cutscene-overlay.active .kc-diamond-2 {
+      border-color: rgba(236, 72, 153, 0.90);
+      border-width: 2.5px;
+      animation: kiaraDiamondExpand2 3.38s cubic-bezier(0.16, 1, 0.3, 1) 0.26s forwards;
+    }
+    #kiara-cutscene-overlay.active .kc-diamond-3 {
+      border-color: rgba(192, 38, 211, 0.84);
+      animation: kiaraDiamondExpand3 3.56s cubic-bezier(0.16, 1, 0.3, 1) 0.44s forwards;
+    }
+    #kiara-cutscene-overlay.active .kc-diamond-4 {
+      border-color: rgba(147, 51, 234, 0.78);
+      border-style: double;
+      border-width: 4px;
+      animation: kiaraDiamondExpand4 3.74s cubic-bezier(0.16, 1, 0.3, 1) 0.62s forwards;
+    }
+    .kc-text-box {
+      position: relative;
+      z-index: 4;
+      text-align: center;
+      padding: 0 24px;
+    }
+    .kc-main-title {
+      font-family: 'Noto Serif TC', 'PMingLiU', 'Songti TC', 'Yu Mincho', Georgia, serif;
+      font-size: clamp(46px, 8.2vw, 108px);
+      font-weight: 900;
+      letter-spacing: 0.22em;
+      padding-left: 0.22em;
+      color: #08010a;
+      -webkit-text-stroke: 1.8px rgba(255, 88, 192, 0.92);
+      text-shadow:
+        0 0 12px rgba(255, 72, 178, 1.0),
+        0 0 28px rgba(236, 72, 153, 0.95),
+        0 0 56px rgba(168, 85, 247, 0.92),
+        0 0 92px rgba(192, 38, 211, 0.78);
+      line-height: 1.15;
+      transform: scale(2.45);
+      opacity: 0;
+    }
+    #kiara-cutscene-overlay.active .kc-main-title {
+      animation: kiaraTitleSlam 0.56s cubic-bezier(0.16, 1, 0.3, 1) 0.14s forwards;
+    }
+    .kc-divider {
+      width: min(56vw, 480px);
+      height: 2px;
+      margin: 16px auto 14px;
+      background: linear-gradient(90deg, transparent, #ff66c4 22%, #fde047 50%, #ff66c4 78%, transparent);
+      box-shadow: 0 0 14px rgba(255, 79, 163, 0.9);
+      transform: scaleX(0);
+      opacity: 0;
+    }
+    #kiara-cutscene-overlay.active .kc-divider {
+      animation: kiaraDividerReveal 0.62s ease-out 0.46s forwards;
+    }
+    .kc-sub-title {
+      font-family: 'Noto Serif TC', Georgia, serif;
+      font-size: clamp(13px, 1.7vw, 22px);
+      font-weight: 700;
+      letter-spacing: 0.28em;
+      padding-left: 0.28em;
+      color: #ffe4f5;
+      text-shadow:
+        0 0 10px rgba(255, 79, 163, 0.95),
+        0 0 24px rgba(147, 51, 234, 0.85);
+      opacity: 0;
+      transform: translateY(10px);
+    }
+    #kiara-cutscene-overlay.active .kc-sub-title {
+      animation: kiaraSubReveal 0.68s ease-out 0.60s forwards;
+    }
+
+    @keyframes kiaraOverlayLifecycle {
+      0%   { opacity: 0; }
+      7%   { opacity: 1; }
+      82%  { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    @keyframes kiaraTitleSlam {
+      0%   { transform: scale(2.45); opacity: 0; filter: blur(6px); }
+      72%  { transform: scale(0.95); opacity: 1; filter: blur(0px); }
+      100% { transform: scale(1.00); opacity: 1; filter: blur(0px); }
+    }
+    @keyframes kiaraCutsceneShake {
+      0%, 100% { transform: translate(0, 0); }
+      18% { transform: translate(-8px, 6px); }
+      36% { transform: translate(7px, -6px); }
+      54% { transform: translate(-5px, -4px); }
+      72% { transform: translate(4px, 3px); }
+    }
+    @keyframes kiaraMandalaSpin {
+      0%   { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    @keyframes kiaraMandalaReveal {
+      0%   { opacity: 0; transform: scale(0.45) rotate(-25deg); }
+      100% { opacity: 1; transform: scale(1.0) rotate(0deg); }
+    }
+    @keyframes kiaraDiamondExpand {
+      0%   { transform: rotate(45deg) scale(0.16); opacity: 0; }
+      20%  { opacity: 0.95; }
+      100% { transform: rotate(45deg) scale(1.22); opacity: 0.72; }
+    }
+    @keyframes kiaraDiamondExpand2 {
+      0%   { transform: rotate(45deg) scale(0.16); opacity: 0; }
+      22%  { opacity: 0.90; }
+      100% { transform: rotate(45deg) scale(1.62); opacity: 0.56; }
+    }
+    @keyframes kiaraDiamondExpand3 {
+      0%   { transform: rotate(45deg) scale(0.16); opacity: 0; }
+      25%  { opacity: 0.82; }
+      100% { transform: rotate(45deg) scale(2.08); opacity: 0.36; }
+    }
+    @keyframes kiaraDiamondExpand4 {
+      0%   { transform: rotate(45deg) scale(0.16); opacity: 0; }
+      28%  { opacity: 0.72; }
+      100% { transform: rotate(45deg) scale(2.58); opacity: 0.22; }
+    }
+    @keyframes kiaraDividerReveal {
+      0%   { transform: scaleX(0); opacity: 0; }
+      100% { transform: scaleX(1); opacity: 1; }
+    }
+    @keyframes kiaraSubReveal {
+      0%   { opacity: 0; transform: translateY(10px); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+
+    /* =========================================================================
+       各樓層魔神柱 BOSS 登場過場動畫（2.2 秒 FGO 空間裂隙＋紅光衝擊＋快門右拉）
+       ========================================================================= */
+    #demon-pillar-intro {
+      position: fixed;
+      inset: 0;
+      z-index: 208;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      pointer-events: none;
+      background: #040104;
+      opacity: 0;
+    }
+    #demon-pillar-intro.active {
+      display: flex;
+      animation: dpOverlayShutter 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .dp-blood-mist {
+      position: absolute;
+      inset: -12%;
+      background:
+        radial-gradient(circle at 22% 30%, rgba(185, 28, 28, 0.38) 0%, transparent 48%),
+        radial-gradient(circle at 78% 72%, rgba(159, 18, 57, 0.42) 0%, transparent 50%),
+        radial-gradient(circle at 50% 50%, rgba(127, 29, 29, 0.48) 0%, rgba(18, 2, 8, 0.92) 64%, rgba(3, 0, 4, 0.98) 100%);
+      opacity: 0;
+    }
+    #demon-pillar-intro.active .dp-blood-mist {
+      animation: dpMistPulse 2.2s ease-out forwards;
+    }
+    .dp-noise-veil {
+      position: absolute;
+      inset: 0;
+      opacity: 0.24;
+      background-image:
+        repeating-linear-gradient(0deg, rgba(255, 30, 86, 0.08) 0px, rgba(255, 30, 86, 0.08) 1px, transparent 1px, transparent 4px),
+        radial-gradient(rgba(255, 110, 140, 0.22) 1px, transparent 1px);
+      background-size: 100% 4px, 26px 26px;
+    }
+    .dp-rift-wrap {
+      position: absolute;
+      width: min(44vmin, 420px);
+      height: min(86vmin, 740px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 0 18px rgba(56, 189, 248, 0.72)) drop-shadow(0 0 36px rgba(245, 158, 11, 0.55));
+    }
+    .dp-rift-svg {
+      width: 100%;
+      height: 100%;
+      transform: scaleX(0.02) scaleY(0.2);
+      opacity: 0;
+    }
+    #demon-pillar-intro.active .dp-rift-svg {
+      animation:
+        dpRiftOpen 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        dpRiftQuiver 0.16s ease-in-out 0.42s 7;
+    }
+    .dp-crimson-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: clamp(110px, 18vh, 178px);
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(127, 29, 29, 0.78) 16%,
+        rgba(185, 28, 28, 0.88) 50%,
+        rgba(127, 29, 29, 0.78) 84%,
+        transparent 100%
+      );
+      border-top: 2px solid rgba(255, 77, 109, 0.92);
+      border-bottom: 2px solid rgba(255, 77, 109, 0.92);
+      box-shadow:
+        0 0 34px rgba(239, 68, 68, 0.65),
+        inset 0 0 28px rgba(255, 30, 86, 0.55);
+      transform: scaleX(0);
+      opacity: 0;
+    }
+    #demon-pillar-intro.active .dp-crimson-bar {
+      animation: dpBarSweep 0.32s cubic-bezier(0.16, 1, 0.3, 1) 0.36s forwards;
+    }
+    .dp-text-layer {
+      position: relative;
+      z-index: 5;
+      text-align: center;
+      padding: 0 24px;
+    }
+    #dp-intro-title {
+      font-family: 'Noto Serif TC', 'PMingLiU', 'Songti TC', 'Yu Mincho', Georgia, serif;
+      font-size: clamp(38px, 6.8vw, 88px);
+      font-weight: 900;
+      letter-spacing: 0.16em;
+      padding-left: 0.16em;
+      color: #dc2626;
+      -webkit-text-stroke: 1.4px rgba(255, 200, 210, 0.85);
+      text-shadow:
+        0 0 12px rgba(255, 30, 86, 1.0),
+        0 0 28px rgba(239, 68, 68, 0.96),
+        0 0 56px rgba(185, 28, 28, 0.90),
+        0 4px 16px rgba(0, 0, 0, 0.95);
+      line-height: 1.15;
+      transform: scale(2.15);
+      opacity: 0;
+    }
+    #demon-pillar-intro.active #dp-intro-title {
+      animation: dpTitleSlam 0.30s cubic-bezier(0.16, 1, 0.3, 1) 0.40s forwards;
+    }
+    .dp-meta-row {
+      margin-top: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    #demon-pillar-intro.active .dp-meta-row {
+      animation: dpMetaReveal 0.30s ease-out 0.54s forwards;
+    }
+    .dp-wave-tag {
+      font-family: 'Noto Serif TC', Georgia, serif;
+      font-size: clamp(13px, 1.5vw, 18px);
+      font-weight: 900;
+      letter-spacing: 2px;
+      color: #fef08a;
+      background: rgba(127, 29, 29, 0.85);
+      border: 1px solid rgba(253, 224, 71, 0.78);
+      border-radius: 4px;
+      padding: 2px 10px;
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.55);
+    }
+    #dp-intro-sub {
+      font-family: 'Noto Serif TC', Georgia, serif;
+      font-size: clamp(12px, 1.45vw, 18px);
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      color: #ffe4e6;
+      text-shadow: 0 0 12px rgba(255, 30, 86, 0.92), 0 2px 8px rgba(0, 0, 0, 0.9);
+    }
+
+    @keyframes dpOverlayShutter {
+      0%   { opacity: 0; clip-path: inset(0 0 0 0); }
+      7%   { opacity: 1; clip-path: inset(0 0 0 0); }
+      73%  { opacity: 1; clip-path: inset(0 0 0 0); }
+      100% { opacity: 0; clip-path: inset(0 0 0 100%); }
+    }
+    @keyframes dpMistPulse {
+      0%   { opacity: 0; transform: scale(0.92); }
+      22%  { opacity: 1; transform: scale(1.03); }
+      75%  { opacity: 0.92; transform: scale(1.06); }
+      100% { opacity: 0; transform: scale(1.12); }
+    }
+    @keyframes dpRiftOpen {
+      0%   { opacity: 0; transform: scaleX(0.02) scaleY(0.18); }
+      45%  { opacity: 1; transform: scaleX(0.16) scaleY(1.05); }
+      100% { opacity: 0.96; transform: scaleX(1.0) scaleY(1.0); }
+    }
+    @keyframes dpRiftQuiver {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      33%      { transform: translate(-3px, 2px) scale(1.015); }
+      66%      { transform: translate(3px, -2px) scale(0.99); }
+    }
+    @keyframes dpBarSweep {
+      0%   { transform: scaleX(0); opacity: 0; }
+      100% { transform: scaleX(1); opacity: 1; }
+    }
+    @keyframes dpTitleSlam {
+      0%   { transform: scale(2.15); opacity: 0; filter: blur(5px); }
+      72%  { transform: scale(0.96); opacity: 1; filter: blur(0px); }
+      100% { transform: scale(1.00); opacity: 1; filter: blur(0px); }
+    }
+    @keyframes dpMetaReveal {
+      0%   { opacity: 0; transform: translateY(8px); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+
+    /* =========================================================================
+       殺生院祈荒 Phase 1 寶具演出：快楽天・胎蔵曼荼羅（Heaven's Hole, 5.0s 四段式）
+       Stage 1 (0.0-1.2s): 祈禱＋暗紅紫粉煙霧遮罩（搭配 3D 純白細長手群升起）
+       Stage 2 (1.2-2.6s): 空間撕裂梭形眼狀裂隙＋魔神柱深淵＋吸入流線
+       Stage 3 (2.6-3.6s): 8道純白手影交叉穿刺＋5段震動打擊閃光＋裂隙夾閉吞噬
+       Stage 4 (3.6-5.0s): 紫藍洋紅宇宙星雲＋行星軌道公轉＋真名謝幕＋0.5s白閃淡出
+       ========================================================================= */
+    #kiara-np-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 215;
+      display: none;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    #kiara-np-overlay.pull-phase,
+    #kiara-np-overlay.active {
+      display: block;
+    }
+    .knp-layer {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+    }
+
+    /* Stage 1 / 1.5（0.0-2.8s 引力掙扎期間）：暗紅／紫粉煙霧邊緣遮罩（中央通透，不遮擋地面黑洞裂縫與操作視線） */
+    .knp-smoke-veil {
+      background:
+        radial-gradient(circle at 50% 54%, rgba(65, 6, 48, 0.06) 0%, rgba(112, 14, 72, 0.42) 58%, rgba(22, 2, 20, 0.86) 100%);
+      transition: opacity 0.35s ease;
+    }
+    #kiara-np-overlay.pull-phase .knp-smoke-veil {
+      opacity: 0.92;
+    }
+    #kiara-np-overlay.active .knp-smoke-veil {
+      opacity: 0;
+    }
+
+    /* Stage 2（過場 0.0-1.4s）：深淵暗轉 ＋ 大型梭形空間裂隙（內含密集紅眼魔神柱剪影與吸入流線） */
+    .knp-abyss-stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 50%, rgba(36, 4, 42, 0.92) 0%, rgba(10, 1, 16, 0.97) 68%, #040007 100%);
+    }
+    #kiara-np-overlay.active .knp-abyss-stage {
+      animation: knpAbyssLife 3.8s linear forwards;
+    }
+    .knp-eye-wrap {
+      position: relative;
+      width: min(92vw, 980px);
+      height: min(62vh, 520px);
+      filter: drop-shadow(0 0 28px rgba(192, 38, 211, 0.92)) drop-shadow(0 0 64px rgba(139, 92, 246, 0.72));
+      transform: scaleY(0.02);
+    }
+    #kiara-np-overlay.active .knp-eye-wrap {
+      animation: knpEyeOpenClose 3.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .knp-eye-svg {
+      width: 100%;
+      height: 100%;
+    }
+    #kiara-np-overlay.active .knp-suction-rays {
+      transform-origin: 450px 230px;
+      animation: knpSuctionSpin 1.8s linear infinite;
+    }
+    #kiara-np-overlay.active .knp-abyss-eyes {
+      animation: knpRedEyesBlink 0.7s ease-in-out infinite alternate;
+    }
+
+    /* Stage 3（過場 1.4-2.4s）：8 道純白發光細長手影／光束由四周交叉穿刺中央 ＋ 連續打擊閃光 */
+    .knp-spear-layer {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #kiara-np-overlay.active .knp-spear-layer {
+      animation: knpSpearLayerLife 3.8s linear forwards;
+    }
+    .knp-spear {
+      position: absolute;
+      width: 140vmax;
+      height: 22px;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(244, 210, 255, 0.25) 18%,
+        rgba(255, 255, 255, 0.98) 50%,
+        rgba(255, 210, 245, 0.92) 72%,
+        transparent 100%
+      );
+      box-shadow:
+        0 0 18px rgba(255, 255, 255, 0.95),
+        0 0 42px rgba(232, 121, 249, 0.85);
+      border-radius: 999px;
+      opacity: 0;
+      transform: rotate(var(--ang)) translateX(-78vmax) scaleX(0.25);
+    }
+    .knp-spear::after {
+      content: '';
+      position: absolute;
+      right: 16%;
+      top: 50%;
+      width: 78px;
+      height: 36px;
+      transform: translateY(-50%);
+      background: radial-gradient(ellipse at center, #ffffff 0%, rgba(255, 232, 252, 0.85) 55%, transparent 100%);
+      clip-path: polygon(0 38%, 55% 10%, 100% 24%, 72% 48%, 100% 52%, 70% 66%, 96% 80%, 50% 90%, 0 64%);
+    }
+    #kiara-np-overlay.active .knp-spear-1 { --ang: -18deg; animation: knpSpearThrust 0.42s cubic-bezier(0.12, 0.9, 0.2, 1) 1.38s forwards; }
+    #kiara-np-overlay.active .knp-spear-2 { --ang: 158deg; animation: knpSpearThrust 0.42s cubic-bezier(0.12, 0.9, 0.2, 1) 1.46s forwards; }
+    #kiara-np-overlay.active .knp-spear-3 { --ang:  36deg; animation: knpSpearThrust 0.42s cubic-bezier(0.12, 0.9, 0.2, 1) 1.56s forwards; }
+    #kiara-np-overlay.active .knp-spear-4 { --ang: -142deg; animation: knpSpearThrust 0.42s cubic-bezier(0.12, 0.9, 0.2, 1) 1.66s forwards; }
+    #kiara-np-overlay.active .knp-spear-5 { --ang:  74deg; animation: knpSpearThrust 0.42s cubic-bezier(0.12, 0.9, 0.2, 1) 1.76s forwards; }
+    #kiara-np-overlay.active .knp-spear-6 { --ang: -102deg; animation: knpSpearThrust 0.42s cubic-bezier(0.12, 0.9, 0.2, 1) 1.86s forwards; }
+    #kiara-np-overlay.active .knp-spear-7 { --ang:   6deg; animation: knpSpearThrust 0.44s cubic-bezier(0.12, 0.9, 0.2, 1) 1.94s forwards; }
+    #kiara-np-overlay.active .knp-spear-8 { --ang: 186deg; animation: knpSpearThrust 0.44s cubic-bezier(0.12, 0.9, 0.2, 1) 2.02s forwards; }
+
+    .knp-hit-flash {
+      background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 79, 163, 0.42) 55%, rgba(88, 28, 135, 0.22) 100%);
+    }
+    #kiara-np-overlay.active .knp-hit-flash {
+      animation: knpHitFlashes 3.8s linear forwards;
+    }
+
+    /* Stage 4（過場 2.4-3.8s）：紫藍與洋紅宇宙星雲 ＋ SVG 斜向行星軌道公轉 ＋ 寶具真名謝幕 */
+    .knp-cosmos-layer {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(ellipse at 24% 28%, rgba(236, 72, 153, 0.46) 0%, transparent 48%),
+        radial-gradient(ellipse at 76% 70%, rgba(56, 189, 248, 0.42) 0%, transparent 50%),
+        radial-gradient(ellipse at 52% 48%, rgba(126, 34, 206, 0.62) 0%, rgba(20, 10, 48, 0.96) 58%, #060314 100%);
+    }
+    #kiara-np-overlay.active .knp-cosmos-layer {
+      animation: knpCosmosLife 3.8s ease-in-out forwards;
+    }
+    .knp-starfield {
+      position: absolute;
+      inset: 0;
+      background-image:
+        radial-gradient(2px 2px at 12% 24%, #ffffff, transparent),
+        radial-gradient(2px 2px at 28% 72%, #bae6fd, transparent),
+        radial-gradient(1.5px 1.5px at 44% 18%, #fbcfe8, transparent),
+        radial-gradient(2px 2px at 66% 32%, #fef08a, transparent),
+        radial-gradient(2px 2px at 82% 22%, #ffffff, transparent),
+        radial-gradient(1.5px 1.5px at 74% 82%, #e0f2fe, transparent),
+        radial-gradient(2px 2px at 18% 84%, #f5d0fe, transparent),
+        radial-gradient(2px 2px at 90% 58%, #ffffff, transparent),
+        radial-gradient(1.5px 1.5px at 54% 88%, #bae6fd, transparent),
+        radial-gradient(2px 2px at 36% 48%, #ffffff, transparent);
+      opacity: 0.92;
+    }
+    .knp-orbit-wrap {
+      position: absolute;
+      width: min(88vw, 860px);
+      height: min(68vh, 520px);
+      filter: drop-shadow(0 0 20px rgba(125, 211, 252, 0.65)) drop-shadow(0 0 42px rgba(236, 72, 153, 0.55));
+    }
+    .knp-orbit-svg {
+      width: 100%;
+      height: 100%;
+    }
+    #kiara-np-overlay.active .knp-planet-a {
+      transform-origin: 400px 240px;
+      animation: knpOrbitSpinA 5.2s linear infinite;
+    }
+    #kiara-np-overlay.active .knp-planet-b {
+      transform-origin: 400px 240px;
+      animation: knpOrbitSpinB 7.0s linear infinite;
+    }
+    #kiara-np-overlay.active .knp-planet-c {
+      transform-origin: 400px 240px;
+      animation: knpOrbitSpinC 4.2s linear infinite;
+    }
+    .knp-title-box {
+      position: relative;
+      z-index: 6;
+      text-align: center;
+      padding: 0 24px;
+      transform: scale(1.22);
+      opacity: 0;
+    }
+    #kiara-np-overlay.active .knp-title-box {
+      animation: knpTitleReveal 3.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .knp-np-title {
+      font-family: 'Noto Serif TC', 'PMingLiU', 'Songti TC', 'Yu Mincho', Georgia, serif;
+      font-size: clamp(36px, 6.4vw, 86px);
+      font-weight: 900;
+      letter-spacing: 0.18em;
+      padding-left: 0.18em;
+      color: #fff7fc;
+      -webkit-text-stroke: 1.2px rgba(244, 114, 182, 0.85);
+      text-shadow:
+        0 0 14px rgba(255, 255, 255, 0.96),
+        0 0 32px rgba(236, 72, 153, 0.95),
+        0 0 64px rgba(139, 92, 246, 0.92),
+        0 0 96px rgba(56, 189, 248, 0.72);
+    }
+    .knp-np-divider {
+      width: min(58vw, 520px);
+      height: 2px;
+      margin: 14px auto 12px;
+      background: linear-gradient(90deg, transparent, #7dd3fc 20%, #fde047 50%, #f472b6 80%, transparent);
+      box-shadow: 0 0 16px rgba(244, 114, 182, 0.9);
+    }
+    .knp-np-sub {
+      font-family: 'Noto Serif TC', Georgia, serif;
+      font-size: clamp(12px, 1.6vw, 20px);
+      font-weight: 700;
+      letter-spacing: 0.28em;
+      padding-left: 0.28em;
+      color: #fef08a;
+      text-shadow: 0 0 14px rgba(236, 72, 153, 0.95), 0 2px 10px rgba(0, 0, 0, 0.95);
+    }
+
+    /* 最後 0.5 秒（3.3s ~ 3.8s）耀眼白閃淡出 */
+    .knp-whiteout {
+      background: radial-gradient(circle at 50% 50%, #ffffff 0%, #fff0fa 65%, #e0f2fe 100%);
+      z-index: 10;
+    }
+    #kiara-np-overlay.active .knp-whiteout {
+      animation: knpWhiteoutEnd 3.8s ease-in-out forwards;
+    }
+
+    @keyframes knpAbyssLife {
+      0%   { opacity: 0; }
+      6%   { opacity: 1; }
+      63%  { opacity: 1; }
+      67%  { opacity: 0; }
+      100% { opacity: 0; }
+    }
+    @keyframes knpEyeOpenClose {
+      0%   { transform: scaleX(0.32) scaleY(0.01); opacity: 0; }
+      13%  { transform: scaleX(1.04) scaleY(1.05); opacity: 1; }
+      55%  { transform: scaleX(1.00) scaleY(1.00); opacity: 1; }
+      63%  { transform: scaleX(1.12) scaleY(0.01); opacity: 1; }
+      66%  { transform: scaleX(1.12) scaleY(0.0); opacity: 0; }
+      100% { transform: scaleY(0); opacity: 0; }
+    }
+    @keyframes knpSuctionSpin {
+      0%   { transform: rotate(0deg) scale(1.16); opacity: 0.85; }
+      50%  { transform: rotate(180deg) scale(0.92); opacity: 1.0; }
+      100% { transform: rotate(360deg) scale(1.16); opacity: 0.85; }
+    }
+    @keyframes knpRedEyesBlink {
+      0%   { opacity: 0.72; }
+      100% { opacity: 1.0; }
+    }
+    @keyframes knpSpearLayerLife {
+      0%, 35% { opacity: 0; }
+      37%     { opacity: 1; }
+      63%     { opacity: 1; }
+      66%     { opacity: 0; }
+      100%    { opacity: 0; }
+    }
+    @keyframes knpSpearThrust {
+      0%   { opacity: 0; transform: rotate(var(--ang)) translateX(-75vmax) scaleX(0.22); }
+      26%  { opacity: 1; transform: rotate(var(--ang)) translateX(0vmax) scaleX(1.08); }
+      72%  { opacity: 0.92; transform: rotate(var(--ang)) translateX(18vmax) scaleX(1.0); }
+      100% { opacity: 0; transform: rotate(var(--ang)) translateX(52vmax) scaleX(0.6); }
+    }
+    @keyframes knpHitFlashes {
+      0%, 36% { opacity: 0; }
+      38% { opacity: 0.78; } 40.5% { opacity: 0.08; }
+      42% { opacity: 0.82; } 44.5% { opacity: 0.08; }
+      46% { opacity: 0.86; } 48.5% { opacity: 0.08; }
+      50% { opacity: 0.88; } 52.5% { opacity: 0.10; }
+      54% { opacity: 0.92; } 58.0% { opacity: 0.0; }
+      100% { opacity: 0; }
+    }
+    @keyframes knpCosmosLife {
+      0%, 62% { opacity: 0; }
+      67%     { opacity: 1; }
+      92%     { opacity: 1; }
+      100%    { opacity: 0; }
+    }
+    @keyframes knpOrbitSpinA {
+      0%   { transform: rotate(-18deg) rotate(0deg); }
+      100% { transform: rotate(-18deg) rotate(360deg); }
+    }
+    @keyframes knpOrbitSpinB {
+      0%   { transform: rotate(24deg) rotate(360deg); }
+      100% { transform: rotate(24deg) rotate(0deg); }
+    }
+    @keyframes knpOrbitSpinC {
+      0%   { transform: rotate(-6deg) rotate(120deg); }
+      100% { transform: rotate(-6deg) rotate(480deg); }
+    }
+    @keyframes knpTitleReveal {
+      0%, 65% { opacity: 0; transform: scale(1.34); filter: blur(6px); }
+      73%     { opacity: 1; transform: scale(1.00); filter: blur(0px); }
+      91%     { opacity: 1; transform: scale(1.03); filter: blur(0px); }
+      100%    { opacity: 0; transform: scale(1.06); filter: blur(0px); }
+    }
+    @keyframes knpWhiteoutEnd {
+      0%, 86% { opacity: 0; }
+      93.5%   { opacity: 0.96; }
+      100%    { opacity: 0; }
+    }
+
   </style>
   <script type="importmap">
     {
@@ -945,32 +3453,49 @@
   </script>
 </head>
 <body>
-<!-- 遊戲首頁（原圖亮度 + 左下角精簡選單，不遮擋左上角 LOGO） -->
+  <!-- 一次性啟動標題畫面（同分頁 sessionStorage 僅首次播放，點擊任意處可提前淡出） -->
+  <div id="startup-splash" aria-hidden="true">
+    <img id="startup-splash-img" src="./assets/cg/title_splash_seraph.jpg" alt="SE.RA.PH Startup Splash" />
+    <div class="startup-splash-skip">CLICK ANYWHERE TO SKIP // 點擊畫面略過</div>
+  </div>
+
+<!-- 遊戲首頁（16:9 舞台對齊＋左下雙欄集中容器：位於副標題正下方、版權字正上方，避開金框與右側角色） -->
   <div id="title-screen">
-    <div id="title-bg-1" class="title-bg-layer"></div>
-    <div id="title-bg-2" class="title-bg-layer"></div>
+    <div class="title-stage">
+      <div id="title-bg-1" class="title-bg-layer"></div>
+      <div id="title-bg-2" class="title-bg-layer"></div>
 
-    <div class="title-menu-card">
-      <div class="diff-header">◆ SELECT DIFFICULTY // 難度選擇 ◆</div>
-      <div class="diff-list">
-        <button class="diff-btn" data-diff="casual">
-          <div class="d-title">[ CASUAL // 輕鬆體驗 ]</div>
-          <div class="d-desc">前搖加長、減少複雜招式，適合初次上手體驗</div>
-        </button>
-        <button class="diff-btn active" data-diff="standard">
-          <div class="d-title">[ STANDARD // 標準挑戰 ]</div>
-          <div class="d-desc">正統 ARPG 節奏、完整敵人招式與反應考驗</div>
-        </button>
-        <button class="diff-btn" data-diff="seraph">
-          <div class="d-title">[ SE.RA.PH // 櫻之深淵 ]</div>
-          <div class="d-desc">究極硬核考驗、高血量與緊湊多段變招</div>
-        </button>
-      </div>
+      <div class="title-hub">
+        <!-- 左欄（60%）：緊湊難度選擇與 GAME START -->
+        <div class="title-menu-card">
+          <div class="diff-header">◆ SELECT DIFFICULTY // 難度選擇 ◆</div>
+          <div class="diff-list">
+            <button class="diff-btn" data-diff="casual">
+              <div class="d-title">[ CASUAL // 輕鬆體驗 ]</div>
+              <div class="d-desc">前搖加長、減少複雜招式，適合初次上手</div>
+            </button>
+            <button class="diff-btn active" data-diff="standard">
+              <div class="d-title">[ STANDARD // 標準挑戰 ]</div>
+              <div class="d-desc">正統 ARPG 節奏、完整敵人招式考驗</div>
+            </button>
+            <button class="diff-btn locked" data-diff="seraph" id="btn-diff-seraph">
+              <div class="d-title"><span class="diff-lock-badge" id="seraph-lock-badge">🔒</span>[ SE.RA.PH // 櫻之深淵 ]</div>
+              <div class="d-desc" id="seraph-diff-desc">需通關一次基本難度解鎖</div>
+            </button>
+          </div>
+          <button id="btn-game-start" class="start-main-btn">GAME START // 開始遊戲</button>
+        </div>
 
-      <button id="btn-game-start" class="start-main-btn">GAME START // 開始遊戲</button>
-      <div class="title-sub-btns">
-        <button id="btn-open-guide" class="title-sub-btn">操作說明</button>
-        <button id="btn-toggle-title-bg" class="title-sub-btn">切換背景圖</button>
+        <!-- 右欄（40%）：垂直排列記憶相簿 / 操作說明 / 更新日誌 / 切換背景圖，與左欄齊平 -->
+        <div class="title-right-dock">
+          <button id="btn-title-gallery" class="title-gallery-btn">
+            <span>✦ 記憶相簿 (GALLERY)</span>
+            <span class="gallery-prog-pill" id="gallery-progress-title">1 / 17</span>
+          </button>
+          <button id="btn-open-guide" class="title-sub-btn">📖 操作說明</button>
+          <button id="btn-open-patch-notes" class="title-sub-btn title-patch-btn">📜 更新日誌</button>
+          <button id="btn-toggle-title-bg" class="title-sub-btn">🖼 切換背景圖</button>
+        </div>
       </div>
     </div>
   </div>
@@ -984,9 +3509,55 @@
         <li><b>壓住滑鼠左鍵：</b>4 段芭蕾刃足連擊（可隨時按技能或 Shift 取消後搖）</li>
         <li><b>Shift 滑步（完美閃避）：</b>於敵人攻擊瞬間滑步觸發<b>子彈時間</b>，期間按<b>左鍵</b>發動無敵反擊！</li>
         <li><b>Q / E / R / F：</b>消耗 MP 施放專屬技能，<b>SPACE：</b>NP 滿 100% 解放寶具（全程無敵）</li>
-        <li><b>迷宮目標：</b>探索平台 ➔ 清怪取得 4 枚櫻花碎片（第 2 枚觸發中級 Boss）➔ 討伐魔神柱進入下一層</li>
+        <li><b>靈基切換（1 / 3）：</b>於一破「黑藍刃裝」與三破「白紗晶刃」間流暢切換不同派生風格</li>
       </ul>
+      <div class="guide-section-box">
+        <div class="guide-section-title">【遊戲目標】</div>
+        探索深海電腦樂土 <b>Floor 1 ～ Floor 7</b>，擊敗每層鎮守的魔神柱並透過「靈基再臨強化」習得新技能與專屬派生；最終於 <b>Floor 7「金色之海」</b>討伐雙階段最終 BOSS <b>魔性菩薩・殺生院祈荒</b>，迎向謝幕並透過靈子轉移返回迦勒底！
+      </div>
+      <div class="guide-section-box cg-accent">
+        <div class="guide-section-title">【記憶相簿與 CG 收集】</div>
+        遊戲內建豐富的劇情、後日談與隱藏彩蛋 <b>記憶 CG（含專屬語音與解鎖彈窗）</b>。通關不同難度（<code>CASUAL</code> / <code>STANDARD</code> / 解鎖後的 <code>SE.RA.PH</code>）或開啟迷宮數據寶箱即可陸續收集解鎖，隨時可於首頁 <b>「記憶相簿」</b> 檢視或重溫後日談輪播。
+      </div>
       <button id="btn-close-guide" class="start-main-btn" style="padding:9px 0; font-size:14px; margin:0;">關閉說明</button>
+    </div>
+  </div>
+
+  <!-- 遊戲更新日誌彈窗（PATCH NOTES） -->
+  <div id="patch-notes-modal">
+    <div class="patch-box">
+      <div class="patch-head">
+        <div>
+          <h3>PATCH NOTES // 遊戲更新日誌</h3>
+          <div class="patch-head-sub">SE.RA.PH CYBER ABYSS // RELEASE ARCHIVE</div>
+        </div>
+      </div>
+      <div class="patch-scroll">
+        <div class="patch-version-card latest">
+          <div class="patch-ver-header">
+            <span class="patch-ver-pill">v1.5 LATEST</span>
+            <span class="patch-ver-title">終章完備・演出與收藏大幅擴充</span>
+          </div>
+          <ul class="patch-list">
+            <li>正式實裝 Floor 7「金色之海」最終 BOSS <b>殺生院祈荒（雙階段）</b>：Phase 1 純白黑甲雙手捧持＋寶具〈快楽天・胎蔵曼荼羅〉黑洞裂縫引力與宇宙過場；Phase 2 巨型化手掌平台與發光 Moon Cell。</li>
+            <li>翻新 Phase 2 技能：〈傲慢的吐息〉、〈轉華的微笑〉、〈獸的權能〉（附暈眩）及 SE.RA.PH 難度限定〈五停心觀〉；新增 70% 鎖血強制開寶具與 SE.RA.PH 專屬 FGO 多血條（Break）機制。</li>
+            <li>完整導入殺生院與 Meltryllis 雙角色專屬語音系統（單聲道優先權中斷、冷卻防洗頻與 Audio Ducking）以及各階段／謝幕專屬 BGM。</li>
+            <li>記憶相簿擴充至完整後日談 <b>cg_09 ～ cg_14</b>（含隱藏 Alter 反轉故障彈窗）與謝幕道別 CG，並串聯「金色之海道別 → 靈子轉移返回迦勒底 → 淡入淡出輪播 → 自動進入相簿」完整流程。</li>
+          </ul>
+        </div>
+        <div class="patch-version-card">
+          <div class="patch-ver-header">
+            <span class="patch-ver-pill">v1.4</span>
+            <span class="patch-ver-title">戰鬥手感・靈基派生與寶具翻新</span>
+          </div>
+          <ul class="patch-list">
+            <li>寶具《弁財天五弦琵琶》升級：新增靈基 1／3 專屬全畫面 Cut-in（語音於結束後同步播放）、瞬步追蹤穿背二連踢、漩渦聚怪並螺旋上升至頂端躍出落地，以及順時針迴旋左腳定格刺擊。</li>
+            <li>實裝三大派生並移入「靈基再臨強化」技能池（含金色技能權重優先序）：靈基 1 <b>[Q]</b> 長按蓄力反擊＋追擊下劈、靈基 3 <b>[R]</b> 黑天鵝受擊自動後跳＋四連影踢、<b>[Shift]</b> 派生「旋空連舞・飛燕蹴」（獨立 7s CD）。</li>
+            <li>重整 Floor 1～6 怪物分層（逐步解禁櫻系列怪物）、新增各樓層魔神柱動態命名登場過場、每場 1 次免費復活與戰敗退回前 1 層探索機制。</li>
+          </ul>
+        </div>
+      </div>
+      <button id="btn-close-patch-notes" class="start-main-btn" style="padding:9px 0; font-size:14px; margin:0;">關閉日誌</button>
     </div>
   </div>
 
@@ -1087,6 +3658,7 @@
         </div>
       </div>
       <button id="btn-open-audio" class="hud-btn" style="flex:0 0 auto; padding:3px 8px; font-size:11px;">⚙ 音訊</button>
+      <button id="btn-open-pause" class="hud-btn" style="flex:0 0 auto; padding:3px 8px; font-size:11px;">⏸ 選單</button>
       <button id="btn-reset-save" class="hud-btn danger" style="padding:3px 8px; font-size:11px;">重置存檔</button>
     </div>
   </div>
@@ -1107,7 +3679,12 @@
       <span id="boss-hp-text">3200 / 3200</span>
     </div>
     <div id="boss-bar-bg"><div id="boss-bar-fill"></div></div>
+    <div class="boss-break-row" id="boss-break-row">
+      <div class="boss-break-pips" id="boss-break-pips"></div>
+      <span class="boss-break-label" id="boss-break-label">BREAK GAUGE // SE.RA.PH</span>
+    </div>
   </div>
+  <div id="boss-break-fx">BREAK!</div>
 
   <div id="lockon-reticle">
     <div class="reticle-label" id="lockon-label">TARGET LOCKED</div>
@@ -1115,10 +3692,34 @@
   </div>
 
   <div id="hud-top-right">
-    <div class="floor-title" id="floor-title">FLOOR - 01</div>
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;">
+      <div class="floor-title" id="floor-title">FLOOR - 01</div>
+      <div id="fps-counter" style="font-family:monospace; font-size:11px; font-weight:800; color:#4ade80; background:rgba(6,16,38,0.78); border:1px solid rgba(92,225,230,0.55); border-radius:5px; padding:2px 7px; letter-spacing:0.6px;">FPS: --</div>
+    </div>
     <canvas id="minimap" width="150" height="150"></canvas>
     <div id="objective-box">
-      <div>櫻花碎片：<span id="shard-status">0 / 4</span></div>
+      <div style="display:flex; align-items:center; gap:5px;">
+        <svg width="15" height="15" viewBox="0 0 64 64" style="flex:0 0 auto; filter:drop-shadow(0 0 4px rgba(255,133,192,0.85));" aria-hidden="true">
+          <g transform="translate(32,32)">
+            <g fill="#FFC2D9" stroke="#FFD1E3" stroke-width="1.2">
+              <path d="M0,-4 Q11,-14 9,-24 L4,-30 L0,-25 L-4,-30 L-9,-24 Q-11,-14 0,-4 Z" transform="rotate(0)"/>
+              <path d="M0,-4 Q11,-14 9,-24 L4,-30 L0,-25 L-4,-30 L-9,-24 Q-11,-14 0,-4 Z" transform="rotate(72)"/>
+              <path d="M0,-4 Q11,-14 9,-24 L4,-30 L0,-25 L-4,-30 L-9,-24 Q-11,-14 0,-4 Z" transform="rotate(144)"/>
+              <path d="M0,-4 Q11,-14 9,-24 L4,-30 L0,-25 L-4,-30 L-9,-24 Q-11,-14 0,-4 Z" transform="rotate(216)"/>
+              <path d="M0,-4 Q11,-14 9,-24 L4,-30 L0,-25 L-4,-30 L-9,-24 Q-11,-14 0,-4 Z" transform="rotate(288)"/>
+            </g>
+            <g fill="#FF5C93" opacity="0.92">
+              <path d="M0,-2 Q7,-9 6,-16 L2.5,-20 L0,-16.5 L-2.5,-20 L-6,-16 Q-7,-9 0,-2 Z" transform="rotate(36)"/>
+              <path d="M0,-2 Q7,-9 6,-16 L2.5,-20 L0,-16.5 L-2.5,-20 L-6,-16 Q-7,-9 0,-2 Z" transform="rotate(108)"/>
+              <path d="M0,-2 Q7,-9 6,-16 L2.5,-20 L0,-16.5 L-2.5,-20 L-6,-16 Q-7,-9 0,-2 Z" transform="rotate(180)"/>
+              <path d="M0,-2 Q7,-9 6,-16 L2.5,-20 L0,-16.5 L-2.5,-20 L-6,-16 Q-7,-9 0,-2 Z" transform="rotate(252)"/>
+              <path d="M0,-2 Q7,-9 6,-16 L2.5,-20 L0,-16.5 L-2.5,-20 L-6,-16 Q-7,-9 0,-2 Z" transform="rotate(324)"/>
+            </g>
+            <circle cx="0" cy="0" r="4.5" fill="#FFD1E3"/>
+          </g>
+        </svg>
+        <span>櫻花碎片：<span id="shard-status">0 / 4</span></span>
+      </div>
       <div>目標：<span id="obj-status">擊敗守護敵人</span></div>
       <div>總擊破數：<span id="kill-val">0</span></div>
     </div>
@@ -1144,6 +3745,119 @@
     <p id="banner-sub">SARASWATI MELTOUT // NOBLE PHANTASM</p>
   </div>
 
+  <!-- 獲得記憶碎片非中斷橫幅（支援 3.2 秒排隊、後日談櫻金掃光與 cg_14 Alter 故障特效） -->
+  <div id="memory-toast">
+    <div class="mt-shine"></div>
+    <div class="mt-speedlines"></div>
+    <img id="memory-toast-thumb" src="./assets/gallery/cg_title_1.jpg" alt="Memory CG" />
+    <div style="position:relative; z-index:2;">
+      <div class="mt-tag" id="memory-toast-tag">✦ NEW MEMORY UNLOCKED // 記憶碎片收錄</div>
+      <div id="memory-toast-title">獲得記憶碎片：〈深海電腦樂土的覺醒〉</div>
+      <div id="memory-toast-sub">已自動保存至記憶相簿</div>
+    </div>
+  </div>
+
+  <!-- 暫停選單（ESC 或點選 ⏸ 選單開啟） -->
+  <div id="pause-modal">
+    <div class="pause-box">
+      <h3>SYSTEM PAUSE</h3>
+      <div class="pause-sub">SE.RA.PH // 暫停選單</div>
+      <button id="btn-pause-resume" class="pause-btn primary">▶ 繼續戰鬥 (RESUME)</button>
+      <button id="btn-pause-gallery" class="pause-btn">
+        <span>✦ 記憶相簿 (GALLERY)</span>
+        <span class="gallery-prog-pill" id="gallery-progress-pause">1 / 17</span>
+      </button>
+      <button id="btn-pause-audio" class="pause-btn"><span>⚙ 音量設定 (AUDIO)</span><span>▸</span></button>
+      <button id="btn-pause-guide" class="pause-btn"><span>📖 操作說明 (GUIDE)</span><span>▸</span></button>
+      <button id="btn-pause-title" class="pause-btn" style="margin-bottom:0; border-color:rgba(255,102,163,0.55); color:#ffb3c6;"><span>↩ 返回主標題畫面</span><span>▸</span></button>
+    </div>
+  </div>
+
+  <!-- 記憶相簿（Gallery）網格介面 -->
+  <div id="gallery-modal">
+    <div class="gallery-shell">
+      <div class="gallery-header">
+        <div class="gallery-title-group">
+          <h2>✦ MEMORY GALLERY // 記憶相簿 <span class="gallery-prog-pill" id="gallery-progress-modal">1 / 17</span></h2>
+          <p>收集 SE.RA.PH 深海電腦樂土的記憶碎片與紀念主視覺（點擊已解鎖畫作進入全螢幕鑑賞）</p>
+        </div>
+        <div class="gallery-actions">
+          <button id="btn-gallery-epilogue" class="gallery-epilogue-btn" title="重溫已解鎖的通關後日談輪播演出">▶ 播放後日談輪播</button>
+          <button id="btn-gallery-dev-toggle" class="gallery-dev-btn" title="測試快捷鍵：相簿內按 G">🛠 測試：一鍵全解鎖</button>
+          <button id="btn-close-gallery" class="gallery-close-btn">✕ 關閉 [ESC]</button>
+        </div>
+      </div>
+      <div id="gallery-grid"></div>
+    </div>
+  </div>
+
+  <!-- 全螢幕高畫質 CG 鑑賞模式（Lightbox） -->
+  <div id="cg-lightbox">
+    <div id="lightbox-stage">
+      <img id="lightbox-img" src="./assets/gallery/cg_title_1.jpg" alt="CG Viewer" />
+    </div>
+    <div class="lb-topbar lb-ui-layer">
+      <div class="lb-num" id="lightbox-num">MEMORY 01</div>
+      <div class="lb-controls">
+        <button class="lb-btn" id="btn-lightbox-zoom-out">－</button>
+        <span class="lb-num" id="lightbox-zoom-val" style="min-width:44px; text-align:center;">100%</span>
+        <button class="lb-btn" id="btn-lightbox-zoom-in">＋</button>
+        <button class="lb-btn" id="btn-lightbox-zoom-reset">重置縮放</button>
+        <button class="lb-btn" id="btn-lightbox-pure">👁 隱藏 UI（純淨鑑賞）</button>
+        <button class="lb-btn" id="btn-lightbox-close">✕ 返回相簿 [ESC]</button>
+      </div>
+    </div>
+    <button class="lb-nav-arrow lb-ui-layer" id="btn-lightbox-prev" title="上一張 [←]">❮</button>
+    <button class="lb-nav-arrow lb-ui-layer" id="btn-lightbox-next" title="下一張 [→]">❯</button>
+    <div class="lb-caption lb-ui-layer">
+      <div class="lb-caption-head">
+        <span id="lightbox-title">〈標題〉</span>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <button id="btn-lightbox-voice" type="button">🔊 播放語音</button>
+          <span id="lightbox-chapter">ACT 01</span>
+        </div>
+      </div>
+      <div id="lightbox-story">劇情簡介</div>
+    </div>
+  </div>
+
+  <!-- 通關後日談輪播演出（Epilogue Carousel：Ken Burns 緩慢放大微移 ＋ 羈絆 5 語音 ＋ 隱藏彩蛋） -->
+  <div id="epilogue-carousel" aria-hidden="true">
+    <div class="epi-frame">
+      <img id="epi-img-a" class="epi-slide-img" src="./assets/gallery/cg_09.jpg" alt="Epilogue CG" />
+      <img id="epi-img-b" class="epi-slide-img" src="./assets/gallery/cg_10.jpg" alt="Epilogue CG" />
+      <div class="epi-vignette"></div>
+      <div class="epi-topbar">
+        <div class="epi-badge" id="epi-progress-badge">EPILOGUE // 1 / 5</div>
+        <div class="epi-ctrl-group">
+          <button class="epi-btn" id="btn-epi-prev" title="上一張 [←]">❮ 上一張</button>
+          <button class="epi-btn" id="btn-epi-toggle" title="播放 / 暫停 [Space]">⏸ 暫停</button>
+          <button class="epi-btn" id="btn-epi-next" title="下一張 [→]">下一張 ❯</button>
+        </div>
+      </div>
+      <div class="epi-subtitle-box">
+        <div id="epi-sub-chapter">EPILOGUE 01 // 迦勒底的個人房間</div>
+        <div id="epi-sub-title">〈膝上的短暫勝利〉</div>
+        <div id="epi-sub-story"></div>
+        <div id="epi-voice-pill">🔊 PLAYING BOND 5 VOICE // 羈絆 5 語音播放中…</div>
+      </div>
+      <button id="btn-epi-skip" type="button">⏭ 跳過演出 / Skip</button>
+    </div>
+  </div>
+
+  <!-- Meltryllis 靈基 1 / 3 專屬寶具全畫面 Cut-in（0.8 秒高速切入演出） -->
+  <div id="melt-np-cutin" aria-hidden="true">
+    <div class="mnc-card">
+      <img id="melt-np-cutin-img" src="./assets/cg/np_cutin_asc1.jpg" alt="Meltryllis Noble Phantasm Cut-in" />
+      <div class="mnc-edge-flash"></div>
+      <div class="mnc-caption">
+        <div class="mnc-sub">NOBLE PHANTASM // SARASWATI MELTOUT</div>
+        <div class="mnc-title">弁財天五弦琵琶</div>
+      </div>
+    </div>
+    <div class="mnc-white-flash"></div>
+  </div>
+
   <div id="talent-modal">
     <div class="talent-modal-header">
       <h2>SAINT GRAPH ENHANCEMENT // 靈基再臨強化</h2>
@@ -1153,8 +3867,62 @@
     <div id="talent-cards-row"></div>
   </div>
 
-  <!-- 底部技能列（Shift 閃避 + Q/E/R/F + 寶具） -->
+  <!-- 一次免費復活彈窗（令咒 / 靈基修復） -->
+  <div id="revive-modal">
+    <div class="revive-card">
+      <div class="command-seal-emblem">✦</div>
+      <div class="revive-tag">COMMAND SPELL // SAINT GRAPH RESTORE</div>
+      <h2 class="revive-title" id="revive-modal-title">靈基修復 // 剩餘 1 次</h2>
+      <p class="revive-desc" id="revive-modal-desc">
+        御主的令咒綻放出猩紅魔力——<br />
+        消耗本場唯一一次免費復活機會，立即回復 <b>60% HP</b> 並獲得 <b>2.0 秒無敵防護</b> 繼續戰鬥！
+      </p>
+      <button id="btn-confirm-revive" class="revive-confirm-btn">✦ 令咒發動・靈基修復（繼續戰鬥）</button>
+      <button id="btn-decline-revive" class="revive-giveup-btn">放棄復活（進入戰敗結算）</button>
+    </div>
+  </div>
+
+  <!-- 二度戰敗結算彈窗（提供退回前 1 層探索累積強化） -->
+  <div id="defeat-modal">
+    <div class="defeat-card">
+      <div class="defeat-tag">SAINT GRAPH COLLAPSED // 戰鬥敗北</div>
+      <h2 class="defeat-title" id="defeat-modal-title">靈基解體 // 挑戰失敗</h2>
+      <p class="defeat-desc" id="defeat-modal-desc">本層的免費復活次數已耗盡。您目前的等級、已習得技能與靈基強化將完整保留。</p>
+      <div class="defeat-tip-box" id="defeat-retreat-tip">
+        💡 <b>作戰建議：</b>建議返回上一層累積靈基強化後再戰（可重新開啟寶箱與強化三選一）。
+      </div>
+      <div class="defeat-actions">
+        <button id="btn-defeat-retreat" class="defeat-retreat-btn">⟲ 退回前 1 層探索（累積強化）</button>
+        <div class="defeat-sub-row">
+          <button id="btn-defeat-retry" class="defeat-secondary-btn">⚔ 重新挑戰本層</button>
+          <button id="btn-defeat-title" class="defeat-secondary-btn">🏠 返回標題</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 靈基 1 [Q] 魔劍反擊蓄力計時條 -->
+  <div id="q-counter-bar-wrap">
+    <div class="qcb-header">
+      <span id="q-counter-bar-label">HOLD [Q] // 魔劍反擊蓄力</span>
+      <span id="q-counter-bar-mult">1.00x</span>
+    </div>
+    <div class="qcb-track">
+      <div id="q-counter-bar-fill"></div>
+      <div class="qcb-perfect-mark"></div>
+    </div>
+  </div>
+
+  <!-- 底部技能列（飛燕蹴 + Shift 閃避 + Q/E/R/F + 寶具） -->
   <div id="skill-bar">
+    <div class="skill-slot locked" id="slot-swallow">
+      <img class="skill-img" src="./skill_swallow.jpg" alt="飛燕蹴" />
+      <span class="skill-key">LMB</span>
+      <span class="skill-name">飛燕蹴</span>
+      <div class="combo-badge cyan" id="badge-swallow-combo">派生!</div>
+      <div class="lock-overlay"><span class="lock-icon">🔒</span><span class="lock-txt">未習得</span></div>
+      <div class="cd-overlay" id="cd-swallow"></div>
+    </div>
     <div class="skill-slot" id="slot-dash">
       <img class="skill-img" src="./icon_dash.png" alt="閃避" />
       <span class="skill-key">Shift</span>
@@ -1165,6 +3933,7 @@
       <img class="skill-img" src="./skill_q.png" alt="魔劍吉賽爾" />
       <span class="skill-key">Q</span><span class="skill-cost">35</span>
       <span class="skill-name">魔劍吉賽爾</span>
+      <div class="combo-badge" id="badge-q-combo">追擊!</div>
       <div class="cd-overlay" id="cd-q"></div>
     </div>
     <div class="skill-slot locked" id="slot-e">
@@ -1179,6 +3948,7 @@
       <img class="skill-img" src="./skill_r.png" alt="黑天鵝旋轉" />
       <span class="skill-key">R</span><span class="skill-cost">65</span>
       <span class="skill-name">黑天鵝旋轉</span>
+      <div class="combo-badge cyan" id="badge-r-combo">4連派生!</div>
       <div class="lock-overlay"><span class="lock-icon">🔒</span><span class="lock-txt">未習得</span></div>
       <div class="cd-overlay" id="cd-r"></div>
     </div>
@@ -1208,6 +3978,269 @@
     <span><span class="key">Q/E/R/F</span>技能</span>
     <span><span class="key">SPACE</span>寶具(無敵)</span>
     <span><span class="key">Shift</span>滑步</span>
+  </div>
+
+  <!-- 殺生院祈荒「人類惡 變生」2.5 秒全螢幕登場過場動畫 -->
+  <div id="kiara-cutscene-overlay" aria-hidden="true">
+    <div class="kc-stage">
+      <div class="kc-mandala-wrap">
+        <svg class="kc-mandala-svg" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <radialGradient id="kcMandalaCore" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#ff66c4" stop-opacity="0.34" />
+              <stop offset="55%" stop-color="#9b2c8e" stop-opacity="0.16" />
+              <stop offset="100%" stop-color="#4c0519" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <circle cx="200" cy="200" r="190" fill="url(#kcMandalaCore)" />
+          <circle cx="200" cy="200" r="184" fill="none" stroke="#ff5cb8" stroke-width="2.4" stroke-dasharray="10 6" />
+          <circle cx="200" cy="200" r="168" fill="none" stroke="#c026d3" stroke-width="1.8" />
+          <circle cx="200" cy="200" r="134" fill="none" stroke="#f472b6" stroke-width="2.0" stroke-dasharray="18 8" />
+          <circle cx="200" cy="200" r="88" fill="none" stroke="#fde047" stroke-width="1.5" stroke-opacity="0.72" />
+          <g stroke="#ff7ac8" stroke-width="1.8" fill="rgba(217, 70, 239, 0.12)">
+            <polygon points="200,26 350,286 50,286" />
+            <polygon points="200,374 350,114 50,114" />
+          </g>
+          <g stroke="#f472b6" stroke-width="1.6" fill="rgba(255, 79, 163, 0.10)">
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(30 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(60 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(90 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(120 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(150 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(180 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(210 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(240 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(270 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(300 200 200)" />
+            <path d="M200,24 Q224,96 200,152 Q176,96 200,24 Z" transform="rotate(330 200 200)" />
+          </g>
+        </svg>
+      </div>
+      <div class="kc-diamond kc-diamond-1"></div>
+      <div class="kc-diamond kc-diamond-2"></div>
+      <div class="kc-diamond kc-diamond-3"></div>
+      <div class="kc-diamond kc-diamond-4"></div>
+      <div class="kc-text-box">
+        <div class="kc-main-title">人類惡 變生</div>
+        <div class="kc-divider"></div>
+        <div class="kc-sub-title">BEAST III/R // 魔性菩薩・殺生院祈荒</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 各樓層魔神柱 BOSS 登場過場動畫（2.2 秒空間裂隙＋紅光衝擊＋快門右拉） -->
+  <div id="demon-pillar-intro" aria-hidden="true">
+    <div class="dp-blood-mist"></div>
+    <div class="dp-noise-veil"></div>
+    <div class="dp-rift-wrap">
+      <svg class="dp-rift-svg" viewBox="0 0 260 520" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="dpRiftEdge" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#38bdf8" />
+            <stop offset="50%" stop-color="#fbbf24" />
+            <stop offset="100%" stop-color="#38bdf8" />
+          </linearGradient>
+          <radialGradient id="dpPupilCore" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#ff1e56" stop-opacity="0.95" />
+            <stop offset="55%" stop-color="#7f1d1d" stop-opacity="0.88" />
+            <stop offset="100%" stop-color="#0a0106" stop-opacity="0.96" />
+          </radialGradient>
+        </defs>
+        <!-- 外層青藍／暗金垂直菱形空間裂隙 -->
+        <polygon points="130,8 238,260 130,512 22,260" fill="url(#dpPupilCore)" stroke="url(#dpRiftEdge)" stroke-width="4" />
+        <polygon points="130,36 212,260 130,484 48,260" fill="none" stroke="#fde047" stroke-width="1.8" stroke-opacity="0.85" />
+        <polygon points="130,68 184,260 130,452 76,260" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-opacity="0.78" stroke-dasharray="10 6" />
+        <!-- 中央魔神柱垂直裂瞳核心 -->
+        <ellipse cx="130" cy="260" rx="22" ry="132" fill="#080105" stroke="#ff4d6d" stroke-width="2.5" />
+        <line x1="130" y1="22" x2="130" y2="498" stroke="#fef08a" stroke-width="1.5" stroke-opacity="0.7" />
+      </svg>
+    </div>
+    <div class="dp-crimson-bar"></div>
+    <div class="dp-text-layer">
+      <div id="dp-intro-title">魔神柱 出現</div>
+      <div class="dp-meta-row">
+        <span class="dp-wave-tag">1/1</span>
+        <span id="dp-intro-sub">DEMON GOD PILLAR // FLOOR 01</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 殺生院祈荒 Phase 1 寶具演出：快楽天・胎蔵曼荼羅（Heaven's Hole, 5.0 秒四段式） -->
+  <div id="kiara-np-overlay" aria-hidden="true">
+    <!-- Stage 1: 祈禱暗紅紫粉煙霧遮罩 -->
+    <div class="knp-layer knp-smoke-veil"></div>
+
+    <!-- Stage 2: 空間撕裂梭形裂隙 ＋ 密集紅眼魔神柱深淵 ＋ 吸入流線 -->
+    <div class="knp-layer knp-abyss-stage">
+      <div class="knp-eye-wrap">
+        <svg class="knp-eye-svg" viewBox="0 0 900 460" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <clipPath id="knpEyeClip">
+              <path d="M 32,230 Q 450,-40 868,230 Q 450,500 32,230 Z" />
+            </clipPath>
+            <radialGradient id="knpAbyssBg" cx="50%" cy="50%" r="54%">
+              <stop offset="0%" stop-color="#3b0728" />
+              <stop offset="52%" stop-color="#19041b" />
+              <stop offset="100%" stop-color="#050008" />
+            </radialGradient>
+            <linearGradient id="knpRiftGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#a855f7" />
+              <stop offset="30%" stop-color="#f472b6" />
+              <stop offset="50%" stop-color="#fef08a" />
+              <stop offset="70%" stop-color="#f472b6" />
+              <stop offset="100%" stop-color="#a855f7" />
+            </linearGradient>
+          </defs>
+
+          <!-- 梭形裂隙內部：密集排列的暗黑魔神柱剪影與發光紅眼 -->
+          <g clip-path="url(#knpEyeClip)">
+            <rect x="0" y="0" width="900" height="460" fill="url(#knpAbyssBg)" />
+            <!-- 密集暗黑魔神柱群剪影 -->
+            <g fill="#120214" stroke="#6b1046" stroke-width="2">
+              <path d="M110,460 L138,110 L176,110 L204,460 Z" />
+              <path d="M196,460 L226,65 L278,65 L308,460 Z" />
+              <path d="M294,460 L330,36 L396,36 L432,460 Z" />
+              <path d="M412,460 L446,24 L512,24 L546,460 Z" />
+              <path d="M524,460 L560,46 L622,46 L658,460 Z" />
+              <path d="M636,460 L668,80 L718,80 L748,460 Z" />
+              <path d="M726,460 L752,126 L788,126 L814,460 Z" />
+              <!-- 倒懸上層魔神柱群 -->
+              <path d="M240,0 L270,175 L312,175 L340,0 Z" opacity="0.72" />
+              <path d="M560,0 L588,180 L632,180 L660,0 Z" opacity="0.72" />
+            </g>
+            <!-- 魔神柱身上密集發光鮮紅眼球 -->
+            <g class="knp-abyss-eyes">
+              <ellipse cx="156" cy="215" rx="11" ry="6" fill="#ff1e56" /><circle cx="156" cy="215" r="3" fill="#fef08a" />
+              <ellipse cx="164" cy="282" rx="9" ry="5" fill="#ff1e56" /><circle cx="164" cy="282" r="2.5" fill="#fef08a" />
+              <ellipse cx="252" cy="172" rx="14" ry="8" fill="#ff1e56" /><circle cx="252" cy="172" r="4" fill="#fef08a" />
+              <ellipse cx="246" cy="248" rx="13" ry="7" fill="#ff1e56" /><circle cx="246" cy="248" r="3.5" fill="#fef08a" />
+              <ellipse cx="262" cy="322" rx="11" ry="6" fill="#ff1e56" /><circle cx="262" cy="322" r="3" fill="#fef08a" />
+              <ellipse cx="362" cy="148" rx="16" ry="9" fill="#ff1e56" /><circle cx="362" cy="148" r="4.5" fill="#fef08a" />
+              <ellipse cx="352" cy="226" rx="18" ry="10" fill="#ff1e56" /><circle cx="352" cy="226" r="5" fill="#fef08a" />
+              <ellipse cx="372" cy="306" rx="14" ry="8" fill="#ff1e56" /><circle cx="372" cy="306" r="4" fill="#fef08a" />
+              <ellipse cx="478" cy="128" rx="18" ry="10" fill="#ff1e56" /><circle cx="478" cy="128" r="5" fill="#fef08a" />
+              <ellipse cx="468" cy="216" rx="22" ry="12" fill="#ff1e56" /><circle cx="468" cy="216" r="6" fill="#ffffff" />
+              <ellipse cx="486" cy="304" rx="16" ry="9" fill="#ff1e56" /><circle cx="486" cy="304" r="4.5" fill="#fef08a" />
+              <ellipse cx="592" cy="162" rx="15" ry="8" fill="#ff1e56" /><circle cx="592" cy="162" r="4" fill="#fef08a" />
+              <ellipse cx="584" cy="244" rx="16" ry="9" fill="#ff1e56" /><circle cx="584" cy="244" r="4.5" fill="#fef08a" />
+              <ellipse cx="602" cy="318" rx="12" ry="6" fill="#ff1e56" /><circle cx="602" cy="318" r="3" fill="#fef08a" />
+              <ellipse cx="694" cy="198" rx="13" ry="7" fill="#ff1e56" /><circle cx="694" cy="198" r="3.5" fill="#fef08a" />
+              <ellipse cx="688" cy="276" rx="11" ry="6" fill="#ff1e56" /><circle cx="688" cy="276" r="3" fill="#fef08a" />
+              <ellipse cx="768" cy="236" rx="10" ry="5" fill="#ff1e56" /><circle cx="768" cy="236" r="2.5" fill="#fef08a" />
+            </g>
+            <!-- 向裂隙中心吸入的紫粉流線粒子 -->
+            <g class="knp-suction-rays" stroke="#f472b6" stroke-width="2" stroke-dasharray="28 18" opacity="0.82">
+              <line x1="450" y1="230" x2="450" y2="-40" />
+              <line x1="450" y1="230" x2="720" y2="30" />
+              <line x1="450" y1="230" x2="880" y2="230" />
+              <line x1="450" y1="230" x2="720" y2="430" />
+              <line x1="450" y1="230" x2="450" y2="500" />
+              <line x1="450" y1="230" x2="180" y2="430" />
+              <line x1="450" y1="230" x2="20" y2="230" />
+              <line x1="450" y1="230" x2="180" y2="30" />
+            </g>
+          </g>
+
+          <!-- 梭形裂隙紫羅蘭發光邊框 -->
+          <path d="M 32,230 Q 450,-40 868,230 Q 450,500 32,230 Z" fill="none" stroke="url(#knpRiftGlow)" stroke-width="6" />
+          <path d="M 16,230 Q 450,-62 884,230 Q 450,522 16,230 Z" fill="none" stroke="#c026d3" stroke-width="2.2" stroke-dasharray="16 10" opacity="0.88" />
+        </svg>
+      </div>
+    </div>
+
+    <!-- Stage 3: 8 道純白發光細長手影交叉穿刺 ＋ 5 段打擊閃光 -->
+    <div class="knp-layer knp-spear-layer">
+      <div class="knp-spear knp-spear-1"></div>
+      <div class="knp-spear knp-spear-2"></div>
+      <div class="knp-spear knp-spear-3"></div>
+      <div class="knp-spear knp-spear-4"></div>
+      <div class="knp-spear knp-spear-5"></div>
+      <div class="knp-spear knp-spear-6"></div>
+      <div class="knp-spear knp-spear-7"></div>
+      <div class="knp-spear knp-spear-8"></div>
+    </div>
+    <div class="knp-layer knp-hit-flash"></div>
+
+    <!-- Stage 4: 宇宙星雲 ＋ 斜向行星軌道公轉 ＋ 寶具真名謝幕 -->
+    <div class="knp-layer knp-cosmos-layer">
+      <div class="knp-starfield"></div>
+      <div class="knp-orbit-wrap">
+        <svg class="knp-orbit-svg" viewBox="0 0 800 480" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <radialGradient id="knpEarthGrad" cx="35%" cy="35%" r="65%">
+              <stop offset="0%" stop-color="#ffffff" />
+              <stop offset="45%" stop-color="#7dd3fc" />
+              <stop offset="100%" stop-color="#1d4ed8" />
+            </radialGradient>
+            <radialGradient id="knpGoldMoon" cx="35%" cy="35%" r="65%">
+              <stop offset="0%" stop-color="#fffbeb" />
+              <stop offset="55%" stop-color="#fde047" />
+              <stop offset="100%" stop-color="#b45309" />
+            </radialGradient>
+            <radialGradient id="knpRoseMoon" cx="35%" cy="35%" r="65%">
+              <stop offset="0%" stop-color="#fff0f7" />
+              <stop offset="55%" stop-color="#f472b6" />
+              <stop offset="100%" stop-color="#7e22ce" />
+            </radialGradient>
+          </defs>
+          <!-- 斜向發光行星軌道環 -->
+          <g transform="rotate(-18 400 240)">
+            <ellipse cx="400" cy="240" rx="340" ry="118" fill="none" stroke="#7dd3fc" stroke-width="2.4" stroke-opacity="0.82" />
+            <ellipse cx="400" cy="240" rx="260" ry="86" fill="none" stroke="#f472b6" stroke-width="1.8" stroke-dasharray="14 8" stroke-opacity="0.80" />
+          </g>
+          <g transform="rotate(24 400 240)">
+            <ellipse cx="400" cy="240" rx="310" ry="96" fill="none" stroke="#fde047" stroke-width="1.6" stroke-opacity="0.68" />
+          </g>
+          <!-- 3 顆緩慢公轉發光行星球體（藍白地球感、金黃衛星感、粉紫天體感） -->
+          <g class="knp-planet-a">
+            <circle cx="720" cy="240" r="22" fill="url(#knpEarthGrad)" />
+          </g>
+          <g class="knp-planet-b">
+            <circle cx="105" cy="240" r="14" fill="url(#knpGoldMoon)" />
+          </g>
+          <g class="knp-planet-c">
+            <circle cx="400" cy="115" r="11" fill="url(#knpRoseMoon)" />
+          </g>
+        </svg>
+      </div>
+      <div class="knp-title-box">
+        <div class="knp-np-title">快楽天・胎蔵曼荼羅</div>
+        <div class="knp-np-divider"></div>
+        <div class="knp-np-sub">HEAVEN'S HOLE // 魔性菩薩・殺生院祈荒</div>
+      </div>
+    </div>
+
+    <!-- 最後 0.5 秒耀眼白閃淡出 -->
+    <div class="knp-layer knp-whiteout"></div>
+  </div>
+
+  <!-- SE.RA.PH 終章謝幕演出覆蓋層（Stage 1 金色之海道別 4.5s -> Stage 2 靈子轉移返回迦勒底 2.5s -> Stage 3 後日談輪播） -->
+  <div id="seraph-ending-overlay">
+    <button id="btn-ending-skip" type="button">[ 跳過 / Skip ]</button>
+
+    <!-- Stage 1：金色之海道別 -->
+    <div class="ending-stage" id="ending-stage-farewell">
+      <img id="ending-farewell-img" src="./assets/cg/cg_ending_farewell.jpg" alt="金色之海的道別" />
+      <div class="ending-gold-motes"></div>
+      <div class="ending-vignette"></div>
+      <div class="ending-subtitle-box">
+        <div class="ending-sub-tag">FINALE // FAREWELL IN THE GOLDEN SEA</div>
+        <div class="ending-sub-line" id="ending-sub-1">「……真是的，直到最後都這麼令人擔心啊。」</div>
+        <div class="ending-sub-line" id="ending-sub-2">「再見了，御主。能在這片深海的盡頭遇見你，真是太好了——」</div>
+      </div>
+    </div>
+
+    <!-- Stage 2：靈子轉移返回迦勒底 -->
+    <div class="ending-stage" id="ending-stage-rayshift">
+      <div class="rayshift-pillars"></div>
+      <div class="rayshift-core-beam"></div>
+      <div class="rayshift-scanlines"></div>
+      <div class="rayshift-center-card">
+        <div id="rayshift-status-en">RAYSHIFT IN PROGRESS...</div>
+        <div id="rayshift-status-zh">靈子轉移進行中 // 脫離深海電腦樂土 SE.RA.PH</div>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="./main.js"></script>

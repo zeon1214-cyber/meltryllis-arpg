@@ -2,6 +2,7 @@
 // [MODULE: WORLD & VFX v26] SE.RA.PH 4 階段 360° 遠景天幕 + 外部天空盒優先載入 + 金色蓮池
 // =========================================================================
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -15,7 +16,7 @@ scene.fog = new THREE.FogExp2(FLOOR_THEMES[0].fog, FLOOR_THEMES[0].fogDensity ||
 export const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 520);
 export const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
@@ -74,6 +75,33 @@ export function warmUpAfterimagePool(slots) {
     if (!slot || !slot.root) continue;
     slot.root.visible = false;
     if (slot.mat) slot.mat.opacity = 0;
+  }
+}
+
+// 通用預載著色器預編譯工具（於背景預載 3D 模型完成時執行一次，消除召喚／轉階段瞬間卡幀）
+export function warmUpMeshInScene(obj) {
+  if (!obj) return;
+  const prevParent = obj.parent;
+  const prevVis = obj.visible;
+  const prevPos = obj.position.clone();
+  try {
+    if (!prevParent) {
+      obj.position.set(0, -9999, 0);
+      scene.add(obj);
+    }
+    obj.visible = true;
+    obj.updateMatrixWorld(true);
+    obj.traverse((child) => {
+      if (child && child.isSkinnedMesh && child.skeleton) {
+        child.skeleton.update();
+      }
+    });
+    renderer.compile(scene, camera);
+  } catch (e) {}
+  obj.visible = prevVis;
+  obj.position.copy(prevPos);
+  if (!prevParent && obj.parent === scene) {
+    scene.remove(obj);
   }
 }
 
@@ -898,13 +926,13 @@ function createUnderFloorBaseTexture(themeId) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
+  tex.repeat.set(1, 1);
   tex.needsUpdate = true;
   underFloorTexCache.set(themeId, tex);
   return tex;
 }
 
-// 改為每個獨立生成的房間平台各自附帶貼合長寬與 Y 軸高度的不透明底板，避免爬升樓梯時高度錯位穿幫
+// 逐格可通行地板專用不透明下層基底材質（空洞格保持透明深淵，不再以整片長方形底板遮蓋坑洞）
 const underFloorMat = new THREE.MeshStandardMaterial({
   map: createUnderFloorBaseTexture('heel'),
   color: 0xffffff,
@@ -916,8 +944,96 @@ const underFloorMat = new THREE.MeshStandardMaterial({
   emissive: new THREE.Color(0x09244f),
   emissiveIntensity: 0.45
 });
-const roomFloorPlatesGroup = new THREE.Group();
-scene.add(roomFloorPlatesGroup);
+
+// 空洞深淵全息警戒紋理（外緣斜紋警戒框＋同心深淵數據波紋，中央完全透明可透視深淵）
+function createVoidHazardRippleTexture() {
+  const s = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = s;
+  canvas.height = s;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, s, s);
+
+  // 外緣警示光帶與斜紋警戒線
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, s - 10, s - 10);
+
+  ctx.beginPath();
+  ctx.rect(8, 8, s - 16, s - 16);
+  ctx.rect(24, 24, s - 48, s - 48);
+  ctx.clip('evenodd');
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 7;
+  for (let i = -s; i < s * 2; i += 22) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + s, s);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 四角全息鎖定括號
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.98)';
+  ctx.lineWidth = 5;
+  const b = 34;
+  [[14, 14, 1, 1], [s - 14, 14, -1, 1], [14, s - 14, 1, -1], [s - 14, s - 14, -1, -1]].forEach(([x, y, dx, dy]) => {
+    ctx.beginPath();
+    ctx.moveTo(x + dx * b, y);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x, y + dy * b);
+    ctx.stroke();
+  });
+
+  // 內部半透明同心數據波紋（中央保留深淵穿透視野）
+  const cx = s / 2;
+  const cy = s / 2;
+  [92, 66, 40].forEach((r, idx) => {
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.42 - idx * 0.10})`;
+    ctx.lineWidth = idx === 0 ? 3 : 2;
+    ctx.setLineDash(idx === 1 ? [10, 8] : []);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+
+  // 微弱對角虛線準星
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(28, 28); ctx.lineTo(s - 28, s - 28);
+  ctx.moveTo(s - 28, 28); ctx.lineTo(28, s - 28);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const voidHazardRippleTex = createVoidHazardRippleTexture();
+const voidHazardRippleMat = new THREE.MeshBasicMaterial({
+  map: voidHazardRippleTex,
+  color: 0xff3b7f,
+  transparent: true,
+  opacity: 0.72,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  side: THREE.DoubleSide
+});
+const voidHazardRimMat = new THREE.MeshBasicMaterial({
+  color: 0xff2a6d,
+  transparent: true,
+  opacity: 0.88,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+const voidHazardPlaneGeo = new THREE.PlaneGeometry(CONFIG.CELL_SIZE - 0.14, CONFIG.CELL_SIZE - 0.14);
+voidHazardPlaneGeo.rotateX(-Math.PI / 2);
+const voidHazardBarLongGeo = new THREE.BoxGeometry(CONFIG.CELL_SIZE - 0.08, 0.07, 0.09);
+const voidHazardBarSideGeo = new THREE.BoxGeometry(0.09, 0.07, CONFIG.CELL_SIZE - 0.08);
 
 const skyTexLoader = new THREE.TextureLoader();
 const proceduralSkyCache = new Map();
@@ -1821,6 +1937,17 @@ export function applySceneThemeByIndex(themeIdx) {
   sakuraPetalMat.color.setHex(idx === 3 ? 0xfde047 : 0xffa8d6);
   sakuraPetalMat.size = idx === 3 ? 0.56 : 0.48;
 
+  // 同步空洞深淵警戒框線與波紋色調
+  const voidEdgeColors = [0x38bdf8, 0xff4d94, 0xe879f9, 0xf59e0b];
+  const voidRippleColors = [0xff2a6d, 0xff66c4, 0xc084fc, 0xfbbf24];
+  voidHazardRimMat.color.setHex(voidEdgeColors[idx] || 0xff2a6d);
+  voidHazardRippleMat.color.setHex(voidRippleColors[idx] || 0xff3b7f);
+
+  // 若世界已初始化，立即重建區塊讓場地物件與可攀爬地形同步切換至新主題
+  if (typeof stageRegions !== 'undefined' && stageRegions.length > 0) {
+    rebuildAllChunks();
+  }
+
   return theme;
 }
 
@@ -1832,6 +1959,901 @@ export function cycleSceneTheme() {
   const nextIdx = (currentThemeIndex + 1) % FLOOR_THEMES.length;
   const theme = applySceneThemeByIndex(nextIdx);
   return { index: nextIdx, theme };
+}
+
+// 殺生院祈荒 Phase 2 巨型化專屬：暖金色之海燈光、金霧、金色蓮池與「真實女性手掌戰鬥平台」
+export const palmArenaState = {
+  active: false,
+  centerX: 0,
+  centerZ: 0,
+  floorY: 44.2,       // 較原本金色海面 (42.0) 抬升 2.2 單位，讓手掌與角色穩立於海面之上
+  halfW: 7.4,         // 配合手掌縮小 26.5% 同步收緊可行走空氣牆寬度，營造緊湊掌上決戰
+  halfD: 6.4,
+  cloudSeaOffsetY: -8.8 // 動態對齊手掌底部之金色海洋平面高度偏移
+};
+
+function createPalmMandalaTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  // 溫潤象牙金肌膚光澤基底（掌心紋理）
+  const base = ctx.createRadialGradient(cx, cy, 20, cx, cy, 250);
+  base.addColorStop(0.0, '#fff7e6');
+  base.addColorStop(0.62, '#f5d9b8');
+  base.addColorStop(0.92, '#d4a373');
+  base.addColorStop(1.0, '#a16207');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, size, size);
+
+  // 掌心淡金蓮華曼荼羅法紋
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(0, 0, 215, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, 175, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = 'rgba(217, 70, 239, 0.25)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 8; i++) {
+    ctx.rotate(Math.PI / 4);
+    ctx.beginPath();
+    ctx.moveTo(0, -40);
+    ctx.quadraticCurveTo(42, -110, 0, -172);
+    ctx.quadraticCurveTo(-42, -110, 0, -40);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createGoldenCloudSeaTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 126);
+  grad.addColorStop(0.0, '#fef08a');
+  grad.addColorStop(0.32, '#f59e0b');
+  grad.addColorStop(0.68, '#92400e');
+  grad.addColorStop(1.0, '#3a2208');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 42; i++) {
+    const x = (Math.sin(i * 19.3) * 0.5 + 0.5) * size;
+    const y = (Math.cos(i * 13.7) * 0.5 + 0.5) * size;
+    const r = 18 + (i % 5) * 9;
+    const cg = ctx.createRadialGradient(x, y, 2, x, y, r);
+    cg.addColorStop(0, 'rgba(255, 248, 214, 0.34)');
+    cg.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// 透明底「金色蓮花電子法陣」紋理（輕柔貼合於真實手掌 female_hand.glb 掌心表面）
+function createPalmCyberLotusTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // 柔和金色中心光暈
+  const glow = ctx.createRadialGradient(0, 0, 12, 0, 0, 238);
+  glow.addColorStop(0.0, 'rgba(254, 240, 138, 0.28)');
+  glow.addColorStop(0.55, 'rgba(251, 191, 36, 0.14)');
+  glow.addColorStop(0.86, 'rgba(255, 118, 196, 0.16)');
+  glow.addColorStop(1.0, 'rgba(251, 191, 36, 0.0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(0, 0, 238, 0, Math.PI * 2); ctx.fill();
+
+  // 外圈雙層電子刻度環
+  ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath(); ctx.arc(0, 0, 224, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([14, 8]);
+  ctx.beginPath(); ctx.arc(0, 0, 206, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 24 等分電子刻度與節點
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    const r0 = i % 3 === 0 ? 194 : 202;
+    const r1 = 222;
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(255, 250, 210, 0.90)' : 'rgba(251, 191, 36, 0.45)';
+    ctx.lineWidth = i % 3 === 0 ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+    ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+    ctx.stroke();
+  }
+
+  // 8 瓣盛開金色蓮華花紋
+  for (let i = 0; i < 8; i++) {
+    ctx.save();
+    ctx.rotate((i / 8) * Math.PI * 2);
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.78)';
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.10)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -34);
+    ctx.quadraticCurveTo(46, -110, 0, -184);
+    ctx.quadraticCurveTo(-46, -110, 0, -34);
+    ctx.fill();
+    ctx.stroke();
+
+    // 內層粉金細瓣
+    ctx.strokeStyle = 'rgba(255, 138, 210, 0.65)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -24);
+    ctx.quadraticCurveTo(22, -74, 0, -124);
+    ctx.quadraticCurveTo(-22, -74, 0, -24);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 中央六芒電子幾何與核心花蕊
+  ctx.strokeStyle = 'rgba(255, 245, 200, 0.72)';
+  ctx.lineWidth = 2.2;
+  for (let tri = 0; tri < 2; tri++) {
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const a = (k * 2 * Math.PI) / 3 + (tri === 0 ? -Math.PI / 2 : Math.PI / 2);
+      const px = Math.cos(a) * 96;
+      const py = Math.sin(a) * 96;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+  ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Moon Cell（月球超級電腦）多層放射狀光芒與青藍／白粉光暈貼片（無需外部貼圖，零 PointLight）
+function createMoonCellRadianceTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.clearRect(0, 0, size, size);
+
+  // 1. 柔和青藍 → 白粉微光徑向暈光（於金色蓮花天國中營造強烈冷暖對比）
+  const aura = ctx.createRadialGradient(cx, cy, 4, cx, cy, 248);
+  aura.addColorStop(0.00, 'rgba(255, 255, 255, 1.00)');
+  aura.addColorStop(0.14, 'rgba(221, 248, 255, 0.92)');
+  aura.addColorStop(0.28, 'rgba(255, 222, 246, 0.58)'); // 細膩白粉微光層
+  aura.addColorStop(0.50, 'rgba(79, 214, 255, 0.36)');
+  aura.addColorStop(0.76, 'rgba(42, 111, 184, 0.14)');
+  aura.addColorStop(1.00, 'rgba(27, 75, 138, 0.00)');
+  ctx.fillStyle = aura;
+  ctx.fillRect(0, 0, size, size);
+
+  // 2. 放射狀星芒光束（12 道主光束 ＋ 24 道細芒）
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (let i = 0; i < 36; i++) {
+    const isMajor = (i % 3 === 0);
+    const angle = (i / 36) * Math.PI * 2;
+    const len = isMajor ? 244 : (148 + (i % 2) * 34);
+    const halfW = isMajor ? 10 : 4;
+    ctx.save();
+    ctx.rotate(angle);
+    const beamGrad = ctx.createLinearGradient(0, 0, len, 0);
+    beamGrad.addColorStop(0.0, 'rgba(235, 252, 255, 0.95)');
+    beamGrad.addColorStop(0.32, isMajor ? 'rgba(255, 228, 248, 0.55)' : 'rgba(122, 226, 255, 0.45)');
+    beamGrad.addColorStop(0.70, 'rgba(79, 214, 255, 0.16)');
+    beamGrad.addColorStop(1.0, 'rgba(79, 214, 255, 0.00)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, -halfW);
+    ctx.lineTo(len, 0);
+    ctx.lineTo(0, halfW);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  // 3. 柔和電子光環點綴
+  ctx.strokeStyle = 'rgba(186, 244, 255, 0.36)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(0, 0, 118, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Phase 2 專屬背景物件：Moon Cell（藍色階梯狀缺角立方體 ＋ 青白運算核心與網格 ＋ 放射光暈）
+let moonCellGroup = null;
+function createMoonCellGroup() {
+  const grp = new THREE.Group();
+  grp.name = 'Phase2MoonCellAutomaton';
+
+  // 共用幾何體與材質（低面數、零 PointLight）
+  const cellStep = 3.55;
+  const unitGeo = new THREE.BoxGeometry(3.38, 3.38, 3.38);
+  const unitEdgesGeo = new THREE.EdgesGeometry(unitGeo);
+  const subGeo = new THREE.BoxGeometry(1.88, 1.88, 1.88);
+  const subEdgesGeo = new THREE.EdgesGeometry(subGeo);
+
+  const shellDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x1b4b8a,
+    emissive: 0x0e3a73,
+    emissiveIntensity: 0.46,
+    metalness: 0.68,
+    roughness: 0.28
+  });
+  const shellBrightMat = new THREE.MeshStandardMaterial({
+    color: 0x2a6fb8,
+    emissive: 0x1b6ca8,
+    emissiveIntensity: 0.56,
+    metalness: 0.62,
+    roughness: 0.24
+  });
+  const edgeCyanMat = new THREE.LineBasicMaterial({
+    color: 0x4fd6ff,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+
+  // 旋轉主體容器（傾斜展示右上前側階梯缺角與內部發光核心）
+  const spinPivot = new THREE.Group();
+  spinPivot.rotation.set(0.36, -0.58, 0.22);
+  grp.add(spinPivot);
+
+  // 1. 外層 3x3x3 藍色階梯狀缺角立方體（挖空右上／前側 4 格形成經典 Moon Cell 階梯內凹）
+  for (let ix = -1; ix <= 1; ix++) {
+    for (let iy = -1; iy <= 1; iy++) {
+      for (let iz = -1; iz <= 1; iz++) {
+        const isCutoutCorner = (ix === 1 && iy === 1 && iz === 1);
+        const isCutoutStep =
+          (ix === 0 && iy === 1 && iz === 1) ||
+          (ix === 1 && iy === 0 && iz === 1) ||
+          (ix === 1 && iy === 1 && iz === 0);
+        const isCoreCenter = (ix === 0 && iy === 0 && iz === 0);
+        if (isCutoutCorner || isCutoutStep || isCoreCenter) continue;
+
+        const mat = ((ix + iy + iz) & 1) === 0 ? shellDarkMat : shellBrightMat;
+        const block = new THREE.Mesh(unitGeo, mat);
+        block.position.set(ix * cellStep, iy * cellStep, iz * cellStep);
+        const wire = new THREE.LineSegments(unitEdgesGeo, edgeCyanMat);
+        block.add(wire);
+        spinPivot.add(block);
+      }
+    }
+  }
+
+  // 內凹台階點綴小型階梯方塊（強化 Moon Cell 階梯切面建築層次）
+  const terraceOffsets = [
+    [ 0.15,  2.75,  2.75],
+    [ 2.75,  0.15,  2.75],
+    [ 2.75,  2.75,  0.15]
+  ];
+  for (let i = 0; i < terraceOffsets.length; i++) {
+    const t = terraceOffsets[i];
+    const subBlock = new THREE.Mesh(subGeo, shellBrightMat);
+    subBlock.position.set(t[0], t[1], t[2]);
+    subBlock.add(new THREE.LineSegments(subEdgesGeo, edgeCyanMat));
+    spinPivot.add(subBlock);
+  }
+
+  // 2. 內層核心光核與超級電腦高速運算細線網格（集中於中心與內凹腔體）
+  const corePivot = new THREE.Group();
+  corePivot.position.set(1.15, 1.15, 1.15);
+  spinPivot.add(corePivot);
+
+  const coreBall = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(2.10, 1),
+    new THREE.MeshBasicMaterial({ color: 0xddf8ff })
+  );
+  const coreShell = new THREE.Mesh(
+    new THREE.OctahedronGeometry(2.95, 0),
+    new THREE.MeshBasicMaterial({
+      color: 0x7ae2ff,
+      transparent: true,
+      opacity: 0.68,
+      wireframe: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  corePivot.add(coreBall, coreShell);
+
+  // 交錯亮青色運算網格（單一 LineSegments 合併所有線段，僅 1 次 Draw Call）
+  const gridVerts = [];
+  const gSpan = 3.4;
+  const gDiv = 3;
+  for (let i = -gDiv; i <= gDiv; i++) {
+    const p = (i / gDiv) * gSpan;
+    // XY 網格面
+    gridVerts.push(-gSpan, p, 0, gSpan, p, 0, p, -gSpan, 0, p, gSpan, 0);
+    // YZ 網格面
+    gridVerts.push(0, -gSpan, p, 0, gSpan, p, 0, p, -gSpan, 0, p, gSpan);
+    // XZ 網格面
+    gridVerts.push(-gSpan, 0, p, gSpan, 0, p, p, 0, -gSpan, p, 0, gSpan);
+  }
+  const gridGeo = new THREE.BufferGeometry();
+  gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridVerts, 3));
+  const coreGrid = new THREE.LineSegments(
+    gridGeo,
+    new THREE.LineBasicMaterial({
+      color: 0x7ae2ff,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  corePivot.add(coreGrid);
+
+  // 3. 永遠面向鏡頭（Billboard Sprite）的多層青藍／白粉放射狀光暈貼片
+  const haloTex = createMoonCellRadianceTexture();
+  const haloOuterMat = new THREE.SpriteMaterial({
+    map: haloTex,
+    color: 0xdcf8ff,
+    transparent: true,
+    opacity: 0.86,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const haloOuterSprite = new THREE.Sprite(haloOuterMat);
+  haloOuterSprite.position.set(0, 0, -2.5);
+  haloOuterSprite.scale.set(46, 46, 1);
+
+  const haloInnerMat = new THREE.SpriteMaterial({
+    map: haloTex,
+    color: 0xffe4f7,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const haloInnerSprite = new THREE.Sprite(haloInnerMat);
+  haloInnerSprite.position.set(0.8, 0.8, 1.5);
+  haloInnerSprite.scale.set(25, 25, 1);
+  grp.add(haloOuterSprite, haloInnerSprite);
+
+  // 放置於巨型殺生院右後上方高空（與殺生院巨角並立、絕不遮擋臉部與角色視線）
+  const basePos = { x: 28.5, y: 34.5, z: -54.0 };
+  grp.position.set(basePos.x, basePos.y, basePos.z);
+  grp.userData = {
+    basePos,
+    spinPivot,
+    corePivot,
+    coreShell,
+    haloOuterSprite,
+    haloOuterMat,
+    haloInnerSprite,
+    haloInnerMat
+  };
+  grp.traverse(o => { o.castShadow = false; o.receiveShadow = false; });
+  return grp;
+}
+
+// 巨型手掌戰鬥平台（全域唯一預建，優先掛載真實女性手掌 female_hand.glb 並隱藏舊方塊手掌）
+let palmLotusDiscMesh = null;
+const femaleHandCache = {
+  loading: false,
+  loaded: false,
+  failed: false,
+  promise: null,
+  root: null,
+  sourceScene: null
+};
+
+const palmArenaGroup = (() => {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  grp.position.set(palmArenaState.centerX, palmArenaState.floorY, palmArenaState.centerZ);
+
+  // 真實 3D 手掌模型掛載容器（female_hand.glb 預載完成後直接掛入）
+  const realHandHolder = new THREE.Group();
+  realHandHolder.name = 'KiaraRealFemaleHandHolder';
+  grp.add(realHandHolder);
+
+  // 掌心表面「金色蓮花電子法陣」薄層貼片（輕柔貼合真實手掌掌心，且不遮擋女神手掌細節）
+  const lotusDiscMat = new THREE.MeshBasicMaterial({
+    map: createPalmCyberLotusTexture(),
+    color: 0xfff5cc,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  palmLotusDiscMesh = new THREE.Mesh(new THREE.PlaneGeometry(12.8, 12.8), lotusDiscMat);
+  palmLotusDiscMesh.rotation.x = -Math.PI / 2;
+  palmLotusDiscMesh.position.set(0, 0.06, 0);
+  grp.add(palmLotusDiscMesh);
+
+  // 掌緣柔和發光金框（薄光邊標示空氣牆可行走範圍，保留清晰邊界感）
+  const hw = palmArenaState.halfW + 0.30;
+  const hd = palmArenaState.halfD + 0.30;
+  const goldTrimMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const borderLongGeo = new THREE.BoxGeometry(hw * 2, 0.06, 0.12);
+  const borderSideGeo = new THREE.BoxGeometry(0.12, 0.06, hd * 2);
+  [-hd, hd].forEach(bz => {
+    const bar = new THREE.Mesh(borderLongGeo, goldTrimMat);
+    bar.position.set(0, 0.05, bz);
+    grp.add(bar);
+  });
+  [-hw, hw].forEach(bx => {
+    const bar = new THREE.Mesh(borderSideGeo, goldTrimMat);
+    bar.position.set(bx, 0.05, 0);
+    grp.add(bar);
+  });
+
+  // 靠殺生院一側（-Z）的紫金受擊弱點光帶提示（告知玩家此處可穩定斬擊命中二階段本體）
+  const frontStrikeRail = new THREE.Mesh(
+    new THREE.BoxGeometry(13.2, 0.16, 0.36),
+    new THREE.MeshBasicMaterial({
+      color: 0xff66c4,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  frontStrikeRail.position.set(0, 0.09, -hd + 0.28);
+  grp.add(frontStrikeRail);
+
+  // 舊款方塊碰撞體外型（預設完全隱藏，僅在 female_hand.glb 載入徹底失敗時作為最後備援）
+  const legacyBoxHand = new THREE.Group();
+  legacyBoxHand.visible = false;
+  const palmSkinMat = new THREE.MeshStandardMaterial({
+    map: createPalmMandalaTexture(),
+    color: 0xfff5e4,
+    emissive: 0x452208,
+    emissiveIntensity: 0.28,
+    roughness: 0.52,
+    metalness: 0.10
+  });
+  const palmDeck = new THREE.Mesh(new THREE.BoxGeometry(16.0, 1.5, 14.0), palmSkinMat);
+  palmDeck.position.y = -0.78;
+  legacyBoxHand.add(palmDeck);
+  grp.add(legacyBoxHand);
+
+  // 腳下遼闊金色雲海（精準貼齊手掌底部之下，確保整隻手掌與手指關節完整浮出金色海面之上）
+  const cloudSea = new THREE.Mesh(
+    new THREE.CircleGeometry(195, 40),
+    new THREE.MeshBasicMaterial({
+      map: createGoldenCloudSeaTexture(),
+      color: 0xffdf80,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide
+    })
+  );
+  cloudSea.rotation.x = -Math.PI / 2;
+  cloudSea.position.set(0, palmArenaState.cloudSeaOffsetY, -14);
+  grp.add(cloudSea);
+
+  // 雲海表層柔光霧層（柔化巨型殺生院胸口與金色海洋的銜接線，不遮擋手掌與角色）
+  const horizonMist = new THREE.Mesh(
+    new THREE.PlaneGeometry(155, 28),
+    new THREE.MeshBasicMaterial({
+      map: createGoldenCloudSeaTexture(),
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.30,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    })
+  );
+  horizonMist.position.set(0, palmArenaState.cloudSeaOffsetY + 6.6, -26.5);
+  grp.add(horizonMist);
+
+  // Phase 2 專屬高空背景：Moon Cell（藍色階梯缺角立方體＋青白核心＋放射光暈，隨 Phase 2 一同顯示／隱藏）
+  moonCellGroup = createMoonCellGroup();
+  grp.add(moonCellGroup);
+
+  grp.userData = { realHandHolder, legacyBoxHand, cloudSea, horizonMist, moonCellGroup };
+  grp.traverse(o => { o.castShadow = false; o.receiveShadow = false; });
+  scene.add(grp);
+  return grp;
+})();
+
+// 預載真實女性手掌模型 assets/models/female_hand.glb（支援 KHR_materials_pbrSpecularGlossiness 自動轉標準材質）
+export function preloadFemaleHandModel() {
+  if (femaleHandCache.loaded && femaleHandCache.root) return Promise.resolve(femaleHandCache.root);
+  if (femaleHandCache.promise) return femaleHandCache.promise;
+
+  femaleHandCache.loading = true;
+  femaleHandCache.promise = new Promise((resolve) => {
+    try {
+      const loader = new GLTFLoader();
+      // 註冊 KHR_materials_pbrSpecularGlossiness 相容轉換外掛（Three.js r160 已移除內建支援）
+      loader.register((parser) => ({
+        name: 'KHR_materials_pbrSpecularGlossiness',
+        getMaterialType() {
+          return THREE.MeshStandardMaterial;
+        },
+        extendMaterialParams(materialIndex, materialParams) {
+          const matDef = parser.json.materials && parser.json.materials[materialIndex];
+          const ext = matDef && matDef.extensions && matDef.extensions.KHR_materials_pbrSpecularGlossiness;
+          if (!ext) return Promise.resolve();
+          const pending = [];
+          if (Array.isArray(ext.diffuseFactor)) {
+            materialParams.color = new THREE.Color(
+              ext.diffuseFactor[0],
+              ext.diffuseFactor[1],
+              ext.diffuseFactor[2]
+            );
+            if (ext.diffuseFactor[3] !== undefined && ext.diffuseFactor[3] < 1.0) {
+              materialParams.opacity = ext.diffuseFactor[3];
+              materialParams.transparent = true;
+            }
+          }
+          if (ext.diffuseTexture && ext.diffuseTexture.index !== undefined) {
+            pending.push(
+              parser.getDependency('texture', ext.diffuseTexture.index).then((tex) => {
+                if (tex) {
+                  tex.colorSpace = THREE.SRGBColorSpace;
+                  materialParams.map = tex;
+                }
+              })
+            );
+          }
+          materialParams.metalness = 0.0;
+          materialParams.roughness = 0.65;
+          return Promise.all(pending);
+        }
+      }));
+
+      loader.load(
+        './assets/models/female_hand.glb',
+        (gltf) => {
+          const handScene = gltf.scene;
+          const handPivot = new THREE.Group();
+          handPivot.name = 'KiaraRealFemaleHandPivot';
+
+          // 將原本直立的手掌放平為「掌心水平攤平、手指端自然微上翹約 12°」的承托姿態，並加入微幅 Roll 校正讓左右完全平齊
+          handScene.rotation.set(-Math.PI / 2, 0, 0);
+          handPivot.add(handScene);
+          handPivot.rotation.set(-0.21, Math.PI, 0.025);
+          handPivot.scale.setScalar(2.00);
+
+          // 二次元白皙膚色打亮與柔光校色（與後方殺生院祈荒膚色統一，減輕寫實皺紋與暗部陰影）
+          const rimMeshes = [];
+          handScene.traverse((obj) => {
+            if (!obj.isMesh) return;
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+            obj.frustumCulled = false;
+
+            const srcMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+            const stdMat = (srcMat && srcMat.isMeshStandardMaterial)
+              ? srcMat
+              : new THREE.MeshStandardMaterial({
+                  map: srcMat ? srcMat.map : null,
+                  normalMap: srcMat ? srcMat.normalMap : null,
+                  aoMap: srcMat ? srcMat.aoMap : null
+                });
+            // 1. 提亮並校色為明亮白皙粉膚色（克服寫實貼圖偏暗偏黃褐）
+            stdMat.color.setRGB(1.38, 1.28, 1.25);
+            // 2. 加入柔和淡暖粉白自發光與柔霧質感（二次元溫潤打光）
+            stdMat.emissive.setHex(0xffdcd0);
+            stdMat.emissiveIntensity = 0.34;
+            stdMat.roughness = 0.65;
+            stdMat.metalness = 0.0;
+            stdMat.side = THREE.DoubleSide;
+            // 3. 減輕寫實暗部陰影與細紋對比
+            if (stdMat.aoMap) stdMat.aoMapIntensity = 0.28;
+            if (stdMat.normalMap && stdMat.normalScale) stdMat.normalScale.set(0.38, 0.38);
+            stdMat.needsUpdate = true;
+            obj.material = stdMat;
+
+            // 柔和香檳金邊緣輪廓光（反面微放大疊加，零 PointLight 負擔）
+            const rimMat = new THREE.MeshBasicMaterial({
+              color: 0xfff3c4,
+              transparent: true,
+              opacity: 0.16,
+              side: THREE.BackSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false
+            });
+            const rimMesh = new THREE.Mesh(obj.geometry, rimMat);
+            rimMesh.scale.setScalar(1.011);
+            rimMesh.castShadow = false;
+            rimMesh.receiveShadow = false;
+            rimMesh.userData.isPhase2Rim = true;
+            rimMeshes.push({ parent: obj, rimMesh });
+          });
+          for (let i = 0; i < rimMeshes.length; i++) {
+            rimMeshes[i].parent.add(rimMeshes[i].rimMesh);
+          }
+
+          femaleHandCache.sourceScene = handScene;
+
+          // 使用 Box3 精準計算微仰角放平後手掌邊界框與掌心中央實際表面高度，同步貼合玩家站立面與金色蓮花法陣
+          handPivot.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(handPivot);
+          const centerX = (box.min.x + box.max.x) * 0.5;
+          const palmTargetZ = box.min.z + (box.max.z - box.min.z) * 0.44;
+          handPivot.position.set(-centerX + 0.6, 0, -palmTargetZ);
+          handPivot.updateMatrixWorld(true);
+
+          // 取樣掌心中央 (|x| < 3.0, |z| < 3.0) 頂點 Y 之 85 分位值作為實際站立平面，確保雙腳與金色蓮花法陣精準貼合掌心
+          const centerYs = [];
+          const _v = new THREE.Vector3();
+          handScene.traverse((obj) => {
+            if (!obj.isMesh || !obj.geometry || !obj.geometry.attributes.position) return;
+            const pos = obj.geometry.attributes.position;
+            for (let i = 0; i < pos.count; i++) {
+              _v.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+              if (Math.abs(_v.x) < 3.0 && Math.abs(_v.z) < 3.0) {
+                centerYs.push(_v.y);
+              }
+            }
+          });
+          if (centerYs.length > 0) {
+            centerYs.sort((a, b) => a - b);
+            const palmCenterTopY = centerYs[Math.floor(centerYs.length * 0.85)];
+            handPivot.position.y = -palmCenterTopY - 0.04;
+          } else {
+            handPivot.position.y = -box.max.y + 1.4;
+          }
+          handPivot.updateMatrixWorld(true);
+
+          // 依對齊後的最終 Box3 自動校準金色海洋高度，讓手腕自然探出金色海面、整隻掌心與微翹手指清晰浮出海面之上
+          const alignedBox = new THREE.Box3().setFromObject(handPivot);
+          const seaOffsetY = Math.max(-12.5, Math.min(-9.2, alignedBox.min.y + 7.2));
+          palmArenaState.cloudSeaOffsetY = seaOffsetY;
+          if (palmArenaGroup.userData.cloudSea) {
+            palmArenaGroup.userData.cloudSea.position.y = seaOffsetY;
+          }
+          if (palmArenaGroup.userData.horizonMist) {
+            palmArenaGroup.userData.horizonMist.position.y = seaOffsetY + 7.6;
+          }
+
+          const holder = palmArenaGroup.userData.realHandHolder;
+          while (holder.children.length > 0) holder.remove(holder.children[0]);
+          holder.add(handPivot);
+
+          // 隱藏舊方塊手掌模型
+          palmArenaGroup.userData.legacyBoxHand.visible = false;
+
+          femaleHandCache.root = handPivot;
+          femaleHandCache.loaded = true;
+          femaleHandCache.loading = false;
+
+          // 預先編譯真實手掌著色器，確保進入 Phase 2 瞬間零掉幀
+          warmUpMeshInScene(handPivot);
+          console.log('[Kiara PalmArena] 已預載真實女性手掌模型 assets/models/female_hand.glb 並完成材質轉換');
+          resolve(handPivot);
+        },
+        undefined,
+        (err) => {
+          femaleHandCache.loading = false;
+          femaleHandCache.failed = true;
+          palmArenaGroup.userData.legacyBoxHand.visible = true;
+          console.error('[Kiara PalmArena] 載入 assets/models/female_hand.glb 失敗，改用備援平台：', err);
+          resolve(null);
+        }
+      );
+    } catch (err) {
+      femaleHandCache.loading = false;
+      femaleHandCache.failed = true;
+      palmArenaGroup.userData.legacyBoxHand.visible = true;
+      console.error('[Kiara PalmArena] 初始化 female_hand.glb 載入器異常：', err);
+      resolve(null);
+    }
+  });
+  return femaleHandCache.promise;
+}
+
+export function activateKiaraPalmArena(enable = true) {
+  palmArenaState.active = !!enable;
+  palmArenaGroup.visible = !!enable;
+  if (enable && !femaleHandCache.loaded && !femaleHandCache.loading) {
+    preloadFemaleHandModel();
+  }
+  applyKiaraPhase2Atmosphere(!!enable);
+  return palmArenaState;
+}
+
+// Phase 1 殺生院專屬：複用記憶體快取 female_hand.glb 建立左右鏡像「純白發光＋亮黑尖銳指甲」雙手捧持群組
+const KIARA_P1_HAND_SHARED = (() => {
+  const nailGeo = new THREE.ConeGeometry(0.46, 2.05, 6);
+  nailGeo.scale(0.86, 1.0, 0.34);
+  nailGeo.translate(0, 0.85, 0);
+  const nailMat = new THREE.MeshStandardMaterial({
+    color: 0x150a14,
+    emissive: 0x5c114f,
+    emissiveIntensity: 0.48,
+    roughness: 0.14,
+    metalness: 0.58,
+    side: THREE.DoubleSide
+  });
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xf7ebff,
+    emissiveIntensity: 0.70,
+    roughness: 0.42,
+    metalness: 0.04,
+    side: THREE.DoubleSide
+  });
+  // 依 female_hand.glb 實測 5 根指尖座標（NODE[0] 轉置後座標空間）精準配置黑色尖甲
+  const fingerTips = [
+    { pos: [-3.60, 20.55, 5.52], rot: [0.42,  0.00,  0.18], sc: 0.78 }, // 小指
+    { pos: [-1.42, 23.02, 5.60], rot: [0.38,  0.00,  0.06], sc: 0.90 }, // 無名指
+    { pos: [ 0.45, 24.70, 4.02], rot: [0.34,  0.00,  0.00], sc: 0.98 }, // 中指
+    { pos: [ 3.52, 23.85, 3.30], rot: [0.32,  0.00, -0.10], sc: 0.92 }, // 食指
+    { pos: [ 7.22, 17.08, 2.15], rot: [0.24,  0.22, -0.58], sc: 0.94 }  // 大拇指
+  ];
+  return { nailGeo, nailMat, whiteMat, fingerTips, matSynced: false };
+})();
+
+function buildOneWhiteCradlingHand(sourceScene, isMirroredLeft) {
+  const S = KIARA_P1_HAND_SHARED;
+  const handWrap = new THREE.Group();
+  const handFlatPivot = new THREE.Group();
+  const handUpright = new THREE.Group();
+
+  // 共享快取幾何體（零重載、零重新解析 GLB），套用純白發光材質（aoMapIntensity = 0.1）
+  sourceScene.traverse((obj) => {
+    if (!obj.isMesh || (obj.userData && obj.userData.isPhase2Rim)) return;
+    if (!S.matSynced) {
+      const srcMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+      if (srcMat && srcMat.normalMap) {
+        S.whiteMat.normalMap = srcMat.normalMap;
+        S.whiteMat.normalScale = new THREE.Vector2(0.22, 0.22);
+      }
+      if (srcMat && srcMat.aoMap) {
+        S.whiteMat.aoMap = srcMat.aoMap;
+        S.whiteMat.aoMapIntensity = 0.10;
+      }
+      S.whiteMat.needsUpdate = true;
+      S.matSynced = true;
+    }
+    const cloneMesh = new THREE.Mesh(obj.geometry, S.whiteMat);
+    cloneMesh.castShadow = false;
+    cloneMesh.receiveShadow = false;
+    cloneMesh.frustumCulled = false;
+    // 套用 NODE[0] 之直立手掌基底轉置（與 gltf.scene 一致）
+    cloneMesh.rotation.x = -Math.PI / 2;
+    handUpright.add(cloneMesh);
+  });
+
+  // 在五根指尖掛載亮黑尖銳指甲片（#150A14 ＋ 微微紫紅邊緣光澤），精準鎖定於直立手掌指尖座標
+  for (let i = 0; i < S.fingerTips.length; i++) {
+    const f = S.fingerTips[i];
+    const nail = new THREE.Mesh(S.nailGeo, S.nailMat);
+    nail.position.set(f.pos[0], f.pos[1], f.pos[2]);
+    nail.rotation.set(f.rot[0], f.rot[1], f.rot[2]);
+    nail.scale.setScalar(f.sc);
+    nail.castShadow = false;
+    nail.receiveShadow = false;
+    handUpright.add(nail);
+  }
+
+  // 直接複用 Phase 2 手掌平台之「掌心朝上、五指微張略為上翹 (~13°)」水平放平旋轉角
+  handUpright.rotation.set(-Math.PI / 2, 0, 0);
+  handFlatPivot.add(handUpright);
+  handFlatPivot.rotation.set(-0.23, Math.PI, 0.025);
+
+  // 縮放至適配 Phase 1 蓮花托盤比例（約 2.15 單位長），左手執行 scale.x *= -1 鏡像並以 DoubleSide 防破面
+  const sc = 0.088;
+  handFlatPivot.scale.set(isMirroredLeft ? -sc : sc, sc, sc);
+  handWrap.add(handFlatPivot);
+
+  // 左右手腕靠近殺生院腳下正中央，指尖對稱朝向左右兩側微微外展與上翹（宛如一對純白蓮花托盤承托著她）
+  const side = isMirroredLeft ? -1 : 1;
+  handWrap.position.set(side * 0.14, 0.14, -0.18);
+  handWrap.rotation.set(0.0, side * Math.PI * 0.36, 0.0);
+  handWrap.userData = {
+    baseX: side * 0.14,
+    baseY: 0.14,
+    baseZ: -0.18,
+    baseRx: 0.0,
+    baseRy: side * Math.PI * 0.36,
+    baseRz: 0.0,
+    side
+  };
+  return handWrap;
+}
+
+export function createKiaraCradlingHandsPair() {
+  const pairGroup = new THREE.Group();
+  pairGroup.name = 'KiaraPhase1CradlingHands';
+  const state = {
+    group: pairGroup,
+    leftHand: null,
+    rightHand: null,
+    ready: false
+  };
+
+  const populate = () => {
+    if (state.ready || !femaleHandCache.sourceScene) return;
+    const leftHand = buildOneWhiteCradlingHand(femaleHandCache.sourceScene, true);
+    const rightHand = buildOneWhiteCradlingHand(femaleHandCache.sourceScene, false);
+    pairGroup.add(leftHand, rightHand);
+    state.leftHand = leftHand;
+    state.rightHand = rightHand;
+    state.ready = true;
+  };
+
+  if (femaleHandCache.loaded && femaleHandCache.sourceScene) {
+    populate();
+  } else {
+    preloadFemaleHandModel().then(() => populate());
+  }
+  return state;
+}
+
+export function applyKiaraPhase2Atmosphere(enable = true) {
+  if (!enable) {
+    palmArenaState.active = false;
+    palmArenaGroup.visible = false;
+    const theme = FLOOR_THEMES[currentThemeIndex] || FLOOR_THEMES[0];
+    scene.background.setHex(theme.bg);
+    scene.fog.color.setHex(theme.fog);
+    scene.fog.density = theme.fogDensity ?? 0.0082;
+    if (theme.hemiSky) hemiLight.color.setHex(theme.hemiSky);
+    if (theme.hemiGround) hemiLight.groundColor.setHex(theme.hemiGround);
+    if (theme.dirColor) dirLight.color.setHex(theme.dirColor);
+    if (theme.rimColor) rimLight.color.setHex(theme.rimColor);
+    dirLight.intensity = 1.25;
+    hemiLight.intensity = 1.32;
+    updateSkyDomeForTheme(currentThemeIndex);
+    lotusPerimeterGroup.visible = (currentThemeIndex === 3);
+    return;
+  }
+
+  scene.background.setHex(0x3a2208);
+  scene.fog.color.setHex(0x6e4310);
+  scene.fog.density = 0.0052;
+  hemiLight.color.setHex(0xfff1b8);
+  hemiLight.groundColor.setHex(0x66360a);
+  hemiLight.intensity = 1.62;
+  dirLight.color.setHex(0xffe07d);
+  dirLight.intensity = 1.72;
+  rimLight.color.setHex(0xff8ee0);
+  updateSkyDomeForTheme(3); // 切換至魔性菩薩・金色蓮花天國天幕
+  heelPropsGroup.visible = false;
+  deepSeaSkyline.visible = false;
+  coreTorsoPropsGroup.visible = false;
+  lotusPerimeterGroup.visible = true;
+  sakuraPetalField.visible = true;
+  sakuraPetalMat.color.setHex(0xfde047);
 }
 
 const starCount = 340;
@@ -1848,12 +2870,112 @@ export const starField = new THREE.Points(
   new THREE.PointsMaterial({ color: 0x80f4ff, size: 0.16, transparent: true, opacity: 0.72 })
 );
 scene.add(starField);
-applySceneThemeByIndex(0);
 
 const activeChunks = new Map();
 const floatingCrystals = [];
+const animatedSceneProps = [];
 export const healingFountains = [];
 export const sakuraShards = [];
+export const coverWalls = []; // 快取掩體清單（半透明電子矮牆＋實體障礙柱 AABB，僅生成／換層時更新）
+const flashingCoverWalls = [];
+
+// 電子牆共用幾何體與受擊局部瞬閃材質（0.15s 亮青提亮，共用單一材質零額外分配）
+const sharedBarrierWallGeo = new THREE.BoxGeometry(4.0, 1.85, 0.18);
+const sharedBarrierWallEdgesGeo = new THREE.EdgesGeometry(sharedBarrierWallGeo);
+const sharedBarrierFlashMat = new THREE.MeshBasicMaterial({
+  color: 0xaef6ff,
+  transparent: true,
+  opacity: 0.92,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+
+function triggerCoverWallFlash(cw) {
+  if (!cw || !cw.isBarrier || !cw.wallMesh) return;
+  if (cw.flashTimer <= 0) {
+    flashingCoverWalls.push(cw);
+  }
+  cw.flashTimer = 0.15;
+  cw.wallMesh.material = sharedBarrierFlashMat;
+}
+
+const _vfxImpactPos = new THREE.Vector3();
+
+// 純數值線段 vs AABB 掩體相交判定（零配置、防高速子彈穿牆）
+function testSegmentHitCoverWalls(x0, y0, z0, x1, y1, z1, pad = 0.22) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dz = z1 - z0;
+  const segMinX = x0 < x1 ? x0 : x1;
+  const segMaxX = x0 > x1 ? x0 : x1;
+  const segMinZ = z0 < z1 ? z0 : z1;
+  const segMaxZ = z0 > z1 ? z0 : z1;
+
+  let bestT = 2.0;
+  let bestWall = null;
+
+  for (let i = 0; i < coverWalls.length; i++) {
+    const cw = coverWalls[i];
+    const minX = cw.minX - pad;
+    const maxX = cw.maxX + pad;
+    if (segMaxX < minX || segMinX > maxX) continue;
+    const minZ = cw.minZ - pad;
+    const maxZ = cw.maxZ + pad;
+    if (segMaxZ < minZ || segMinZ > maxZ) continue;
+    const minY = cw.minY - pad;
+    const maxY = cw.maxY + pad;
+    if ((y0 < minY && y1 < minY) || (y0 > maxY && y1 > maxY)) continue;
+
+    let tmin = 0.0;
+    let tmax = 1.0;
+
+    // X slab
+    if (Math.abs(dx) < 1e-6) {
+      if (x0 < minX || x0 > maxX) continue;
+    } else {
+      let t1 = (minX - x0) / dx;
+      let t2 = (maxX - x0) / dx;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+
+    // Z slab
+    if (Math.abs(dz) < 1e-6) {
+      if (z0 < minZ || z0 > maxZ) continue;
+    } else {
+      let t1 = (minZ - z0) / dz;
+      let t2 = (maxZ - z0) / dz;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+
+    // Y slab
+    if (Math.abs(dy) < 1e-6) {
+      if (y0 < minY || y0 > maxY) continue;
+    } else {
+      let t1 = (minY - y0) / dy;
+      let t2 = (maxY - y0) / dy;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+
+    if (tmin < bestT) {
+      bestT = tmin;
+      bestWall = cw;
+    }
+  }
+
+  if (!bestWall) return null;
+  _vfxImpactPos.set(x0 + dx * bestT, y0 + dy * bestT, z0 + dz * bestT);
+  return bestWall;
+}
 
 const stageRegions = [];
 const stageRampCells = new Map();
@@ -1862,7 +2984,10 @@ let currentStageFloorY = 0;
 let lastExitDir = { dx: 0, dz: 0 };
 export let activeBridgeEntrancePos = null; // 供 HUD 箭頭引導玩家前往新開啟的樓梯入口
 
+applySceneThemeByIndex(0);
+
 const cellGeo = new THREE.BoxGeometry(CONFIG.CELL_SIZE, 0.24, CONFIG.CELL_SIZE);
+const cellBaseGeo = new THREE.BoxGeometry(CONFIG.CELL_SIZE, 0.36, CONFIG.CELL_SIZE);
 const pillarGeo = new THREE.CylinderGeometry(0.45, 0.55, 7.2, 12);
 const archGeo = new THREE.BoxGeometry(3.8, 0.65, 1.2);
 const rockGeoFaceted1 = createFacetedRockGeometry(1.4);
@@ -1925,6 +3050,12 @@ export function rebuildAllChunks() {
       const idx = floatingCrystals.indexOf(c);
       if (idx !== -1) floatingCrystals.splice(idx, 1);
     });
+    if (data.chunkAnimated) {
+      data.chunkAnimated.forEach(a => {
+        const idx = animatedSceneProps.indexOf(a);
+        if (idx !== -1) animatedSceneProps.splice(idx, 1);
+      });
+    }
     if (data.chunkFountains) {
       data.chunkFountains.forEach(f => {
         scene.remove(f.group);
@@ -1934,6 +3065,8 @@ export function rebuildAllChunks() {
     }
   }
   activeChunks.clear();
+  coverWalls.length = 0;
+  flashingCoverWalls.length = 0;
 }
 
 function isRegionProtectedRoad(reg, gx, gz) {
@@ -1942,27 +3075,6 @@ function isRegionProtectedRoad(reg, gx, gz) {
   if (Math.abs(gx - cGx) <= 1 || Math.abs(gz - cGz) <= 1) return true;
   if (reg.entryGx !== undefined && Math.abs(gx - reg.entryGx) <= 1 && Math.abs(gz - reg.entryGz) <= 1) return true;
   return false;
-}
-
-function rebuildRoomFloorPlates() {
-  while (roomFloorPlatesGroup.children.length > 0) {
-    const child = roomFloorPlatesGroup.children[0];
-    roomFloorPlatesGroup.remove(child);
-    if (child.geometry) child.geometry.dispose();
-  }
-  for (const reg of stageRegions) {
-    const width = (reg.maxGx - reg.minGx + 1) * CONFIG.CELL_SIZE;
-    const depth = (reg.maxGz - reg.minGz + 1) * CONFIG.CELL_SIZE;
-    const centerX = ((reg.minGx + reg.maxGx) * 0.5) * CONFIG.CELL_SIZE;
-    const centerZ = ((reg.minGz + reg.maxGz) * 0.5) * CONFIG.CELL_SIZE;
-    const plateGeo = new THREE.BoxGeometry(width, 0.34, depth);
-    const plateMesh = new THREE.Mesh(plateGeo, underFloorMat);
-    // 房間磚面為 [floorY - 0.24, floorY]，底板緊貼於 [floorY - 0.59, floorY - 0.25] 不穿模且完全防穿透
-    plateMesh.position.set(centerX, reg.floorY - 0.42, centerZ);
-    plateMesh.receiveShadow = true;
-    plateMesh.frustumCulled = false;
-    roomFloorPlatesGroup.add(plateMesh);
-  }
 }
 
 export function resetDynamicStageWorld() {
@@ -1980,7 +3092,6 @@ export function resetDynamicStageWorld() {
     floorY: 0,
     entryGx: 0, entryGz: 0
   });
-  rebuildRoomFloorPlates();
   rebuildAllChunks();
 }
 
@@ -1995,7 +3106,6 @@ export function lockCurrentPlatformAndRetirePrevious() {
     stageRegions.shift();
   }
   activeBridgeEntrancePos = null;
-  rebuildRoomFloorPlates();
   rebuildAllChunks();
 }
 
@@ -2082,7 +3192,6 @@ export function unlockNextStageBridgeAndPlatform(playerPos) {
   stageRegions.push(newRegion);
   currentUnlockedStage = nextStageId;
 
-  rebuildRoomFloorPlates();
   rebuildAllChunks();
 
   return {
@@ -2100,6 +3209,9 @@ export function getActiveStageRegion() {
 
 // 取得當前進入的區域平台入口安全座標（供角色陣亡重生使用，避免傳回已被移除的 (0,0,0) 虛空）
 export function getCurrentPlatformSpawnPos() {
+  if (palmArenaState.active) {
+    return new THREE.Vector3(palmArenaState.centerX, palmArenaState.floorY, palmArenaState.centerZ + 2.5);
+  }
   const reg = getActiveStageRegion();
   if (!reg) return new THREE.Vector3(0, 0, 0);
   const gx = reg.entryGx !== undefined ? reg.entryGx : Math.round((reg.minGx + reg.maxGx) * 0.5);
@@ -2142,16 +3254,24 @@ export function isCellWalkable(gx, gz) {
 }
 
 export function isWorldWalkable(x, z) {
+  if (palmArenaState.active) {
+    return Math.abs(x - palmArenaState.centerX) <= palmArenaState.halfW &&
+           Math.abs(z - palmArenaState.centerZ) <= palmArenaState.halfD;
+  }
   const gx = Math.floor((x + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
   const gz = Math.floor((z + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
   return isCellWalkable(gx, gz);
 }
 
 export function getGroundHeightAt(x, z) {
+  if (palmArenaState.active) {
+    return palmArenaState.floorY;
+  }
   const gx = Math.floor((x + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
   const gz = Math.floor((z + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
   const info = getCellTerrainInfo(gx, gz);
 
+  let baseY = info.floorY;
   if (info.type === 'ramp') {
     const half = CONFIG.CELL_SIZE * 0.5;
     const lx = x - gx * CONFIG.CELL_SIZE;
@@ -2161,10 +3281,19 @@ export function getGroundHeightAt(x, z) {
     else if (info.dirZ === 1) t = (lz + half) / CONFIG.CELL_SIZE;
     else if (info.dirX === 1) t = (lx + half) / CONFIG.CELL_SIZE;
     else if (info.dirX === -1) t = (half - lx) / CONFIG.CELL_SIZE;
-    return info.startY + Math.max(0, Math.min(1, t)) * (info.endY - info.startY);
+    baseY = info.startY + Math.max(0, Math.min(1, t)) * (info.endY - info.startY);
   }
 
-  return info.floorY;
+  // 疊加場內可攀爬地形（如 Theme 1 廢棄之踵階梯式數據方塊山丘）
+  const climbables = getNearbyClimbables(x, z);
+  for (let i = 0; i < climbables.length; i++) {
+    const pad = climbables[i];
+    if (Math.abs(x - pad.x) <= pad.hw && Math.abs(z - pad.z) <= pad.hd && pad.topY > baseY) {
+      baseY = pad.topY;
+    }
+  }
+
+  return baseY;
 }
 
 export function getPlayerPlatformStageId(x, z) {
@@ -2217,6 +3346,21 @@ function getNearbyObstacles(x, z) {
   return list;
 }
 
+function getNearbyClimbables(x, z) {
+  const gx = Math.floor((x + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
+  const gz = Math.floor((z + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE);
+  const centerCx = Math.floor((gx + 1) / 3);
+  const centerCz = Math.floor((gz + 1) / 3);
+  const list = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const c = activeChunks.get(`${centerCx + dx},${centerCz + dz}`);
+      if (c && c.climbables) list.push(...c.climbables);
+    }
+  }
+  return list;
+}
+
 // 供櫻花碎片與怪物生成時檢查：確保不會生成在任何障礙物（岩石/牆壁/閣樓/樹木）內部
 export function isPositionClearOfObstacles(x, z, clearance = 1.65) {
   const obsList = getNearbyObstacles(x, z);
@@ -2231,13 +3375,26 @@ export function isPositionClearOfObstacles(x, z, clearance = 1.65) {
 }
 
 export function moveEntitySafely(pos, dx, dz, radius = 0.5) {
+  if (palmArenaState.active) {
+    const minX = palmArenaState.centerX - palmArenaState.halfW + radius;
+    const maxX = palmArenaState.centerX + palmArenaState.halfW - radius;
+    const minZ = palmArenaState.centerZ - palmArenaState.halfD + radius;
+    const maxZ = palmArenaState.centerZ + palmArenaState.halfD - radius;
+    pos.x = Math.max(minX, Math.min(maxX, pos.x + dx));
+    pos.z = Math.max(minZ, Math.min(maxZ, pos.z + dz));
+    pos.y = palmArenaState.floorY;
+    return;
+  }
+
   const curH = getGroundHeightAt(pos.x, pos.z);
   const nextX = pos.x + dx;
   const nextZ = pos.z + dz;
 
+  // 支援爬上階梯式數據方塊（單階最大落差 <= 0.78）以及由高處自然躍落地面（下降落差 <= 2.4）
   if (isWorldWalkable(nextX, pos.z)) {
     const hX = getGroundHeightAt(nextX, pos.z);
-    if (Math.abs(hX - curH) <= 0.65) {
+    const diffX = hX - curH;
+    if (diffX <= 0.78 && diffX >= -2.4) {
       pos.x = nextX;
     }
   }
@@ -2245,7 +3402,8 @@ export function moveEntitySafely(pos, dx, dz, radius = 0.5) {
   const updatedH = getGroundHeightAt(pos.x, pos.z);
   if (isWorldWalkable(pos.x, nextZ)) {
     const hZ = getGroundHeightAt(pos.x, nextZ);
-    if (Math.abs(hZ - updatedH) <= 0.65) {
+    const diffZ = hZ - updatedH;
+    if (diffZ <= 0.78 && diffZ >= -2.4) {
       pos.z = nextZ;
     }
   }
@@ -2254,48 +3412,684 @@ export function moveEntitySafely(pos, dx, dz, radius = 0.5) {
   pos.y = getGroundHeightAt(pos.x, pos.z);
 }
 
-// 建構平台內部獨立裝飾物（小型羅馬柱 / 迷你日式閣樓 / 褐色樹幹綠葉樹木，絕不與岩石重疊）
-function createPlatformScenicProp(wx, surfY, wz, rng, obstacles) {
-  const propGroup = new THREE.Group();
-  propGroup.position.set(wx, surfY, wz);
+// =========================================================================
+// [4.5] 四階段 SE.RA.PH 專屬精緻場景物件與 Theme 1 可攀爬數據方塊山丘
+// =========================================================================
+function createDataCubeTexture() {
+  const s = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = s;
+  canvas.height = s;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, s, s);
+  g.addColorStop(0, '#072448');
+  g.addColorStop(0.5, '#0b3a6e');
+  g.addColorStop(1, '#061b3a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
 
-  if (rng < 0.34) {
-    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 4.2, 10), sharedMaterials.marbleStone);
-    p1.position.set(-1.1, 2.1, 0);
-    attachWorldOutline(p1, 0.02, 0x0b1224);
-    const p2 = p1.clone();
-    p2.position.set(1.1, 2.1, 0);
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.5, 1.1), sharedMaterials.marbleStone);
-    lintel.position.set(0, 4.35, 0);
-    attachWorldOutline(lintel, 0.02, 0x0b1224);
-    propGroup.add(p1, p2, lintel);
-    obstacles.push({ type: 'box', x: wx, z: wz, hw: 1.5, hd: 0.6 });
-  } else if (rng < 0.68) {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.4, 2.6), sharedMaterials.pagodaBody);
-    body.position.y = 1.2;
-    attachWorldOutline(body, 0.025, 0x0b1224);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.3, 1.2, 4), sharedMaterials.pagodaRoof);
-    roof.rotation.y = Math.PI / 4;
-    roof.position.y = 2.95;
-    attachWorldOutline(roof, 0.025, 0x0b1224);
-    propGroup.add(body, roof);
-    obstacles.push({ type: 'box', x: wx, z: wz, hw: 1.4, hd: 1.4 });
-  } else {
-    // 獨立樹木：褐色木紋樹幹 + 雙層綠葉樹冠
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.42, 2.6, 8), sharedMaterials.woodTrunk);
-    trunk.position.y = 1.3;
-    attachWorldOutline(trunk, 0.02, 0x1c0f06);
-    const crownLow = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 1), sharedMaterials.treeLeaf);
-    crownLow.position.y = 3.1;
-    attachWorldOutline(crownLow, 0.025, 0x052e16);
-    const crownTop = new THREE.Mesh(new THREE.DodecahedronGeometry(1.15, 1), sharedMaterials.treeLeaf);
-    crownTop.position.set(0.35, 4.1, 0.25);
-    attachWorldOutline(crownTop, 0.02, 0x052e16);
-    propGroup.add(trunk, crownLow, crownTop);
-    obstacles.push({ type: 'circle', x: wx, z: wz, r: 1.15 });
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, 10, s - 20, s - 20);
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.30)';
+  ctx.lineWidth = 1.5;
+  for (let i = 32; i < s; i += 32) {
+    ctx.beginPath(); ctx.moveTo(i, 12); ctx.lineTo(i, s - 12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(12, i); ctx.lineTo(s - 12, i); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(125, 249, 255, 0.72)';
+  ctx.fillRect(22, 22, 36, 8);
+  ctx.fillRect(s - 58, s - 30, 36, 8);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const dataCubeTex = createDataCubeTexture();
+const themePropMats = {
+  // Theme 1：廢棄之踵（數據方塊、全息伺服器、發光冰晶）
+  dataCubeLow: new THREE.MeshStandardMaterial({
+    map: dataCubeTex, color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.42,
+    roughness: 0.25, metalness: 0.35
+  }),
+  dataCubeMid: new THREE.MeshStandardMaterial({
+    map: dataCubeTex, color: 0x7dd3fc, emissive: 0x0ea5e9, emissiveIntensity: 0.55,
+    roughness: 0.20, metalness: 0.38
+  }),
+  dataCubeTop: new THREE.MeshStandardMaterial({
+    map: dataCubeTex, color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 0.78,
+    roughness: 0.14, metalness: 0.42
+  }),
+  dataCubeEdge: new THREE.LineBasicMaterial({ color: 0x7df9ff }),
+  serverChassis: new THREE.MeshStandardMaterial({
+    color: 0x152238, emissive: 0x09162a, emissiveIntensity: 0.25,
+    roughness: 0.42, metalness: 0.65
+  }),
+  serverHolo: new THREE.MeshBasicMaterial({
+    color: 0x38bdf8, transparent: true, opacity: 0.56,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  }),
+  serverLedCyan: new THREE.MeshBasicMaterial({ color: 0x7df9ff }),
+  serverLedAmber: new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
+  iceCrystal: new THREE.MeshPhysicalMaterial({
+    color: 0x7dd3fc, emissive: 0x0284c7, emissiveIntensity: 0.48,
+    roughness: 0.10, metalness: 0.12, clearcoat: 1.0,
+    transparent: true, opacity: 0.84
+  }),
+
+  // Theme 2：和風電腦都市（朱紅鳥居、發光粉櫻、石燈籠、霓虹亭台）
+  toriiRed: new THREE.MeshStandardMaterial({
+    color: 0xdc2626, emissive: 0x991b1b, emissiveIntensity: 0.48,
+    roughness: 0.32, metalness: 0.14
+  }),
+  toriiBlack: new THREE.MeshStandardMaterial({
+    color: 0x111827, emissive: 0x1e1b4b, emissiveIntensity: 0.22,
+    roughness: 0.45, metalness: 0.35
+  }),
+  toriiGold: new THREE.MeshStandardMaterial({
+    color: 0xfacc15, emissive: 0xd97706, emissiveIntensity: 0.72,
+    roughness: 0.22, metalness: 0.65
+  }),
+  sakuraBark: new THREE.MeshStandardMaterial({
+    color: 0x3b222c, emissive: 0x1f0c16, emissiveIntensity: 0.18, roughness: 0.85
+  }),
+  sakuraBlossomOuter: new THREE.MeshStandardMaterial({
+    color: 0xf9a8d4, emissive: 0xdb2777, emissiveIntensity: 0.46, roughness: 0.42
+  }),
+  sakuraBlossomInner: new THREE.MeshStandardMaterial({
+    color: 0xfce7f3, emissive: 0xf472b6, emissiveIntensity: 0.58, roughness: 0.35
+  }),
+  lanternStone: new THREE.MeshStandardMaterial({
+    color: 0x64748b, emissive: 0x1e293b, emissiveIntensity: 0.20, roughness: 0.78
+  }),
+  lanternGlow: new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+  neonCyan: new THREE.MeshBasicMaterial({ color: 0x67e8f9 }),
+  neonPink: new THREE.MeshBasicMaterial({ color: 0xf472b6 }),
+
+  // Theme 3：中樞軀幹／心臟領域（青白水晶柱、粉紫神經節點與光管、懸浮數據方尖碑）
+  bodyCrystal: new THREE.MeshPhysicalMaterial({
+    color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.46,
+    roughness: 0.08, metalness: 0.12, clearcoat: 1.0,
+    transparent: true, opacity: 0.78
+  }),
+  bodyCoreWhite: new THREE.MeshBasicMaterial({
+    color: 0xf0f9ff, transparent: true, opacity: 0.90,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  }),
+  neuralNodeBase: new THREE.MeshStandardMaterial({
+    color: 0x2a1448, emissive: 0x581c87, emissiveIntensity: 0.35, roughness: 0.35, metalness: 0.45
+  }),
+  neuralConduit: new THREE.MeshBasicMaterial({
+    color: 0xe879f9, transparent: true, opacity: 0.78,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  }),
+  obeliskSilver: new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0, emissive: 0x38bdf8, emissiveIntensity: 0.36,
+    roughness: 0.20, metalness: 0.62
+  }),
+
+  // Theme 4：魔性菩薩・金色蓮花天國（雕花金黃石柱、佛光燈座、盛開粉紅蓮花台座）
+  goldStone: new THREE.MeshStandardMaterial({
+    color: 0xd99b26, emissive: 0x78350f, emissiveIntensity: 0.38,
+    roughness: 0.34, metalness: 0.52
+  }),
+  goldTrim: new THREE.MeshStandardMaterial({
+    color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 0.68,
+    roughness: 0.18, metalness: 0.78
+  }),
+  buddhaHalo: new THREE.MeshBasicMaterial({
+    color: 0xfef08a, transparent: true, opacity: 0.85,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  }),
+  lotusPetalOut: new THREE.MeshStandardMaterial({
+    color: 0xf472b6, emissive: 0xdb2777, emissiveIntensity: 0.56,
+    roughness: 0.26, side: THREE.DoubleSide
+  }),
+  lotusPetalIn: new THREE.MeshStandardMaterial({
+    color: 0xfbcfe8, emissive: 0xf472b6, emissiveIntensity: 0.72,
+    roughness: 0.22, side: THREE.DoubleSide
+  }),
+  lotusLeaf: new THREE.MeshStandardMaterial({
+    color: 0x10b981, emissive: 0x047857, emissiveIntensity: 0.42,
+    roughness: 0.38, side: THREE.DoubleSide
+  })
+};
+
+function createVoidHazardCell(wx, floorY, wz) {
+  const g = new THREE.Group();
+  g.position.set(wx, floorY, wz);
+
+  // 空洞內部保留透明深淵視野，疊加微光警戒數據波紋層
+  const ripple = new THREE.Mesh(voidHazardPlaneGeo, voidHazardRippleMat);
+  ripple.position.y = -0.08;
+  g.add(ripple);
+
+  // 四邊發光電子警戒框線（Neon Hazard Border）
+  const half = CONFIG.CELL_SIZE * 0.5 - 0.05;
+  const barN = new THREE.Mesh(voidHazardBarLongGeo, voidHazardRimMat);
+  barN.position.set(0, 0.015, -half);
+  const barS = new THREE.Mesh(voidHazardBarLongGeo, voidHazardRimMat);
+  barS.position.set(0, 0.015, half);
+  const barW = new THREE.Mesh(voidHazardBarSideGeo, voidHazardRimMat);
+  barW.position.set(-half, 0.015, 0);
+  const barE = new THREE.Mesh(voidHazardBarSideGeo, voidHazardRimMat);
+  barE.position.set(half, 0.015, 0);
+  g.add(barN, barS, barW, barE);
+
+  return g;
+}
+
+function addCubeWithNeonEdge(parent, w, h, d, x, y, z, mat) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  const edge = new THREE.LineSegments(new THREE.EdgesGeometry(geo), themePropMats.dataCubeEdge);
+  mesh.add(edge);
+  parent.add(mesh);
+  return mesh;
+}
+
+// [Theme 1] 可攀爬「階梯式數據方塊廢棄物山丘」：外圍兩層可走上／跳上（+0.55 / +1.10），頂端方塊作為掩體
+function createHeelClimbableDataMound(wx, surfY, wz, rng, obstacles, climbables) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+
+  // 第一階外圍寬闊平台（高 0.55，可直接走上）
+  addCubeWithNeonEdge(g, 3.6, 0.55, 3.6, 0, 0.275, 0, themePropMats.dataCubeLow);
+  climbables.push({ x: wx, z: wz, hw: 1.82, hd: 1.82, topY: surfY + 0.55 });
+
+  // 第二階偏心階梯方塊（高 1.10，從外圍階梯踏上進行高低差戰鬥）
+  const dirX = rng > 0.5 ? 1 : -1;
+  const dirZ = (rng * 3.7) % 1 > 0.5 ? 1 : -1;
+  const midOx = dirX * 0.45;
+  const midOz = dirZ * 0.45;
+  addCubeWithNeonEdge(g, 2.2, 0.55, 2.2, midOx, 0.55 + 0.275, midOz, themePropMats.dataCubeMid);
+  climbables.push({ x: wx + midOx, z: wz + midOz, hw: 1.12, hd: 1.12, topY: surfY + 1.10 });
+
+  // 頂端高掩體數據核心方塊（總高 2.35，作為戰術掩體）
+  const topOx = midOx + dirX * 0.48;
+  const topOz = midOz + dirZ * 0.48;
+  addCubeWithNeonEdge(g, 1.08, 1.25, 1.08, topOx, 1.10 + 0.625, topOz, themePropMats.dataCubeTop);
+  obstacles.push({ type: 'box', x: wx + topOx, z: wz + topOz, hw: 0.56, hd: 0.56 });
+
+  // 角落點綴散落小方塊（視覺層次）
+  addCubeWithNeonEdge(g, 0.58, 0.42, 0.58, -dirX * 1.25, 0.55 + 0.21, -dirZ * 1.25, themePropMats.dataCubeMid);
+
+  return g;
+}
+
+// [Theme 1] 殘破全息伺服器殘骸
+function createHeelServerWreckage(wx, surfY, wz, rng, obstacles) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+  g.rotation.y = rng * Math.PI * 2;
+
+  const rack1 = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.8, 0.85), themePropMats.serverChassis);
+  rack1.position.set(-0.35, 1.32, 0);
+  rack1.rotation.z = 0.14;
+  rack1.castShadow = true;
+  attachWorldOutline(rack1, 0.022, 0x050b18);
+  g.add(rack1);
+
+  for (let i = 0; i < 4; i++) {
+    const led = new THREE.Mesh(
+      new THREE.BoxGeometry(0.75, 0.06, 0.04),
+      i === 1 ? themePropMats.serverLedAmber : themePropMats.serverLedCyan
+    );
+    led.position.set(0, -0.7 + i * 0.52, 0.43);
+    rack1.add(led);
   }
 
-  return propGroup;
+  const rack2 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.65, 0.8), themePropMats.serverChassis);
+  rack2.position.set(0.68, 0.72, 0.25);
+  rack2.rotation.set(0.22, 0.4, -0.32);
+  attachWorldOutline(rack2, 0.02, 0x050b18);
+  g.add(rack2);
+
+  // 破損浮空全息數據面板
+  const holoGeo = new THREE.PlaneGeometry(1.65, 1.05);
+  const holo = new THREE.Mesh(holoGeo, themePropMats.serverHolo);
+  holo.position.set(0.15, 2.35, 0.58);
+  holo.rotation.set(-0.08, 0.25, 0.08);
+  const holoEdge = new THREE.LineSegments(new THREE.EdgesGeometry(holoGeo), themePropMats.dataCubeEdge);
+  holo.add(holoEdge);
+  g.add(holo);
+
+  obstacles.push({ type: 'circle', x: wx, z: wz, r: 1.25 });
+  return g;
+}
+
+// [Theme 1] 發光冰晶簇
+function createHeelIceCrystalCluster(wx, surfY, wz, rng, obstacles) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+  g.rotation.y = rng * Math.PI * 2;
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.35, 0.32, 6), themePropMats.serverChassis);
+  base.position.y = 0.16;
+  g.add(base);
+
+  const spires = [
+    { r: 0.42, h: 3.1, x: 0, z: 0, rx: 0.05, rz: -0.06 },
+    { r: 0.30, h: 2.2, x: 0.55, z: 0.22, rx: 0.24, rz: -0.35 },
+    { r: 0.28, h: 1.9, x: -0.52, z: 0.28, rx: 0.22, rz: 0.38 },
+    { r: 0.24, h: 1.6, x: 0.12, z: -0.56, rx: -0.34, rz: 0.12 }
+  ];
+  spires.forEach(sp => {
+    const mesh = new THREE.Mesh(new THREE.ConeGeometry(sp.r, sp.h, 5), themePropMats.iceCrystal);
+    mesh.position.set(sp.x, sp.h * 0.48, sp.z);
+    mesh.rotation.set(sp.rx, rng * 4, sp.rz);
+    g.add(mesh);
+  });
+
+  obstacles.push({ type: 'circle', x: wx, z: wz, r: 1.15 });
+  return g;
+}
+
+// [Theme 2] 朱紅色發光鳥居
+function createCastleToriiGate(wx, surfY, wz, rng, obstacles) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+  const rotY = rng > 0.5 ? 0 : Math.PI / 2;
+  g.rotation.y = rotY;
+
+  [-1.35, 1.35].forEach(px => {
+    const stoneBase = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.45, 10), themePropMats.toriiBlack);
+    stoneBase.position.set(px, 0.225, 0);
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 4.1, 10), themePropMats.toriiRed);
+    pillar.position.set(px, 2.2, 0);
+    pillar.castShadow = true;
+    attachWorldOutline(pillar, 0.018, 0x2a0710);
+    g.add(stoneBase, pillar);
+  });
+
+  // 下橫樑貫（Nuki）與發光金匾額
+  const nuki = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.26, 0.24), themePropMats.toriiRed);
+  nuki.position.set(0, 3.45, 0);
+  const plaque = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.28), themePropMats.toriiGold);
+  plaque.position.set(0, 3.82, 0);
+  // 上橫樑笠木（Kasagi）與黑金翹簷
+  const kasagi = new THREE.Mesh(new THREE.BoxGeometry(4.15, 0.26, 0.42), themePropMats.toriiRed);
+  kasagi.position.set(0, 4.18, 0);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(4.38, 0.16, 0.50), themePropMats.toriiBlack);
+  cap.position.set(0, 4.36, 0);
+  g.add(nuki, plaque, kasagi, cap);
+
+  // 兩側石柱碰撞，中央門洞留空視覺更有氣勢
+  if (rotY === 0) {
+    obstacles.push({ type: 'circle', x: wx - 1.35, z: wz, r: 0.42 });
+    obstacles.push({ type: 'circle', x: wx + 1.35, z: wz, r: 0.42 });
+  } else {
+    obstacles.push({ type: 'circle', x: wx, z: wz - 1.35, r: 0.42 });
+    obstacles.push({ type: 'circle', x: wx, z: wz + 1.35, r: 0.42 });
+  }
+  return g;
+}
+
+// [Theme 2] 粉色發光櫻花樹
+function createCastleSakuraTree(wx, surfY, wz, rng, obstacles) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+  g.rotation.y = rng * Math.PI * 2;
+
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.40, 2.75, 9), themePropMats.sakuraBark);
+  trunk.position.y = 1.35;
+  trunk.rotation.z = 0.08;
+  trunk.castShadow = true;
+  attachWorldOutline(trunk, 0.018, 0x1a0812);
+  g.add(trunk);
+
+  // 枝幹分岔
+  const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.16, 1.45, 7), themePropMats.sakuraBark);
+  b1.position.set(0.45, 2.55, 0.15);
+  b1.rotation.z = -0.58;
+  const b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 1.35, 7), themePropMats.sakuraBark);
+  b2.position.set(-0.48, 2.45, -0.2);
+  b2.rotation.z = 0.62;
+  g.add(b1, b2);
+
+  // 多層蓬鬆發光櫻花冠
+  const puffs = [
+    { x: 0, y: 3.45, z: 0, rx: 1.55, ry: 0.92, rz: 1.45, mat: themePropMats.sakuraBlossomOuter },
+    { x: 0.92, y: 3.05, z: 0.38, rx: 1.05, ry: 0.72, rz: 1.02, mat: themePropMats.sakuraBlossomInner },
+    { x: -0.88, y: 2.95, z: -0.35, rx: 1.10, ry: 0.74, rz: 1.05, mat: themePropMats.sakuraBlossomOuter },
+    { x: 0.15, y: 4.05, z: -0.25, rx: 1.02, ry: 0.68, rz: 0.98, mat: themePropMats.sakuraBlossomInner }
+  ];
+  puffs.forEach(p => {
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0, 1), p.mat);
+    m.position.set(p.x, p.y, p.z);
+    m.scale.set(p.rx, p.ry, p.rz);
+    g.add(m);
+  });
+
+  obstacles.push({ type: 'circle', x: wx, z: wz, r: 0.95 });
+  return g;
+}
+
+// [Theme 2] 和風石燈籠 & 霓虹遊樂園亭台
+function createCastleLanternOrPavilion(wx, surfY, wz, rng, obstacles) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+
+  if (rng < 0.52) {
+    // 和風石燈籠（Toro）
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 0.34, 6), themePropMats.lanternStone);
+    base.position.y = 0.17;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 1.35, 8), themePropMats.lanternStone);
+    shaft.position.y = 0.98;
+    const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.36, 0.24, 6), themePropMats.lanternStone);
+    mid.position.y = 1.72;
+    const firebox = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.56, 6), themePropMats.lanternGlow);
+    firebox.position.y = 2.10;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.86, 0.52, 6), themePropMats.lanternStone);
+    roof.position.y = 2.62;
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), themePropMats.toriiGold);
+    finial.position.y = 2.94;
+    g.add(base, shaft, mid, firebox, roof, finial);
+    obstacles.push({ type: 'circle', x: wx, z: wz, r: 0.75 });
+  } else {
+    // 霓虹遊樂園和風亭台
+    const dais = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.28, 2.8), themePropMats.toriiBlack);
+    dais.position.y = 0.14;
+    g.add(dais);
+    [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]].forEach(([px, pz]) => {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 2.55, 8), themePropMats.toriiRed);
+      col.position.set(px, 1.45, pz);
+      g.add(col);
+    });
+    const neonBand = new THREE.Mesh(new THREE.BoxGeometry(2.95, 0.16, 2.95), themePropMats.neonCyan);
+    neonBand.position.y = 2.68;
+    const roof1 = new THREE.Mesh(new THREE.ConeGeometry(2.45, 0.95, 4), themePropMats.toriiBlack);
+    roof1.rotation.y = Math.PI / 4;
+    roof1.position.y = 3.22;
+    const roofTrim = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.05, 6, 4), themePropMats.neonPink);
+    roofTrim.rotation.x = Math.PI / 2;
+    roofTrim.position.y = 3.68;
+    g.add(neonBand, roof1, roofTrim);
+    obstacles.push({ type: 'box', x: wx, z: wz, hw: 1.45, hd: 1.45 });
+  }
+  return g;
+}
+
+// [Theme 3] 半透明青白水晶柱
+function createBodyCrystalPillar(wx, surfY, wz, rng, obstacles) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+  g.rotation.y = rng * Math.PI * 2;
+
+  const h = 3.8 + (rng * 1.4);
+  const outer = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.64, h, 6), themePropMats.bodyCrystal);
+  outer.position.y = h * 0.5;
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 6), themePropMats.bodyCrystal);
+  tip.position.y = h + 0.475;
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.14, h * 0.92, 6), themePropMats.bodyCoreWhite);
+  core.position.y = h * 0.5;
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.045, 8, 6), themePropMats.bodyCoreWhite);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = h * 0.65;
+
+  g.add(outer, tip, core, collar);
+  obstacles.push({ type: 'circle', x: wx, z: wz, r: 0.82 });
+  return g;
+}
+
+// [Theme 3] 呼吸脈動粉紫神經節點與發光神經光管
+function createBodyNeuralNode(wx, surfY, wz, rng, obstacles, chunkAnimated) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+
+  const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 1.15, 0.36, 12), themePropMats.neuralNodeBase);
+  socket.position.y = 0.18;
+  g.add(socket);
+
+  // 獨立實例材質以支持個別相位的呼吸脈動發光
+  const orbMat = new THREE.MeshStandardMaterial({
+    color: 0xf0abfc,
+    emissive: 0xd946ef,
+    emissiveIntensity: 1.1,
+    roughness: 0.18,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.88
+  });
+  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.68, 2), orbMat);
+  orb.position.y = 1.65;
+  g.add(orb);
+
+  // 4 條弧形發光神經光管連接地面與核心球體
+  for (let k = 0; k < 4; k++) {
+    const ang = (k / 4) * Math.PI * 2 + rng * 2;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.cos(ang) * 1.18, 0.12, Math.sin(ang) * 1.18),
+      new THREE.Vector3(Math.cos(ang) * 0.92, 1.15, Math.sin(ang) * 0.92),
+      new THREE.Vector3(Math.cos(ang) * 0.25, 1.65, Math.sin(ang) * 0.25)
+    ]);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.065, 6, false), themePropMats.neuralConduit);
+    g.add(tube);
+  }
+
+  const animEntry = { kind: 'neuralPulse', mesh: orb, mat: orbMat, baseY: 1.65, phase: rng * Math.PI * 2 };
+  chunkAnimated.push(animEntry);
+  animatedSceneProps.push(animEntry);
+
+  obstacles.push({ type: 'circle', x: wx, z: wz, r: 1.05 });
+  return g;
+}
+
+// [Theme 3] 懸浮數據方尖碑
+function createBodyDataObelisk(wx, surfY, wz, rng, obstacles, chunkAnimated) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 1.05, 6), themePropMats.bodyCoreWhite);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.05;
+  g.add(ring);
+
+  const floater = new THREE.Group();
+  floater.position.y = 2.05;
+  const upper = new THREE.Mesh(new THREE.ConeGeometry(0.48, 2.15, 4), themePropMats.obeliskSilver);
+  upper.position.y = 0.72;
+  const lower = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.15, 4), themePropMats.bodyCrystal);
+  lower.rotation.x = Math.PI;
+  lower.position.y = -0.92;
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.04, 6, 4), themePropMats.neonCyan);
+  band.rotation.x = Math.PI / 2;
+  floater.add(upper, lower, band);
+  g.add(floater);
+
+  const animEntry = { kind: 'floatSpin', mesh: floater, baseY: 2.05, phase: rng * Math.PI * 2, spinSpeed: 1.25 };
+  chunkAnimated.push(animEntry);
+  animatedSceneProps.push(animEntry);
+
+  obstacles.push({ type: 'circle', x: wx, z: wz, r: 0.92 });
+  return g;
+}
+
+// [Theme 4] 莊嚴雕花金黃石柱
+function createBodhisattvaGoldenPillar(wx, surfY, wz, rng, obstacles) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+
+  const plinth1 = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.34, 1.75), themePropMats.goldStone);
+  plinth1.position.y = 0.17;
+  const plinth2 = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.88, 0.36, 12), themePropMats.goldTrim);
+  plinth2.position.y = 0.52;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 4.2, 12), themePropMats.goldStone);
+  shaft.position.y = 2.75;
+  shaft.castShadow = true;
+  attachWorldOutline(shaft, 0.02, 0x3f1d04);
+
+  // 柱身雕花金環
+  [1.45, 2.75, 4.05].forEach(ry => {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.075, 8, 16), themePropMats.goldTrim);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = ry;
+    g.add(band);
+  });
+
+  const capital = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.52, 0.52, 12), themePropMats.goldTrim);
+  capital.position.y = 5.05;
+  const crown = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.24, 1.55), themePropMats.goldStone);
+  crown.position.y = 5.42;
+
+  g.add(plinth1, plinth2, shaft, capital, crown);
+  obstacles.push({ type: 'circle', x: wx, z: wz, r: 0.95 });
+  return g;
+}
+
+// [Theme 4] 金色佛光燈座
+function createBodhisattvaBuddhaLantern(wx, surfY, wz, rng, obstacles, chunkAnimated) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.02, 0.48, 8), themePropMats.goldStone);
+  base.position.y = 0.24;
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.38, 1.45, 8), themePropMats.goldTrim);
+  stem.position.y = 1.18;
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.28, 0.34, 8), themePropMats.goldTrim);
+  cup.position.y = 2.02;
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), themePropMats.lanternGlow);
+  orb.position.y = 2.52;
+
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.86, 0.055, 8, 24), themePropMats.buddhaHalo);
+  halo.position.y = 2.52;
+  halo.rotation.y = rng * Math.PI;
+  g.add(base, stem, cup, orb, halo);
+
+  const animEntry = { kind: 'haloSpin', mesh: halo, spinSpeed: 1.55 };
+  chunkAnimated.push(animEntry);
+  animatedSceneProps.push(animEntry);
+
+  obstacles.push({ type: 'circle', x: wx, z: wz, r: 0.92 });
+  return g;
+}
+
+// [Theme 4] 場內盛開粉紅蓮花台座
+function createBodhisattvaLotusPedestal(wx, surfY, wz, rng, obstacles) {
+  const g = new THREE.Group();
+  g.position.set(wx, surfY, wz);
+
+  const dais = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.38, 0.36, 12), themePropMats.goldTrim);
+  dais.position.y = 0.18;
+  const pad = new THREE.Mesh(new THREE.CircleGeometry(1.42, 16), themePropMats.lotusLeaf);
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.y = 0.38;
+  g.add(dais, pad);
+
+  const petalGeo = new THREE.ConeGeometry(0.32, 1.05, 5);
+  petalGeo.translate(0, 0.52, 0);
+  [
+    { n: 8, tilt: 1.08, s: 1.02, mat: themePropMats.lotusPetalOut },
+    { n: 6, tilt: 0.62, s: 0.78, mat: themePropMats.lotusPetalIn }
+  ].forEach((tier, ti) => {
+    for (let k = 0; k < tier.n; k++) {
+      const ang = (k / tier.n) * Math.PI * 2 + ti * 0.4 + rng;
+      const h = new THREE.Group();
+      h.position.y = 0.42;
+      h.rotation.y = ang;
+      const p = new THREE.Mesh(petalGeo, tier.mat);
+      p.scale.set(tier.s, tier.s * 1.1, tier.s * 0.45);
+      p.rotation.x = tier.tilt;
+      h.add(p);
+      g.add(h);
+    }
+  });
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), themePropMats.lanternGlow);
+  core.position.y = 0.72;
+  g.add(core);
+
+  obstacles.push({ type: 'circle', x: wx, z: wz, r: 1.25 });
+  return g;
+}
+
+// 依當前 SE.RA.PH 主題生成場內專屬場景物件（全面取代舊版綠球樹與方塊屋）
+function createThemedPlatformProp(themeIdx, wx, surfY, wz, rng, obstacles, climbables, chunkAnimated) {
+  if (themeIdx === 0) {
+    // Theme 1（廢棄之踵）：優先生成可攀爬數據方塊山丘、殘破全息伺服器、發光冰晶簇
+    if (rng < 0.46) return createHeelClimbableDataMound(wx, surfY, wz, rng * 2.1, obstacles, climbables);
+    if (rng < 0.76) return createHeelServerWreckage(wx, surfY, wz, rng, obstacles);
+    return createHeelIceCrystalCluster(wx, surfY, wz, rng, obstacles);
+  }
+  if (themeIdx === 1) {
+    // Theme 2（和風電腦都市）：朱紅發光鳥居、粉色櫻花樹、石燈籠／霓虹亭台
+    if (rng < 0.34) return createCastleToriiGate(wx, surfY, wz, rng, obstacles);
+    if (rng < 0.68) return createCastleSakuraTree(wx, surfY, wz, rng, obstacles);
+    return createCastleLanternOrPavilion(wx, surfY, wz, (rng - 0.68) / 0.32, obstacles);
+  }
+  if (themeIdx === 2) {
+    // Theme 3（中樞軀幹／心臟領域）：青白水晶柱、呼吸脈動粉紫神經節點與光管、懸浮數據方尖碑
+    if (rng < 0.36) return createBodyCrystalPillar(wx, surfY, wz, rng, obstacles);
+    if (rng < 0.70) return createBodyNeuralNode(wx, surfY, wz, rng, obstacles, chunkAnimated);
+    return createBodyDataObelisk(wx, surfY, wz, rng, obstacles, chunkAnimated);
+  }
+  // Theme 4（魔性菩薩・金色蓮花天國）：雕花金黃石柱、金色佛光燈座、盛開粉紅蓮花台座
+  if (rng < 0.38) return createBodhisattvaGoldenPillar(wx, surfY, wz, rng, obstacles);
+  if (rng < 0.70) return createBodhisattvaBuddhaLantern(wx, surfY, wz, rng, obstacles, chunkAnimated);
+  return createBodhisattvaLotusPedestal(wx, surfY, wz, rng, obstacles);
+}
+
+// 平台外圍淵谷遠景建築（同樣依 4 大主題專屬建構，絕不出現舊版綠球樹）
+function createThemedValleyProp(themeIdx, wx, baseY, wz, decoRoll, chunkCrystals) {
+  const g = new THREE.Group();
+  g.position.set(wx, baseY, wz);
+
+  if (themeIdx === 0) {
+    // 廢棄之踵淵谷：巨型堆疊發光數據立方體廢棄塔
+    const h1 = 3.2 + (decoRoll * 4.5);
+    addCubeWithNeonEdge(g, 3.6, h1, 3.6, 0, h1 * 0.5 - 2.0, 0, themePropMats.dataCubeLow);
+    addCubeWithNeonEdge(g, 2.4, 2.2, 2.4, 0.5, h1 - 0.9, -0.4, themePropMats.dataCubeMid);
+    if (decoRoll > 0.72) {
+      addCubeWithNeonEdge(g, 1.5, 1.5, 1.5, -0.4, h1 + 0.9, 0.3, themePropMats.dataCubeTop);
+    }
+  } else if (themeIdx === 1) {
+    // 和風電腦都市淵谷：大型霓虹閣樓與櫻花剪影
+    if (decoRoll > 0.68) {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(4.0, 4.6, 4.0), themePropMats.toriiBlack);
+      body.position.y = 1.6;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.22, 4.2), themePropMats.neonCyan);
+      trim.position.y = 3.9;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.7, 4), themePropMats.toriiRed);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.y = 4.9;
+      g.add(body, trim, roof);
+    } else {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.65, 4.4, 8), themePropMats.sakuraBark);
+      trunk.position.y = 1.2;
+      const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(2.4, 1), themePropMats.sakuraBlossomOuter);
+      crown.scale.set(1.25, 0.78, 1.25);
+      crown.position.y = 4.2;
+      g.add(trunk, crown);
+    }
+  } else if (themeIdx === 2) {
+    // 中樞軀幹淵谷：巨型透明水晶尖塔與浮空數據晶體
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(1.45, 8.2, 6), themePropMats.bodyCrystal);
+    spire.position.y = 2.6;
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 7.0, 6), themePropMats.bodyCoreWhite);
+    core.position.y = 2.2;
+    g.add(spire, core);
+    if (decoRoll > 0.74) {
+      const cry = new THREE.Mesh(crystalGeo, themePropMats.neuralConduit);
+      cry.position.set(0, 7.4, 0);
+      chunkCrystals.push(cry);
+      floatingCrystals.push(cry);
+      g.add(cry);
+    }
+  } else {
+    // 魔性菩薩淵谷：宏偉金色神殿柱與懸浮光環
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 1.08, 8.6, 12), themePropMats.goldStone);
+    col.position.y = 2.2;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 0.95, 0.85, 12), themePropMats.goldTrim);
+    cap.position.y = 6.7;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.9, 0.08, 8, 24), themePropMats.buddhaHalo);
+    ring.position.y = 7.8;
+    g.add(col, cap, ring);
+  }
+  return g;
 }
 
 function createHealingFountainMesh(wx, surfY, wz) {
@@ -2357,33 +4151,328 @@ function createHealingFountainMesh(wx, surfY, wz) {
   };
 }
 
-export function spawnSakuraShardAt(wx, wy, wz, id) {
-  const sGroup = new THREE.Group();
-  sGroup.position.set(wx, wy + 1.05, wz);
+// =========================================================================
+// [7.5] 櫻花碎片（Sakura Shard）共用幾何與材質：雙層立體五瓣櫻花 + 柔和法陣 + 細光柱
+// =========================================================================
+function createSingleSakuraPetalGeometry(scale = 1.0, depth = 0.032) {
+  const s = new THREE.Shape();
+  // 經典櫻花缺口心形五瓣花瓣輪廓（低多邊形折面感）
+  s.moveTo(0, 0.03 * scale);
+  s.quadraticCurveTo(0.19 * scale, 0.16 * scale, 0.16 * scale, 0.42 * scale);
+  s.lineTo(0.06 * scale, 0.56 * scale);
+  s.lineTo(0, 0.46 * scale); // 花瓣頂端招牌 V 字小缺口
+  s.lineTo(-0.06 * scale, 0.56 * scale);
+  s.lineTo(-0.16 * scale, 0.42 * scale);
+  s.quadraticCurveTo(-0.19 * scale, 0.16 * scale, 0, 0.03 * scale);
 
-  const petalGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), sharedMaterials.sakuraShard);
-  petalGem.scale.set(1.15, 1.35, 0.55);
-  attachWorldOutline(petalGem, 0.02, 0x4a0428);
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth,
+    bevelEnabled: false,
+    curveSegments: 4
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  return geo;
+}
 
-  const halo = new THREE.Mesh(
-    new THREE.RingGeometry(0.62, 0.76, 6),
-    new THREE.MeshBasicMaterial({
-      color: 0xffb3d9,
-      side: THREE.DoubleSide,
+function createFivePetalBlossomGeometry(scale = 1.0, cupAngle = 0.24, depth = 0.032) {
+  const basePetal = createSingleSakuraPetalGeometry(scale, depth);
+  const srcPos = basePetal.attributes.position;
+  const srcNorm = basePetal.attributes.normal;
+  const perCount = srcPos.count;
+  const totalCount = perCount * 5;
+  const positions = new Float32Array(totalCount * 3);
+  const normals = new Float32Array(totalCount * 3);
+
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const mat = new THREE.Matrix4();
+  const rotCup = new THREE.Matrix4().makeRotationX(cupAngle);
+  const rotZ = new THREE.Matrix4();
+  const normMat = new THREE.Matrix3();
+
+  for (let p = 0; p < 5; p++) {
+    rotZ.makeRotationZ((p * Math.PI * 2) / 5);
+    mat.copy(rotZ).multiply(rotCup);
+    normMat.getNormalMatrix(mat);
+    const offset = p * perCount * 3;
+    for (let i = 0; i < perCount; i++) {
+      v.fromBufferAttribute(srcPos, i).applyMatrix4(mat);
+      n.fromBufferAttribute(srcNorm, i).applyMatrix3(normMat).normalize();
+      positions[offset + i * 3] = v.x;
+      positions[offset + i * 3 + 1] = v.y;
+      positions[offset + i * 3 + 2] = v.z;
+      normals[offset + i * 3] = n.x;
+      normals[offset + i * 3 + 1] = n.y;
+      normals[offset + i * 3 + 2] = n.z;
+    }
+  }
+  basePetal.dispose();
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  return merged;
+}
+
+function createSakuraShardGroundTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.clearRect(0, 0, size, size);
+  ctx.translate(cx, cy);
+
+  // 清爽友方感：柔粉白 ＋ 淺青外光暈（與敵方深紫紅緩速陣明確區分）
+  const bg = ctx.createRadialGradient(0, 0, 8, 0, 0, 122);
+  bg.addColorStop(0.0, 'rgba(255, 209, 227, 0.36)');
+  bg.addColorStop(0.58, 'rgba(255, 194, 217, 0.16)');
+  bg.addColorStop(0.86, 'rgba(128, 244, 255, 0.26)');
+  bg.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(0, 0, 124, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 外圈淺青粉白雙環
+  ctx.strokeStyle = 'rgba(186, 246, 255, 0.88)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, 114, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 209, 227, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 96, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 延伸 Sakura Hand 的五瓣幾何櫻花紋樣（柔和粉白色系）
+  for (let i = 0; i < 5; i++) {
+    ctx.save();
+    ctx.rotate((i * Math.PI * 2) / 5);
+    ctx.strokeStyle = '#FFD1E3';
+    ctx.fillStyle = 'rgba(255, 194, 217, 0.24)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -16);
+    ctx.lineTo(22, -58);
+    ctx.lineTo(0, -92);
+    ctx.lineTo(-22, -58);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = '#BAE6FD';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -96);
+    ctx.lineTo(0, -114);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 26, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createShardBeamGradientTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 16;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 128, 0, 0);
+  grad.addColorStop(0.0, 'rgba(255, 209, 227, 0.65)');
+  grad.addColorStop(0.22, 'rgba(255, 194, 217, 0.42)');
+  grad.addColorStop(0.65, 'rgba(255, 133, 192, 0.14)');
+  grad.addColorStop(1.0, 'rgba(255, 133, 192, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 16, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const SAKURA_SHARD_ASSETS = (() => {
+  const groundDiscGeo = new THREE.PlaneGeometry(2.35, 2.35);
+  groundDiscGeo.rotateX(-Math.PI / 2);
+
+  const groundRimGeo = new THREE.RingGeometry(1.06, 1.18, 24);
+  groundRimGeo.rotateX(-Math.PI / 2);
+
+  const beamGeo = new THREE.CylinderGeometry(0.13, 0.34, 7.6, 10, 1, true);
+  beamGeo.translate(0, 3.8, 0);
+
+  return {
+    // 雙層五瓣立體櫻花（合併後每層僅 1 Draw Call）
+    outerBlossomGeo: createFivePetalBlossomGeometry(1.12, 0.22, 0.032),
+    innerBlossomGeo: createFivePetalBlossomGeometry(0.76, 0.44, 0.036),
+    singlePetalGeo: createSingleSakuraPetalGeometry(0.42, 0.016),
+    pistilGeo: new THREE.OctahedronGeometry(0.115, 0),
+    accentRingGeo: new THREE.TorusGeometry(0.68, 0.018, 5, 20),
+    groundDiscGeo,
+    groundRimGeo,
+    beamGeo,
+    // 全域共用材質
+    outerPetalMat: new THREE.MeshStandardMaterial({
+      color: 0xffc2d9,
+      emissive: 0xff85c0,
+      emissiveIntensity: 0.72,
+      roughness: 0.25,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending
+      opacity: 0.80,
+      side: THREE.DoubleSide
+    }),
+    innerPetalMat: new THREE.MeshStandardMaterial({
+      color: 0xff5c93,
+      emissive: 0xd6457a,
+      emissiveIntensity: 0.95,
+      roughness: 0.22,
+      metalness: 0.18,
+      side: THREE.DoubleSide
+    }),
+    pistilMat: new THREE.MeshBasicMaterial({ color: 0xffd1e3 }),
+    accentRingMat: new THREE.MeshBasicMaterial({
+      color: 0xffd1e3,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    groundDiscMat: new THREE.MeshBasicMaterial({
+      map: createSakuraShardGroundTexture(),
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.76,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    groundRimMat: new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }),
+    beamMat: new THREE.MeshBasicMaterial({
+      map: createShardBeamGradientTexture(),
+      color: 0xffc2d9,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
     })
-  );
+  };
+})();
 
-  sGroup.add(petalGem, halo);
+// 櫻花碎片拾取專用：粉白花瓣擴散粒子物件池（上限 24 片，共用單片花瓣幾何）
+const PETAL_BURST_POOL_SIZE = 24;
+const petalBurstPool = [];
+for (let i = 0; i < PETAL_BURST_POOL_SIZE; i++) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: i % 2 === 0 ? 0xffd1e3 : 0xffc2d9,
+    transparent: true,
+    opacity: 0.95,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const mesh = new THREE.Mesh(SAKURA_SHARD_ASSETS.singlePetalGeo, mat);
+  mesh.visible = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  scene.add(mesh);
+  petalBurstPool.push({
+    active: false,
+    mesh,
+    mat,
+    vel: new THREE.Vector3(),
+    rotVel: new THREE.Vector3(),
+    life: 0,
+    maxLife: 0.85
+  });
+}
+
+export function spawnSakuraPetalBurst(pos, count = 14) {
+  let spawned = 0;
+  for (let i = 0; i < PETAL_BURST_POOL_SIZE && spawned < count; i++) {
+    const slot = petalBurstPool[i];
+    if (slot.active) continue;
+    spawned++;
+    slot.active = true;
+    const ang = (spawned / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+    const spd = 2.6 + Math.random() * 3.4;
+    slot.mesh.position.set(pos.x, pos.y + 1.05 + (Math.random() - 0.5) * 0.35, pos.z);
+    slot.mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+    const sc = 0.78 + Math.random() * 0.52;
+    slot.mesh.scale.setScalar(sc);
+    slot.mat.color.setHex(spawned % 3 === 0 ? 0xff5c93 : (spawned % 2 === 0 ? 0xffd1e3 : 0xffc2d9));
+    slot.mat.opacity = 0.95;
+    slot.mesh.visible = true;
+    slot.vel.set(Math.cos(ang) * spd, 2.4 + Math.random() * 2.8, Math.sin(ang) * spd);
+    slot.rotVel.set((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9);
+    slot.life = 0.72 + Math.random() * 0.32;
+    slot.maxLife = slot.life;
+  }
+}
+
+export function spawnSakuraShardAt(wx, wy, wz, id) {
+  const A = SAKURA_SHARD_ASSETS;
+  const sGroup = new THREE.Group();
+  sGroup.position.set(wx, wy, wz);
+
+  // 1. 離地 1.12m 懸浮的雙層立體發光五瓣櫻花（傾斜展示優美剪影）
+  const blossomPivot = new THREE.Group();
+  blossomPivot.position.set(0, 1.12, 0);
+
+  const outerBlossom = new THREE.Mesh(A.outerBlossomGeo, A.outerPetalMat);
+  const innerBlossom = new THREE.Mesh(A.innerBlossomGeo, A.innerPetalMat);
+  innerBlossom.rotation.z = Math.PI / 5; // 錯開 36° 呈現雙層櫻花層次
+  innerBlossom.position.z = 0.04;
+
+  const pistil = new THREE.Mesh(A.pistilGeo, A.pistilMat);
+  pistil.position.z = 0.07;
+
+  const accentRing = new THREE.Mesh(A.accentRingGeo, A.accentRingMat);
+  blossomPivot.add(outerBlossom, innerBlossom, pistil, accentRing);
+
+  // 2. 碎片正下方地面柔和發光櫻花圓環（清爽粉白／淺青色調）
+  const groundRing = new THREE.Mesh(A.groundDiscGeo, A.groundDiscMat);
+  groundRing.position.y = 0.06;
+  const groundRim = new THREE.Mesh(A.groundRimGeo, A.groundRimMat);
+  groundRim.position.y = 0.08;
+
+  // 3. 細緻半透明向上漸淡的櫻花粉色垂直光柱（遠距一眼辨識）
+  const lightBeam = new THREE.Mesh(A.beamGeo, A.beamMat);
+  lightBeam.position.y = 0.05;
+
+  sGroup.add(blossomPivot, groundRing, groundRim, lightBeam);
+  sGroup.traverse(obj => {
+    obj.castShadow = false;
+    obj.receiveShadow = false;
+  });
   scene.add(sGroup);
 
   const shard = {
     id,
     group: sGroup,
-    petalGem,
-    halo,
+    petalGem: blossomPivot,
+    innerBlossom,
+    halo: groundRing,
+    groundRim,
+    lightBeam,
     pos: new THREE.Vector3(wx, wy, wz),
     lifeTimer: 0,
     collected: false
@@ -2410,10 +4499,14 @@ function buildChunk(cx, cz, onChunkSpawnEnemies) {
 
   const group = new THREE.Group();
   const obstacles = [];
+  const climbables = [];
   const chunkCrystals = [];
   const chunkFountains = [];
+  const chunkAnimated = [];
+  const chunkCoverWalls = [];
   const baseGx = cx * 3 - 1;
   const baseGz = cz * 3 - 1;
+  const themeIdx = currentThemeIndex;
 
   for (let ix = 0; ix < 3; ix++) {
     for (let iz = 0; iz < 3; iz++) {
@@ -2431,10 +4524,16 @@ function buildChunk(cx, cz, onChunkSpawnEnemies) {
           ramp.receiveShadow = true;
           group.add(ramp);
         } else {
+          // 僅在可通行地板格鋪設上層格線磚與正下方不透明厚底板，空洞格保持透明深淵絕不遮蓋
           const tile = new THREE.Mesh(cellGeo, sharedMaterials.walkway);
           tile.position.set(wx, info.floorY - 0.12, wz);
           tile.receiveShadow = true;
           group.add(tile);
+
+          const baseTile = new THREE.Mesh(cellBaseGeo, underFloorMat);
+          baseTile.position.set(wx, info.floorY - 0.42, wz);
+          baseTile.receiveShadow = true;
+          group.add(baseTile);
         }
 
         const isSpawnSafe = Math.abs(gx) <= 1 && Math.abs(gz) <= 1;
@@ -2449,117 +4548,72 @@ function buildChunk(cx, cz, onChunkSpawnEnemies) {
           chunkFountains.push(fObj);
           obstacles.push({ type: 'circle', x: wx, z: wz, r: 1.35 });
         } else if (!isSpawnSafe && !isRamp && !isProtected) {
-          if (rng > 0.80) {
-            const sizeRoll = hash2D(gx * 3.7, gz * 9.3);
-            let sx = 1.0, sz = 1.0, obsR = 1.15;
-            if (sizeRoll > 0.82) {
-              sx = 2.25; sz = 2.25; obsR = 2.35;
-            } else if (sizeRoll > 0.52) {
-              const horiz = hash2D(gx, gz) > 0.5;
-              sx = horiz ? 2.1 : 1.05;
-              sz = horiz ? 1.05 : 2.1;
-              obsR = 1.6;
-            } else {
-              const s1 = 0.85 + hash2D(gx, gz) * 0.35;
-              sx = s1; sz = s1; obsR = 1.15 * s1;
+          if (rng > 0.62) {
+            const propRng = hash2D(gx * 2.3 + themeIdx * 7.1, gz * 4.1 + themeIdx * 3.3);
+            const prevObsLen = obstacles.length;
+            group.add(createThemedPlatformProp(themeIdx, wx, surfY, wz, propRng, obstacles, climbables, chunkAnimated));
+            // 將此區塊新增的實體障礙柱／大型掩體同步登錄至快取掩體陣列 coverWalls
+            for (let oi = prevObsLen; oi < obstacles.length; oi++) {
+              const ob = obstacles[oi];
+              const hx = ob.type === 'box' ? ob.hw : ob.r;
+              const hz = ob.type === 'box' ? ob.hd : ob.r;
+              const cwObj = {
+                minX: ob.x - hx, maxX: ob.x + hx,
+                minY: surfY, maxY: surfY + 2.85,
+                minZ: ob.z - hz, maxZ: ob.z + hz,
+                isBarrier: false,
+                wallMesh: null,
+                flashTimer: 0
+              };
+              coverWalls.push(cwObj);
+              chunkCoverWalls.push(cwObj);
             }
-
-            const rockGeo = sizeRoll > 0.5 ? rockGeoFaceted2 : rockGeoFaceted1;
-            const rock = new THREE.Mesh(rockGeo, sharedMaterials.cragRock);
-            rock.scale.set(sx, 0.82 + hash2D(gz, gx) * 0.35, sz);
-            rock.position.set(wx, surfY + 0.52 * rock.scale.y, wz);
-            rock.rotation.y = rng * Math.PI * 2;
-            rock.castShadow = true;
-            rock.receiveShadow = true;
-            attachWorldOutline(rock, 0.025, 0x0b1224);
-            group.add(rock);
-            obstacles.push({ type: 'circle', x: wx, z: wz, r: obsR });
-          } else if (rng > 0.64) {
-            const rotY = rng > 0.72 ? 0 : Math.PI / 2;
-            const wallW = 4.2, wallH = 1.9, wallD = 0.18;
-            const wallGeo = new THREE.BoxGeometry(wallW, wallH, wallD);
-            const wallMesh = new THREE.Mesh(wallGeo, sharedMaterials.barrierFill);
+          } else if (rng > 0.50) {
+            const rotY = rng > 0.56 ? 0 : Math.PI / 2;
+            const wallW = 4.0, wallH = 1.85, wallD = 0.18;
+            const wallMesh = new THREE.Mesh(sharedBarrierWallGeo, sharedMaterials.barrierFill);
             wallMesh.position.set(wx, surfY + wallH / 2, wz);
             wallMesh.rotation.y = rotY;
-            const edges = new THREE.LineSegments(new THREE.EdgesGeometry(wallGeo), sharedMaterials.barrierEdge);
+            const edges = new THREE.LineSegments(sharedBarrierWallEdgesGeo, sharedMaterials.barrierEdge);
             wallMesh.add(edges);
             group.add(wallMesh);
+            const hw = rotY === 0 ? wallW / 2 : wallD / 2;
+            const hd = rotY === 0 ? wallD / 2 : wallW / 2;
             obstacles.push({
               type: 'box',
               x: wx, z: wz,
-              hw: rotY === 0 ? wallW / 2 : wallD / 2,
-              hd: rotY === 0 ? wallD / 2 : wallW / 2
+              hw,
+              hd
             });
-          } else if (rng > 0.48) {
-            group.add(createPlatformScenicProp(wx, surfY, wz, hash2D(gx * 2.3, gz * 4.1), obstacles));
+            // 半透明電子矮牆登錄至 coverWalls（附帶 wallMesh 供飛彈命中時局部瞬閃 0.15s）
+            const cwObj = {
+              minX: wx - hw, maxX: wx + hw,
+              minY: surfY, maxY: surfY + wallH + 0.12,
+              minZ: wz - hd, maxZ: wz + hd,
+              isBarrier: true,
+              wallMesh,
+              flashTimer: 0
+            };
+            coverWalls.push(cwObj);
+            chunkCoverWalls.push(cwObj);
           }
         }
+      } else if (info.isInteriorVoid) {
+        // 房間內部空洞坑洞：保持透明深淵視野並加上全息電子警戒框線與深淵數據波紋
+        group.add(createVoidHazardCell(wx, info.floorY, wz));
       } else {
-        // 淵谷裝飾：獨立的羅馬石柱、日式閣樓、褐色樹幹綠葉樹木，各自獨立不重疊
+        // 平台外圍淵谷裝飾（依 4 大 SE.RA.PH 主題專屬生成）
         const decoRoll = hash2D(gx + 19, gz + 23);
-        const baseY = currentStageFloorY - 2.4 + (hash2D(gx, gz) - 0.5) * 2.2;
-
-        if (decoRoll > 0.78) {
-          const colonnade = new THREE.Group();
-          colonnade.position.set(wx, baseY, wz);
-          colonnade.rotation.y = Math.floor(hash2D(gz, gx) * 4) * (Math.PI / 2);
-
-          const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.7, 2.2), sharedMaterials.marbleStone);
-          plinth.position.y = -3.6;
-          attachWorldOutline(plinth, 0.025, 0x0b1224);
-          colonnade.add(plinth);
-
-          [-2.1, -0.7, 0.7, 2.1].forEach(px => {
-            const p = new THREE.Mesh(pillarGeo, sharedMaterials.marbleStone);
-            p.position.set(px, 0, 0);
-            attachWorldOutline(p, 0.025, 0x0b1224);
-            colonnade.add(p);
-          });
-
-          const topBeam = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.75, 2.2), sharedMaterials.marbleStone);
-          topBeam.position.y = 3.75;
-          attachWorldOutline(topBeam, 0.025, 0x0b1224);
-          colonnade.add(topBeam);
-          group.add(colonnade);
-
-          if (hash2D(gx + 7, gz + 11) > 0.55) {
-            const cry = new THREE.Mesh(crystalGeo, sharedMaterials.pinkCrystal);
-            cry.position.set(wx, baseY + 6.5, wz);
-            group.add(cry);
-            chunkCrystals.push(cry);
-            floatingCrystals.push(cry);
-          }
-        } else if (decoRoll > 0.64) {
-          const pagoda = new THREE.Group();
-          pagoda.position.set(wx, baseY - 1.5, wz);
-          const body = new THREE.Mesh(new THREE.BoxGeometry(4.4, 5.2, 4.4), sharedMaterials.pagodaBody);
-          body.position.y = 2.6;
-          attachWorldOutline(body, 0.03, 0x0b1224);
-          const roof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.8, 4), sharedMaterials.pagodaRoof);
-          roof.rotation.y = Math.PI / 4;
-          roof.position.y = 6.0;
-          attachWorldOutline(roof, 0.03, 0x0b1224);
-          pagoda.add(body, roof);
-          group.add(pagoda);
-        } else if (decoRoll > 0.50) {
-          // 淵谷獨立樹木（褐色木紋樹幹 + 綠葉樹冠，不與岩石黏在一起）
-          const valleyTree = new THREE.Group();
-          valleyTree.position.set(wx, baseY - 1.5, wz);
-          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.75, 4.8, 8), sharedMaterials.woodTrunk);
-          trunk.position.y = 2.4;
-          attachWorldOutline(trunk, 0.03, 0x1c0f06);
-          const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(2.6, 1), sharedMaterials.treeLeaf);
-          crown.position.y = 5.6;
-          attachWorldOutline(crown, 0.03, 0x052e16);
-          valleyTree.add(trunk, crown);
-          group.add(valleyTree);
+        const baseY = currentStageFloorY - 2.6 + (hash2D(gx, gz) - 0.5) * 2.2;
+        if (decoRoll > 0.58) {
+          group.add(createThemedValleyProp(themeIdx, wx, baseY, wz, decoRoll, chunkCrystals));
         }
       }
     }
   }
 
   scene.add(group);
-  activeChunks.set(key, { group, obstacles, chunkCrystals, chunkFountains });
+  activeChunks.set(key, { group, obstacles, climbables, chunkCrystals, chunkFountains, chunkAnimated, chunkCoverWalls });
   if (onChunkSpawnEnemies) {
     onChunkSpawnEnemies(baseGx, baseGz);
   }
@@ -2586,9 +4640,16 @@ export function updateWorldChunks(playerX, playerZ, onChunkSpawnEnemies) {
     if (!needed.has(key)) {
       scene.remove(data.group);
       data.chunkCrystals.forEach(c => {
+        scene.remove(c);
         const idx = floatingCrystals.indexOf(c);
         if (idx !== -1) floatingCrystals.splice(idx, 1);
       });
+      if (data.chunkAnimated) {
+        data.chunkAnimated.forEach(a => {
+          const idx = animatedSceneProps.indexOf(a);
+          if (idx !== -1) animatedSceneProps.splice(idx, 1);
+        });
+      }
       if (data.chunkFountains) {
         data.chunkFountains.forEach(f => {
           scene.remove(f.group);
@@ -2596,8 +4657,28 @@ export function updateWorldChunks(playerX, playerZ, onChunkSpawnEnemies) {
           if (idx !== -1) healingFountains.splice(idx, 1);
         });
       }
+      if (data.chunkCoverWalls) {
+        for (let ci = 0; ci < data.chunkCoverWalls.length; ci++) {
+          const cw = data.chunkCoverWalls[ci];
+          const idx = coverWalls.indexOf(cw);
+          if (idx !== -1) coverWalls.splice(idx, 1);
+          const fIdx = flashingCoverWalls.indexOf(cw);
+          if (fIdx !== -1) flashingCoverWalls.splice(fIdx, 1);
+        }
+      }
       activeChunks.delete(key);
     }
+  }
+
+  if (palmArenaState.active) {
+    skyDomeMesh.position.set(palmArenaState.centerX, palmArenaState.floorY + 18, palmArenaState.centerZ);
+    lotusPerimeterGroup.position.set(
+      palmArenaState.centerX,
+      palmArenaState.floorY + (palmArenaState.cloudSeaOffsetY || -8.8) + 0.35,
+      palmArenaState.centerZ
+    );
+    sakuraPetalField.position.set(palmArenaState.centerX, palmArenaState.floorY, palmArenaState.centerZ);
+    return;
   }
 
   skyDomeMesh.position.set(playerX, currentStageFloorY + SKY_DOME_Y_OFFSET, playerZ);
@@ -2787,106 +4868,1913 @@ export class DualBladeTrail {
 }
 
 // =========================================================================
-// [7] 寶具專屬：多層不透明水龍捲控制器（npTornado）
+// [7] 寶具專屬：兩階段半透明水龍捲控制器（npTornado）＋ 水面波紋與一文字斬擊物件池
 // =========================================================================
 export const npTornado = (() => {
   const group = new THREE.Group();
   group.visible = false;
   scene.add(group);
 
+  // 垂直水柱群組（前期可獨立隱藏，只露水面波紋讓梅爾特展示迴旋踢；爆發期再由下往上螺旋升起）
+  const columnGroup = new THREE.Group();
+  columnGroup.visible = false;
+  group.add(columnGroup);
+
   const innerMat = new THREE.MeshBasicMaterial({
-    color: 0x0ea5e9,
+    color: 0x38bdf8,
     map: VFXTextures.waterTornado,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.94,
-    depthWrite: true
+    opacity: 0.44,
+    depthWrite: false
   });
-  const innerWall = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 1.6, 9.2, 32, 1, true), innerMat);
+  const innerWall = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 1.55, 9.2, 28, 1, true), innerMat);
   innerWall.position.y = 4.6;
 
   const outerMat = new THREE.MeshBasicMaterial({
-    color: 0xbaf2ff,
+    color: 0xbae6fd,
     map: VFXTextures.waterTornado,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.56,
     blending: THREE.AdditiveBlending,
     depthWrite: false
   });
-  const outerWall = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 2.2, 9.8, 32, 1, true), outerMat);
+  const outerWall = new THREE.Mesh(new THREE.CylinderGeometry(3.85, 2.15, 9.8, 28, 1, true), outerMat);
   outerWall.position.y = 4.9;
 
+  const ribbonMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f7ff,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
   const ribbons = [];
   for (let r = 0; r < 3; r++) {
     const pts = [];
-    for (let s = 0; s <= 28; s++) {
-      const t = s / 28;
-      const rad = 1.9 + t * 1.9;
+    for (let s = 0; s <= 24; s++) {
+      const t = s / 24;
+      const rad = 1.85 + t * 1.95;
       const ang = (r * Math.PI * 2 / 3) + t * Math.PI * 4.5;
       pts.push(new THREE.Vector3(Math.cos(ang) * rad, t * 9.5, Math.sin(ang) * rad));
     }
     const rMesh = new THREE.Mesh(
-      createTaperedRibbonGeometry(pts, 0.35, 0.08, 28, 6, 1.5, 0.25),
-      new THREE.MeshBasicMaterial({ color: 0xe0f7ff, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending })
+      createTaperedRibbonGeometry(pts, 0.34, 0.07, 24, 5, 1.5, 0.25),
+      ribbonMat
     );
-    group.add(rMesh);
+    columnGroup.add(rMesh);
     ribbons.push(rMesh);
   }
+  columnGroup.add(innerWall, outerWall);
 
-  const foamBase = new THREE.Mesh(
-    new THREE.RingGeometry(0.5, 5.6, 40),
-    new THREE.MeshBasicMaterial({
-      color: 0x7cebff,
-      map: VFXTextures.rippleRing,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    })
-  );
+  // 地面雙層發光青藍水波環（漩渦初期與全程皆清晰可見）
+  const foamBaseMat = new THREE.MeshBasicMaterial({
+    color: 0x7cebff,
+    map: VFXTextures.rippleRing,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const foamBase = new THREE.Mesh(new THREE.RingGeometry(0.45, 5.4, 36), foamBaseMat);
   foamBase.rotation.x = -Math.PI / 2;
-  foamBase.position.y = 0.12;
+  foamBase.position.y = 0.11;
 
-  group.add(innerWall, outerWall, foamBase);
+  const foamOuterMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    map: VFXTextures.rippleRing,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const foamOuter = new THREE.Mesh(new THREE.RingGeometry(2.8, 7.6, 36), foamOuterMat);
+  foamOuter.rotation.x = -Math.PI / 2;
+  foamOuter.position.y = 0.08;
+
+  group.add(foamBase, foamOuter);
 
   return {
     group,
-    setVisible(v) { group.visible = v; },
+    setVisible(v) {
+      group.visible = v;
+      if (!v) columnGroup.visible = false;
+    },
     setPosition(pos) {
       const gy = getGroundHeightAt(pos.x, pos.z);
       group.position.set(pos.x, gy, pos.z);
     },
-    update(dt, scaleMult = 1.0) {
+    update(dt, baseScale = 1.0, columnRiseRatio = 1.0) {
       if (!group.visible) return;
-      group.scale.set(scaleMult, Math.min(1.15, scaleMult * 1.05), scaleMult);
-      innerWall.rotation.y += dt * 6.5;
-      outerWall.rotation.y -= dt * 8.5;
-      foamBase.rotation.z += dt * 4.0;
-      ribbons.forEach((rb, i) => { rb.rotation.y += dt * (i % 2 === 0 ? 7.5 : -6.0); });
+      const bs = Math.max(0.05, baseScale);
+      foamBase.scale.set(bs, bs, 1);
+      foamOuter.scale.set(bs * 1.04, bs * 1.04, 1);
+      foamBase.rotation.z += dt * 4.2;
+      foamOuter.rotation.z -= dt * 2.6;
 
-      VFXTextures.waterTornado.offset.x += dt * 1.8;
-      VFXTextures.waterTornado.offset.y -= dt * 2.4;
+      const rise = Math.max(0, Math.min(1, columnRiseRatio));
+      if (rise <= 0.01) {
+        columnGroup.visible = false;
+      } else {
+        columnGroup.visible = true;
+        const radScale = (0.55 + rise * 0.52) * bs;
+        const heightScale = Math.max(0.04, rise * 1.15);
+        columnGroup.scale.set(radScale, heightScale, radScale);
+        innerMat.opacity = 0.44 * rise;
+        outerMat.opacity = 0.56 * rise;
+        ribbonMat.opacity = 0.72 * rise;
+
+        innerWall.rotation.y += dt * 6.8;
+        outerWall.rotation.y -= dt * 9.0;
+        for (let i = 0; i < ribbons.length; i++) {
+          ribbons[i].rotation.y += dt * (i % 2 === 0 ? 7.8 : -6.2);
+        }
+        VFXTextures.waterTornado.offset.x += dt * 2.0;
+        VFXTextures.waterTornado.offset.y -= dt * 2.8;
+      }
     }
   };
 })();
 
+// --- 寶具專屬：同心圓發光青藍地面水波紋物件池（準備與終結蓄力專用，無動態光源） ---
+const NP_WATER_RIPPLE_POOL_SIZE = 6;
+const _npWaterRingGeo = new THREE.RingGeometry(0.68, 1.0, 32);
+const _npWaterMirrorGeo = new THREE.CircleGeometry(1.0, 28);
+const npWaterRipplePool = [];
+for (let i = 0; i < NP_WATER_RIPPLE_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const mirrorMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    map: VFXTextures.glowOrb,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const mirrorDisc = new THREE.Mesh(_npWaterMirrorGeo, mirrorMat);
+  mirrorDisc.rotation.x = -Math.PI / 2;
+  mirrorDisc.position.y = 0.06;
+  grp.add(mirrorDisc);
+
+  const rings = [];
+  for (let r = 0; r < 3; r++) {
+    const rMat = new THREE.MeshBasicMaterial({
+      color: r === 0 ? 0xe0f7ff : (r === 1 ? 0x7df9ff : 0x38bdf8),
+      map: VFXTextures.rippleRing,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const rMesh = new THREE.Mesh(_npWaterRingGeo, rMat);
+    rMesh.rotation.x = -Math.PI / 2;
+    rMesh.position.y = 0.09 + r * 0.015;
+    grp.add(rMesh);
+    rings.push({ mesh: rMesh, mat: rMat, delay: r * 0.16 });
+  }
+  scene.add(grp);
+  npWaterRipplePool.push({
+    active: false,
+    age: 0,
+    dur: 1.0,
+    maxRadius: 5.0,
+    group: grp,
+    mirrorDisc,
+    mirrorMat,
+    rings
+  });
+}
+
+export function spawnNpWaterMirrorRipple(pos, maxRadius = 5.2, dur = 1.05) {
+  let slot = npWaterRipplePool[0];
+  let oldest = -1;
+  for (let i = 0; i < NP_WATER_RIPPLE_POOL_SIZE; i++) {
+    if (!npWaterRipplePool[i].active) { slot = npWaterRipplePool[i]; break; }
+    if (npWaterRipplePool[i].age > oldest) { oldest = npWaterRipplePool[i].age; slot = npWaterRipplePool[i]; }
+  }
+  const gy = getGroundHeightAt(pos.x, pos.z);
+  slot.active = true;
+  slot.age = 0;
+  slot.dur = dur;
+  slot.maxRadius = maxRadius;
+  slot.group.position.set(pos.x, gy, pos.z);
+  slot.group.visible = true;
+  slot.mirrorDisc.scale.set(0.3, 0.3, 1);
+  slot.mirrorMat.opacity = 0.28;
+  for (let r = 0; r < slot.rings.length; r++) {
+    slot.rings[r].mesh.scale.set(0.25, 0.25, 1);
+    slot.rings[r].mat.opacity = 0;
+  }
+}
+
+// --- 寶具終結技專屬：極亮青白色橫向一文字斬擊光閃物件池（零 PointLight） ---
+const _npCrossFlashTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const ctx = c.getContext('2d');
+  const gx = ctx.createLinearGradient(0, 0, 256, 0);
+  gx.addColorStop(0.0, 'rgba(56,189,248,0)');
+  gx.addColorStop(0.18, 'rgba(125,249,255,0.65)');
+  gx.addColorStop(0.5, 'rgba(255,255,255,1)');
+  gx.addColorStop(0.82, 'rgba(125,249,255,0.65)');
+  gx.addColorStop(1.0, 'rgba(56,189,248,0)');
+  ctx.fillStyle = gx;
+  ctx.fillRect(0, 0, 256, 64);
+
+  ctx.globalCompositeOperation = 'destination-in';
+  const gy = ctx.createLinearGradient(0, 0, 0, 64);
+  gy.addColorStop(0.0, 'rgba(0,0,0,0)');
+  gy.addColorStop(0.34, 'rgba(0,0,0,0.65)');
+  gy.addColorStop(0.5, 'rgba(0,0,0,1)');
+  gy.addColorStop(0.66, 'rgba(0,0,0,0.65)');
+  gy.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gy;
+  ctx.fillRect(0, 0, 256, 64);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+})();
+
+const NP_CROSS_FLASH_POOL_SIZE = 3;
+const _npFlashOuterGeo = new THREE.PlaneGeometry(18.5, 0.92);
+const _npFlashCoreGeo = new THREE.PlaneGeometry(16.5, 0.28);
+const _npFlashVertGeo = new THREE.PlaneGeometry(0.44, 6.4);
+const npCrossFlashPool = [];
+for (let i = 0; i < NP_CROSS_FLASH_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: 0x7df9ff,
+    map: _npCrossFlashTex,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    map: _npCrossFlashTex,
+    transparent: true,
+    opacity: 1.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const vertMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f7ff,
+    map: _npCrossFlashTex,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+
+  // 雙十字交錯平面，確保任何俯仰視角下都維持銳利一文字光帶
+  const hBeamA = new THREE.Mesh(_npFlashOuterGeo, outerMat);
+  const hBeamB = new THREE.Mesh(_npFlashOuterGeo, outerMat);
+  hBeamB.rotation.x = Math.PI * 0.5;
+
+  const cBeamA = new THREE.Mesh(_npFlashCoreGeo, coreMat);
+  const cBeamB = new THREE.Mesh(_npFlashCoreGeo, coreMat);
+  cBeamB.rotation.x = Math.PI * 0.5;
+
+  const vBeam = new THREE.Mesh(_npFlashVertGeo, vertMat);
+  vBeam.rotation.z = Math.PI * 0.5; // 使用橫向漸層貼圖轉 90° 成垂直尖銳光柱
+  vBeam.scale.set(0.35, 1.0, 1);
+
+  const starMat = new THREE.SpriteMaterial({
+    map: VFXTextures.crossGlint,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 1.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const starSprite = new THREE.Sprite(starMat);
+  starSprite.scale.set(7.5, 7.5, 1);
+
+  const beamPivot = new THREE.Group();
+  beamPivot.add(hBeamA, hBeamB, cBeamA, cBeamB, vBeam);
+  grp.add(beamPivot, starSprite);
+  scene.add(grp);
+
+  npCrossFlashPool.push({
+    active: false,
+    age: 0,
+    dur: 0.56,
+    group: grp,
+    beamPivot,
+    outerMat,
+    coreMat,
+    vertMat,
+    starSprite,
+    starMat
+  });
+}
+
+export function spawnNpHorizontalCrossFlash(pos, yaw = 0) {
+  let slot = npCrossFlashPool[0];
+  for (let i = 0; i < NP_CROSS_FLASH_POOL_SIZE; i++) {
+    if (!npCrossFlashPool[i].active) { slot = npCrossFlashPool[i]; break; }
+  }
+  slot.active = true;
+  slot.age = 0;
+  slot.dur = 0.56;
+  slot.group.position.copy(pos);
+  // 橫向一文字垂直於角色朝向（從畫面左到右俐落橫劈）
+  slot.group.rotation.set(0, yaw, 0);
+  slot.beamPivot.scale.set(0.22, 1.65, 1.65);
+  slot.outerMat.opacity = 1.0;
+  slot.coreMat.opacity = 1.0;
+  slot.vertMat.opacity = 0.92;
+  slot.starMat.opacity = 1.0;
+  slot.starSprite.scale.set(8.6, 8.6, 1);
+  slot.group.visible = true;
+}
+
+// --- 靈基 1 Q 反擊下劈 & 飛踢落地專用：裂地光紋物件池（共用 Geometry/Texture，零 PointLight） ---
+const _groundCrackTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  const cx = 128, cy = 128;
+  // 中心衝擊輝光
+  const rg = ctx.createRadialGradient(cx, cy, 4, cx, cy, 118);
+  rg.addColorStop(0.0, 'rgba(255,255,255,0.95)');
+  rg.addColorStop(0.22, 'rgba(186,230,253,0.65)');
+  rg.addColorStop(0.55, 'rgba(56,189,248,0.18)');
+  rg.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // 10 條放射狀鋸齒裂紋與分岔
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 10; i++) {
+    const baseAng = (i / 10) * Math.PI * 2 + (i % 2) * 0.14;
+    let x = cx, y = cy;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineWidth = i % 2 === 0 ? 4.2 : 2.6;
+    const segs = 5;
+    for (let s = 1; s <= segs; s++) {
+      const r = (s / segs) * (92 + (i % 3) * 14);
+      const jitter = ((i * 7 + s * 13) % 11 - 5) * 0.045;
+      x = cx + Math.cos(baseAng + jitter) * r;
+      y = cy + Math.sin(baseAng + jitter) * r;
+      ctx.lineTo(x, y);
+      if (s === 3) {
+        const bx = x + Math.cos(baseAng + 0.55) * 26;
+        const by = y + Math.sin(baseAng + 0.55) * 26;
+        ctx.moveTo(x, y);
+        ctx.lineTo(bx, by);
+        ctx.moveTo(x, y);
+      }
+    }
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+})();
+
+const GROUND_CRACK_POOL_SIZE = 4;
+const _groundCrackGeo = new THREE.PlaneGeometry(7.2, 7.2);
+const _groundCrackRingGeo = new THREE.RingGeometry(0.65, 3.6, 28);
+const groundCrackPool = [];
+for (let i = 0; i < GROUND_CRACK_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const crackMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    map: _groundCrackTex,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const crackMesh = new THREE.Mesh(_groundCrackGeo, crackMat);
+  crackMesh.rotation.x = -Math.PI / 2;
+  crackMesh.position.y = 0.08;
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x7c3aed,
+    map: VFXTextures.rippleRing,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const ringMesh = new THREE.Mesh(_groundCrackRingGeo, ringMat);
+  ringMesh.rotation.x = -Math.PI / 2;
+  ringMesh.position.y = 0.11;
+
+  grp.add(crackMesh, ringMesh);
+  scene.add(grp);
+  groundCrackPool.push({
+    active: false,
+    age: 0,
+    dur: 1.15,
+    baseScale: 1.0,
+    group: grp,
+    crackMesh,
+    crackMat,
+    ringMesh,
+    ringMat
+  });
+}
+
+export function spawnGroundCrackVFX(pos, primaryColor = 0x38bdf8, secondaryColor = 0x7c3aed, scale = 1.0) {
+  let slot = groundCrackPool[0];
+  let oldest = -1;
+  for (let i = 0; i < GROUND_CRACK_POOL_SIZE; i++) {
+    if (!groundCrackPool[i].active) { slot = groundCrackPool[i]; break; }
+    if (groundCrackPool[i].age > oldest) { oldest = groundCrackPool[i].age; slot = groundCrackPool[i]; }
+  }
+  const gy = getGroundHeightAt(pos.x, pos.z);
+  slot.active = true;
+  slot.age = 0;
+  slot.dur = 1.15;
+  slot.baseScale = scale;
+  slot.group.position.set(pos.x, gy, pos.z);
+  slot.crackMesh.rotation.z = Math.random() * Math.PI * 2;
+  slot.crackMat.color.setHex(primaryColor);
+  slot.crackMat.opacity = 1.0;
+  slot.ringMat.color.setHex(secondaryColor);
+  slot.ringMat.opacity = 0.92;
+  slot.crackMesh.scale.set(0.35 * scale, 0.35 * scale, 1);
+  slot.ringMesh.scale.set(0.25 * scale, 0.25 * scale, 1);
+  slot.group.visible = true;
+}
+
+// --- 靈基 3 R 四連穿梭踢 & 閃避後空翻專用：銳利斜向刀光殘影物件池（零 PointLight） ---
+const _diagSlashArcTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = 192; c.height = 192;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 192, 192);
+  ctx.save();
+  ctx.translate(96, 96);
+  // 繪製外緣極亮白、內緣柔青的月牙刀氣弧線
+  for (let pass = 0; pass < 3; pass++) {
+    ctx.beginPath();
+    const rOuter = 82 - pass * 5;
+    const rInner = 64 - pass * 7;
+    ctx.arc(0, 0, rOuter, -Math.PI * 0.62, Math.PI * 0.42, false);
+    ctx.arc(-8, 4, rInner, Math.PI * 0.42, -Math.PI * 0.62, true);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(-80, -60, 80, 70);
+    g.addColorStop(0.0, 'rgba(56,189,248,0)');
+    g.addColorStop(0.35, pass === 0 ? 'rgba(255,255,255,0.95)' : 'rgba(186,230,253,0.55)');
+    g.addColorStop(0.75, pass === 0 ? 'rgba(224,242,254,1)' : 'rgba(125,249,255,0.45)');
+    g.addColorStop(1.0, 'rgba(56,189,248,0)');
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+  ctx.restore();
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+})();
+
+const DIAG_SLASH_POOL_SIZE = 10;
+const _diagSlashGeo = new THREE.PlaneGeometry(3.9, 3.9);
+const diagSlashPool = [];
+for (let i = 0; i < DIAG_SLASH_POOL_SIZE; i++) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xe0f7ff,
+    map: _diagSlashArcTex,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(_diagSlashGeo, mat);
+  mesh.visible = false;
+  scene.add(mesh);
+  diagSlashPool.push({
+    active: false,
+    age: 0,
+    dur: 0.34,
+    baseScale: 1.0,
+    spinDir: 1,
+    mesh,
+    mat
+  });
+}
+
+export function spawnDiagonalSlashTrail(pos, yaw = 0, pitch = 0, roll = 0.45, colorHex = 0xe0f7ff, scale = 1.0) {
+  let slot = diagSlashPool[0];
+  let oldest = -1;
+  for (let i = 0; i < DIAG_SLASH_POOL_SIZE; i++) {
+    if (!diagSlashPool[i].active) { slot = diagSlashPool[i]; break; }
+    if (diagSlashPool[i].age > oldest) { oldest = diagSlashPool[i].age; slot = diagSlashPool[i]; }
+  }
+  slot.active = true;
+  slot.age = 0;
+  slot.dur = 0.34;
+  slot.baseScale = scale;
+  slot.spinDir = roll >= 0 ? 1 : -1;
+  slot.mesh.position.copy(pos);
+  slot.mesh.rotation.order = 'YXZ';
+  slot.mesh.rotation.set(Math.PI * 0.5 + pitch, yaw, roll);
+  slot.mat.color.setHex(colorHex);
+  slot.mat.opacity = 0.98;
+  slot.mesh.scale.set(0.75 * scale, 0.75 * scale, 1);
+  slot.mesh.visible = true;
+}
+
 // =========================================================================
-// [8] 多層複合特效生成器
+// [8] 多層複合特效生成器（物件池 + 全域共用 Geometry/Material + 粒子上限控制）
 // =========================================================================
 const activeVFX = [];
 const enemyProjectiles = [];
 const enemyBeams = [];
 const blackHoles = [];
 
-const slashArcGeo = createPolarArcGeometry(0.85, 2.25, -Math.PI * 0.48, Math.PI * 0.96, 28);
+const slashArcGeo = createPolarArcGeometry(0.85, 2.25, -Math.PI * 0.48, Math.PI * 0.96, 20);
 const ripplePlaneGeo = new THREE.PlaneGeometry(2.6, 2.6);
 const sparkNeedleGeo = new THREE.OctahedronGeometry(0.055, 0);
 sparkNeedleGeo.scale(0.65, 3.6, 0.65);
-const orbGeo = new THREE.SphereGeometry(0.26, 14, 14);
-const domeGeo = new THREE.SphereGeometry(1.0, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.5);
+const orbGeo = new THREE.SphereGeometry(0.26, 10, 8);
+const orbShellGeo = new THREE.TorusGeometry(0.38, 0.045, 5, 12);
+const domeGeo = new THREE.SphereGeometry(1.0, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
 const debrisChunkGeo = new THREE.DodecahedronGeometry(0.28, 0);
+
+// 單位長度（len=1）共用櫻砲光束幾何體（縮放 Z 軸即可零配置復用）
+const sakuraBeamOuterGeo = new THREE.CylinderGeometry(0.32, 0.52, 1.0, 10, 1, true);
+sakuraBeamOuterGeo.translate(0, 0.5, 0);
+sakuraBeamOuterGeo.rotateX(Math.PI / 2);
+const sakuraBeamMidGeo = new THREE.CylinderGeometry(0.18, 0.28, 1.0, 8, 1, true);
+sakuraBeamMidGeo.translate(0, 0.5, 0);
+sakuraBeamMidGeo.rotateX(Math.PI / 2);
+const sakuraBeamCoreGeo = new THREE.CylinderGeometry(0.08, 0.13, 1.0, 8);
+sakuraBeamCoreGeo.translate(0, 0.5, 0);
+sakuraBeamCoreGeo.rotateX(Math.PI / 2);
+
+// 模組級暫存向量（零每幀 new Vector3 配置）
+const _vfxTmpDir = new THREE.Vector3();
+const _vfxTmpVec = new THREE.Vector3();
+const _vfxNozzlePos = new THREE.Vector3();
+const _vfxSplitOrigin = new THREE.Vector3();
+const _vfxSubTarget = new THREE.Vector3();
+const _vfxHeadTarget = new THREE.Vector3();
+
+// 1. 火花粒子物件池（上限 140 顆，零配置回收重用）
+const SPARK_POOL_SIZE = 140;
+const sparkPool = [];
+for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x5ce1e6,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const mesh = new THREE.Mesh(sparkNeedleGeo, mat);
+  mesh.visible = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  scene.add(mesh);
+  sparkPool.push({ active: false, mesh, mat, vel: new THREE.Vector3(), life: 0, maxLife: 0.45 });
+}
+
+// 2. 衝擊波物件池（上限 28 圈，共用 ripplePlaneGeo）
+const SHOCK_POOL_SIZE = 28;
+const shockPool = [];
+for (let i = 0; i < SHOCK_POOL_SIZE; i++) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x8b5cf6,
+    map: VFXTextures.rippleRing,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const mesh = new THREE.Mesh(ripplePlaneGeo, mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.visible = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  scene.add(mesh);
+  shockPool.push({ active: false, mesh, mat, maxScale: 1, life: 0, maxLife: 0.48 });
+}
+
+// 3. 高濃度霧氣物件池（上限 22 朵，防止退場／復活爆光大量半透明 Overdraw 拖垮 GPU）
+const MIST_POOL_SIZE = 22;
+const mistPool = [];
+for (let i = 0; i < MIST_POOL_SIZE; i++) {
+  const mat = new THREE.SpriteMaterial({
+    map: VFXTextures.denseMist,
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.NormalBlending,
+    depthWrite: false
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.visible = false;
+  scene.add(sprite);
+  mistPool.push({ active: false, sprite, mat, vel: new THREE.Vector3(), baseOpacity: 0.78, life: 0, maxLife: 1.0 });
+}
+
+// 4. 敵人彈幕光彈物件池（上限 36 顆，徹底消除連射光彈 Geometry/Material 洩漏）
+const ORB_POOL_SIZE = 36;
+const demonOrbPool = [];
+for (let i = 0; i < ORB_POOL_SIZE; i++) {
+  const group = new THREE.Group();
+  group.visible = false;
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xf4a6c5 });
+  const shellMat = new THREE.MeshBasicMaterial({
+    color: 0x9b2c8e,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const coronaMat = new THREE.SpriteMaterial({
+    map: VFXTextures.orbCorona,
+    color: 0x9b2c8e,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const core = new THREE.Mesh(orbGeo, coreMat);
+  const shell = new THREE.Mesh(orbShellGeo, shellMat);
+  const corona = new THREE.Sprite(coronaMat);
+  corona.scale.set(1.55, 1.55, 1);
+  core.castShadow = false; core.receiveShadow = false;
+  shell.castShadow = false; shell.receiveShadow = false;
+  group.add(core, shell, corona);
+  scene.add(group);
+  demonOrbPool.push({
+    active: false,
+    group,
+    coreMat,
+    shell,
+    shellMat,
+    coronaMat,
+    vel: new THREE.Vector3(),
+    damage: 0,
+    isSplitParent: false,
+    splitTimer: 0,
+    trailTimer: 0,
+    life: 0
+  });
+}
+
+// 5. Sakura Bot 重砲雷射光束物件池（上限 4 道，單位長度縮放零配置重用）
+const SAKURA_BEAM_POOL_SIZE = 4;
+const sakuraBeamPool = [];
+for (let i = 0; i < SAKURA_BEAM_POOL_SIZE; i++) {
+  const group = new THREE.Group();
+  group.visible = false;
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: 0x9b2c8e,
+    map: VFXTextures.scrollingPlasma,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const midMat = new THREE.MeshBasicMaterial({
+    color: 0xf4a6c5,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xfff5fa,
+    transparent: true,
+    opacity: 0.98,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  group.add(
+    new THREE.Mesh(sakuraBeamOuterGeo, outerMat),
+    new THREE.Mesh(sakuraBeamMidGeo, midMat),
+    new THREE.Mesh(sakuraBeamCoreGeo, coreMat)
+  );
+  scene.add(group);
+  sakuraBeamPool.push({
+    active: false,
+    group,
+    materials: [outerMat, midMat, coreMat],
+    len: 1.0,
+    life: 0,
+    maxLife: 0.46
+  });
+}
+
+// 碎石塊共用輕量材質（避免每次砸地建 14 個 MeshStandardMaterial）
+const sharedDebrisMat = new THREE.MeshLambertMaterial({
+  color: 0x2a1f36,
+  emissive: 0x6b2158,
+  emissiveIntensity: 0.45
+});
+
+// =========================================================================
+// [8.5] Sakura Hand 專用共用物件池（補血連線、友軍護盾光環、花瓣泥沼緩速結界）
+// =========================================================================
+function createSakuraDebuffZoneTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.clearRect(0, 0, size, size);
+  ctx.translate(cx, cy);
+
+  // 柔和紫紅電子泥沼底
+  const bg = ctx.createRadialGradient(0, 0, 12, 0, 0, 122);
+  bg.addColorStop(0.0, 'rgba(158, 40, 94, 0.42)');
+  bg.addColorStop(0.55, 'rgba(232, 106, 156, 0.24)');
+  bg.addColorStop(0.88, 'rgba(255, 194, 217, 0.42)');
+  bg.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(0, 0, 124, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 外環賽博刻度與雙圈光環
+  ctx.strokeStyle = '#FFD1E3';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 118, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#E86A9C';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 102, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 五瓣幾何折面櫻花紋章
+  for (let i = 0; i < 5; i++) {
+    ctx.save();
+    ctx.rotate((i * Math.PI * 2) / 5);
+    ctx.strokeStyle = '#FFC2D9';
+    ctx.fillStyle = 'rgba(214, 69, 122, 0.28)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -18);
+    ctx.lineTo(24, -64);
+    ctx.lineTo(0, -100);
+    ctx.lineTo(-24, -64);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 刻度光線
+    ctx.strokeStyle = '#FFD1E3';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -102);
+    ctx.lineTo(0, -118);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 中心電子圓環
+  ctx.strokeStyle = '#FFD1E3';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 32, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const sakuraDebuffZoneTex = createSakuraDebuffZoneTexture();
+
+// 6. 櫻脈共振補血連線池（上限 6 條，單位長度縮放零配置）
+const tetherOuterGeo = new THREE.CylinderGeometry(0.11, 0.11, 1.0, 8, 1, true);
+tetherOuterGeo.translate(0, 0.5, 0);
+tetherOuterGeo.rotateX(Math.PI / 2);
+const tetherCoreGeo = new THREE.CylinderGeometry(0.042, 0.042, 1.0, 6);
+tetherCoreGeo.translate(0, 0.5, 0);
+tetherCoreGeo.rotateX(Math.PI / 2);
+
+const SUPPORT_TETHER_POOL_SIZE = 6;
+const supportTetherPool = [];
+for (let i = 0; i < SUPPORT_TETHER_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: 0xe86a9c,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xffd1e3,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  grp.add(new THREE.Mesh(tetherOuterGeo, outerMat), new THREE.Mesh(tetherCoreGeo, coreMat));
+  scene.add(grp);
+  supportTetherPool.push({
+    active: false,
+    group: grp,
+    outerMat,
+    coreMat,
+    startPos: new THREE.Vector3(),
+    endPos: new THREE.Vector3(),
+    targetEnemy: null,
+    life: 0,
+    maxLife: 1.05
+  });
+}
+
+// 7. 友軍護盾／攻防強化粉紅光環池（上限 8 組）
+const allyHaloTorusGeo = new THREE.TorusGeometry(1.18, 0.055, 6, 18);
+allyHaloTorusGeo.rotateX(Math.PI / 2);
+const allyHaloRingGeo = new THREE.RingGeometry(0.92, 1.30, 18);
+allyHaloRingGeo.rotateX(-Math.PI / 2);
+
+const ALLY_HALO_POOL_SIZE = 8;
+const allyBuffHaloPool = [];
+for (let i = 0; i < ALLY_HALO_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const torusMat = new THREE.MeshBasicMaterial({
+    color: 0xffd1e3,
+    transparent: true,
+    opacity: 0.82,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xe86a9c,
+    transparent: true,
+    opacity: 0.45,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const torusMesh = new THREE.Mesh(allyHaloTorusGeo, torusMat);
+  torusMesh.position.y = 1.15;
+  const ringMesh = new THREE.Mesh(allyHaloRingGeo, ringMat);
+  ringMesh.position.y = 0.14;
+  grp.add(torusMesh, ringMesh);
+  scene.add(grp);
+  allyBuffHaloPool.push({
+    active: false,
+    group: grp,
+    torusMesh,
+    ringMesh,
+    torusMat,
+    ringMat,
+    targetEnemy: null,
+    life: 0
+  });
+}
+
+// 8. 花瓣泥沼（櫻花電子緩速結界）物件池（上限 4 座，半徑 3.5，持續 6s）
+const debuffDiscGeo = new THREE.PlaneGeometry(7.0, 7.0);
+debuffDiscGeo.rotateX(-Math.PI / 2);
+const debuffInnerGeo = new THREE.RingGeometry(1.05, 2.25, 10);
+debuffInnerGeo.rotateX(-Math.PI / 2);
+const debuffRimGeo = new THREE.RingGeometry(3.34, 3.54, 28);
+debuffRimGeo.rotateX(-Math.PI / 2);
+
+const DEBUFF_ZONE_POOL_SIZE = 4;
+const debuffZonePool = [];
+let playerInsideDebuffZone = false;
+
+for (let i = 0; i < DEBUFF_ZONE_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const discMat = new THREE.MeshBasicMaterial({
+    map: sakuraDebuffZoneTex,
+    color: 0xffc2d9,
+    transparent: true,
+    opacity: 0.86,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: 0x9e285e,
+    transparent: true,
+    opacity: 0.48,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const rimMat = new THREE.MeshBasicMaterial({
+    color: 0xffd1e3,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const discMesh = new THREE.Mesh(debuffDiscGeo, discMat);
+  const innerMesh = new THREE.Mesh(debuffInnerGeo, innerMat);
+  innerMesh.position.y = 0.02;
+  const rimMesh = new THREE.Mesh(debuffRimGeo, rimMat);
+  rimMesh.position.y = 0.03;
+  grp.add(discMesh, innerMesh, rimMesh);
+  scene.add(grp);
+  debuffZonePool.push({
+    active: false,
+    group: grp,
+    discMesh,
+    innerMesh,
+    rimMesh,
+    discMat,
+    innerMat,
+    rimMat,
+    pos: new THREE.Vector3(),
+    radius: 3.5,
+    dps: 20,
+    tickTimer: 0,
+    life: 0,
+    maxLife: 6.0
+  });
+}
+
+export function isPlayerInDebuffZone() {
+  return playerInsideDebuffZone;
+}
+
+export function spawnSupportTether(startPos, targetEnemyOrPos, duration = 1.05) {
+  let slot = null;
+  for (let i = 0; i < SUPPORT_TETHER_POOL_SIZE; i++) {
+    if (!supportTetherPool[i].active) { slot = supportTetherPool[i]; break; }
+  }
+  if (!slot) slot = supportTetherPool[0];
+
+  slot.active = true;
+  slot.life = duration;
+  slot.maxLife = duration;
+  slot.startPos.copy(startPos);
+  if (targetEnemyOrPos && targetEnemyOrPos.group) {
+    slot.targetEnemy = targetEnemyOrPos;
+    slot.endPos.copy(targetEnemyOrPos.group.position).setY(targetEnemyOrPos.group.position.y + 1.25);
+  } else {
+    slot.targetEnemy = null;
+    slot.endPos.copy(targetEnemyOrPos);
+  }
+  const len = Math.max(0.2, slot.startPos.distanceTo(slot.endPos));
+  slot.group.position.copy(slot.startPos);
+  slot.group.lookAt(slot.endPos);
+  slot.group.scale.set(1, 1, len);
+  slot.outerMat.opacity = 0.85;
+  slot.coreMat.opacity = 0.96;
+  slot.group.visible = true;
+}
+
+export function attachSupportBuffHalo(enemyObj, duration = 10.0) {
+  if (!enemyObj || !enemyObj.group) return;
+  enemyObj.supportBuffTimer = Math.max(enemyObj.supportBuffTimer || 0, duration);
+
+  // 若該單位已掛載光環則直接延長時間
+  for (let i = 0; i < ALLY_HALO_POOL_SIZE; i++) {
+    if (allyBuffHaloPool[i].active && allyBuffHaloPool[i].targetEnemy === enemyObj) {
+      allyBuffHaloPool[i].life = Math.max(allyBuffHaloPool[i].life, duration);
+      return;
+    }
+  }
+  let slot = null;
+  for (let i = 0; i < ALLY_HALO_POOL_SIZE; i++) {
+    if (!allyBuffHaloPool[i].active) { slot = allyBuffHaloPool[i]; break; }
+  }
+  if (!slot) slot = allyBuffHaloPool[0];
+  slot.active = true;
+  slot.targetEnemy = enemyObj;
+  slot.life = duration;
+  slot.group.position.copy(enemyObj.group.position);
+  slot.group.visible = true;
+}
+
+export function spawnSakuraDebuffZone(pos, radius = 3.5, duration = 6.0, dps = 20) {
+  let slot = null;
+  let oldest = debuffZonePool[0];
+  for (let i = 0; i < DEBUFF_ZONE_POOL_SIZE; i++) {
+    if (!debuffZonePool[i].active) { slot = debuffZonePool[i]; break; }
+    if (debuffZonePool[i].life < oldest.life) oldest = debuffZonePool[i];
+  }
+  if (!slot) slot = oldest;
+
+  const gy = getGroundHeightAt(pos.x, pos.z);
+  slot.active = true;
+  slot.pos.set(pos.x, gy, pos.z);
+  slot.radius = radius;
+  slot.dps = dps;
+  slot.tickTimer = 0.35;
+  slot.life = duration;
+  slot.maxLife = duration;
+  const sc = radius / 3.5;
+  slot.group.position.set(pos.x, gy + 0.09, pos.z);
+  slot.group.scale.set(sc, 1, sc);
+  slot.discMat.opacity = 0.86;
+  slot.innerMat.opacity = 0.48;
+  slot.rimMat.opacity = 0.85;
+  slot.group.visible = true;
+
+  spawnShockwave(slot.pos, 0xe86a9c, radius * 2.1, 0.52);
+  _vfxTmpVec.set(pos.x, gy + 0.3, pos.z);
+  spawnSparks(_vfxTmpVec, 10, 0xffd1e3, 6.2, 4.0);
+}
+
+// =========================================================================
+// [8.6] 殺生院祈荒（魔性菩薩）專用特效物件池（推掌扇形波、輔助魔神柱落雷）
+// =========================================================================
+const kiaraFanOuterGeo = createPolarArcGeometry(0.95, 3.65, -Math.PI * 0.38, Math.PI * 0.76, 18);
+const kiaraFanInnerGeo = createPolarArcGeometry(1.15, 2.85, -Math.PI * 0.34, Math.PI * 0.68, 16);
+
+const KIARA_PALM_POOL_SIZE = 4;
+const kiaraPalmWavePool = [];
+for (let i = 0; i < KIARA_PALM_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: 0xff4fa3,
+    map: VFXTextures.slashBrush,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.90,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    map: VFXTextures.slashBrush,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.94,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const outerMesh = new THREE.Mesh(kiaraFanOuterGeo, outerMat);
+  outerMesh.rotation.x = Math.PI / 2;
+  outerMesh.rotation.z = -Math.PI / 2;
+  const innerMesh = new THREE.Mesh(kiaraFanInnerGeo, innerMat);
+  innerMesh.rotation.x = Math.PI / 2;
+  innerMesh.rotation.z = -Math.PI / 2;
+  innerMesh.position.y = 0.08;
+  grp.add(outerMesh, innerMesh);
+  scene.add(grp);
+  kiaraPalmWavePool.push({
+    active: false,
+    group: grp,
+    outerMat,
+    innerMat,
+    vel: new THREE.Vector3(),
+    dir: new THREE.Vector3(),
+    damage: 70,
+    hitRadius: 3.4,
+    hasHit: false,
+    life: 0,
+    maxLife: 0.95
+  });
+}
+
+export function spawnKiaraPalmWave(originPos, yaw, damage = 75, scaleMult = 1.0) {
+  let slot = null;
+  for (let i = 0; i < KIARA_PALM_POOL_SIZE; i++) {
+    if (!kiaraPalmWavePool[i].active) { slot = kiaraPalmWavePool[i]; break; }
+  }
+  if (!slot) slot = kiaraPalmWavePool[0];
+
+  const gy = getGroundHeightAt(originPos.x, originPos.z);
+  slot.active = true;
+  slot.hasHit = false;
+  slot.damage = damage;
+  slot.hitRadius = 3.2 * scaleMult;
+  slot.life = 0.95;
+  slot.maxLife = 0.95;
+  slot.dir.set(Math.sin(yaw), 0, Math.cos(yaw)).normalize();
+  slot.vel.copy(slot.dir).multiplyScalar(17.5);
+  slot.group.position.set(originPos.x + slot.dir.x * 1.1, gy + 1.05, originPos.z + slot.dir.z * 1.1);
+  slot.group.rotation.set(0, yaw, 0);
+  slot.group.scale.setScalar(scaleMult);
+  slot.outerMat.opacity = 0.90;
+  slot.innerMat.opacity = 0.94;
+  slot.group.visible = true;
+
+  spawnSparks(slot.group.position, 10, 0xfde047, 7.2, 3.8);
+}
+
+// 輔助魔神柱紅光落雷預警圈 ＋ 垂直紫金落雷物件池（上限 6 組）
+const kiaraWarnRingGeo = new THREE.RingGeometry(2.38, 2.60, 22);
+kiaraWarnRingGeo.rotateX(-Math.PI / 2);
+const kiaraWarnFillGeo = new THREE.CircleGeometry(2.58, 20);
+kiaraWarnFillGeo.rotateX(-Math.PI / 2);
+const kiaraBoltOuterGeo = new THREE.CylinderGeometry(0.42, 0.72, 16.0, 8, 1, true);
+kiaraBoltOuterGeo.translate(0, 8.0, 0);
+const kiaraBoltCoreGeo = new THREE.CylinderGeometry(0.14, 0.24, 16.0, 6);
+kiaraBoltCoreGeo.translate(0, 8.0, 0);
+
+const KIARA_LIGHTNING_POOL_SIZE = 6;
+const kiaraLightningPool = [];
+for (let i = 0; i < KIARA_LIGHTNING_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xff2a55,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: 0xff1e56,
+    transparent: true,
+    opacity: 0.24,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const boltOuterMat = new THREE.MeshBasicMaterial({
+    color: 0xd946ef,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const boltCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.98,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const warnRing = new THREE.Mesh(kiaraWarnRingGeo, ringMat);
+  const warnFill = new THREE.Mesh(kiaraWarnFillGeo, fillMat);
+  warnFill.position.y = -0.01;
+  const boltGroup = new THREE.Group();
+  boltGroup.visible = false;
+  boltGroup.add(new THREE.Mesh(kiaraBoltOuterGeo, boltOuterMat), new THREE.Mesh(kiaraBoltCoreGeo, boltCoreMat));
+  grp.add(warnRing, warnFill, boltGroup);
+  scene.add(grp);
+  kiaraLightningPool.push({
+    active: false,
+    group: grp,
+    warnRing,
+    warnFill,
+    ringMat,
+    fillMat,
+    boltGroup,
+    boltOuterMat,
+    boltCoreMat,
+    pos: new THREE.Vector3(),
+    radius: 2.6,
+    damage: 58,
+    warnTimer: 0,
+    warnDuration: 1.15,
+    strikeTimer: 0,
+    struck: false
+  });
+}
+
+export function spawnKiaraPillarLightning(targetPos, damage = 58, warnDur = 1.15) {
+  let slot = null;
+  for (let i = 0; i < KIARA_LIGHTNING_POOL_SIZE; i++) {
+    if (!kiaraLightningPool[i].active) { slot = kiaraLightningPool[i]; break; }
+  }
+  if (!slot) slot = kiaraLightningPool[0];
+
+  const gy = getGroundHeightAt(targetPos.x, targetPos.z);
+  slot.active = true;
+  slot.pos.set(targetPos.x, gy, targetPos.z);
+  slot.damage = damage;
+  slot.warnTimer = warnDur;
+  slot.warnDuration = warnDur;
+  slot.strikeTimer = 0.36;
+  slot.struck = false;
+  slot.group.position.set(targetPos.x, gy + 0.12, targetPos.z);
+  slot.warnRing.visible = true;
+  slot.warnFill.visible = true;
+  slot.warnFill.scale.setScalar(0.15);
+  slot.boltGroup.visible = false;
+  slot.group.visible = true;
+}
+
+// =========================================================================
+// [8.7] 殺生院 Phase 2 掌上決戰專屬三招物件池（P2_SIGIL / P2_BEAM / P2_BREATH）
+// =========================================================================
+function createHexagramSigilTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+  ctx.translate(128, 128);
+
+  const bg = ctx.createRadialGradient(0, 0, 10, 0, 0, 122);
+  bg.addColorStop(0.0, 'rgba(217, 70, 239, 0.42)');
+  bg.addColorStop(0.65, 'rgba(158, 23, 85, 0.28)');
+  bg.addColorStop(0.92, 'rgba(255, 79, 163, 0.50)');
+  bg.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.arc(0, 0, 124, 0, Math.PI * 2); ctx.fill();
+
+  ctx.strokeStyle = '#FF66C4';
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(0, 0, 118, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = '#FDE047';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(0, 0, 104, 0, Math.PI * 2); ctx.stroke();
+
+  // 六芒星雙重正三角形
+  for (let k = 0; k < 2; k++) {
+    ctx.strokeStyle = k === 0 ? '#FFD1E3' : '#F472B6';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + (k * Math.PI) / 3 - Math.PI / 2;
+      const px = Math.cos(a) * 102;
+      const py = Math.sin(a) * 102;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#FEF08A';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(0, 0, 48, 0, Math.PI * 2); ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const p2HexSigilTex = createHexagramSigilTexture();
+const p2SigilDiscGeo = new THREE.PlaneGeometry(10.0, 10.0);
+p2SigilDiscGeo.rotateX(-Math.PI / 2);
+const p2SigilFillGeo = new THREE.CircleGeometry(5.0, 28);
+p2SigilFillGeo.rotateX(-Math.PI / 2);
+const p2SigilBlastGeo = new THREE.CylinderGeometry(4.6, 5.1, 14.0, 14, 1, true);
+p2SigilBlastGeo.translate(0, 7.0, 0);
+
+const P2_SIGIL_POOL_SIZE = 3;
+const p2SigilPool = [];
+for (let i = 0; i < P2_SIGIL_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const discMat = new THREE.MeshBasicMaterial({
+    map: p2HexSigilTex,
+    color: 0xff66c4,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: 0xd946ef,
+    transparent: true,
+    opacity: 0.25,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const blastMat = new THREE.MeshBasicMaterial({
+    color: 0xff4fa3,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const disc = new THREE.Mesh(p2SigilDiscGeo, discMat);
+  const fill = new THREE.Mesh(p2SigilFillGeo, fillMat);
+  fill.position.y = -0.02;
+  const blast = new THREE.Mesh(p2SigilBlastGeo, blastMat);
+  blast.visible = false;
+  grp.add(disc, fill, blast);
+  scene.add(grp);
+  p2SigilPool.push({
+    active: false,
+    group: grp,
+    disc,
+    fill,
+    blast,
+    discMat,
+    fillMat,
+    blastMat,
+    pos: new THREE.Vector3(),
+    radius: 5.0,
+    damage: 95,
+    timer: 0,
+    delay: 1.5,
+    blastTimer: 0,
+    detonated: false
+  });
+}
+
+export function spawnKiaraHexSigil(pos, damage = 95, delay = 1.5, radius = 5.0) {
+  let slot = null;
+  for (let i = 0; i < P2_SIGIL_POOL_SIZE; i++) {
+    if (!p2SigilPool[i].active) { slot = p2SigilPool[i]; break; }
+  }
+  if (!slot) slot = p2SigilPool[0];
+  const gy = getGroundHeightAt(pos.x, pos.z);
+  slot.active = true;
+  slot.pos.set(pos.x, gy, pos.z);
+  slot.radius = radius;
+  slot.damage = damage;
+  slot.delay = delay;
+  slot.timer = delay;
+  slot.blastTimer = 0.45;
+  slot.detonated = false;
+  const sc = radius / 5.0;
+  slot.group.position.set(pos.x, gy + 0.12, pos.z);
+  slot.group.scale.set(sc, 1, sc);
+  slot.disc.visible = true;
+  slot.fill.visible = true;
+  slot.fill.scale.setScalar(0.1);
+  slot.blast.visible = false;
+  slot.group.visible = true;
+}
+
+// P2_BEAM：傲慢的吐息（由殺生院嘴部／高空斜向下吹向掌心平台的 3 層淡綠色流動風暴＋高速淡綠光粒）
+function createArrogantStormTexture() {
+  const w = 256, h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+
+  // 淡綠漸層風幕基底（兩端羽化）
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+  baseGrad.addColorStop(0.00, 'rgba(184, 255, 208, 0.00)');
+  baseGrad.addColorStop(0.18, 'rgba(184, 255, 208, 0.42)');
+  baseGrad.addColorStop(0.55, 'rgba(122, 232, 168, 0.56)');
+  baseGrad.addColorStop(0.86, 'rgba(184, 255, 208, 0.38)');
+  baseGrad.addColorStop(1.00, 'rgba(122, 232, 168, 0.00)');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // 流動風紋條帶（由上而下斜向高速吹拂感）
+  for (let i = 0; i < 26; i++) {
+    const x0 = (i / 26) * w;
+    const width = 4 + (i % 4) * 4;
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0.0, 'rgba(232, 255, 240, 0.0)');
+    g.addColorStop(0.3 + (i % 3) * 0.12, i % 2 === 0 ? 'rgba(220, 255, 232, 0.85)' : 'rgba(122, 232, 168, 0.72)');
+    g.addColorStop(1.0, 'rgba(122, 232, 168, 0.0)');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(x0, 0);
+    ctx.bezierCurveTo(
+      x0 + Math.sin(i * 1.7) * 24, h * 0.33,
+      x0 - Math.cos(i * 1.3) * 26, h * 0.66,
+      x0 + ((i % 2 === 0) ? 16 : -16), h
+    );
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const p2StormTexInner = createArrogantStormTexture();
+const p2StormTexMid = p2StormTexInner.clone();
+p2StormTexMid.needsUpdate = true;
+p2StormTexMid.repeat.set(3, 2);
+const p2StormTexOuter = p2StormTexInner.clone();
+p2StormTexOuter.needsUpdate = true;
+p2StormTexOuter.repeat.set(4, 1.5);
+
+const p2BeamWarnGeo = new THREE.PlaneGeometry(5.2, 17.5);
+p2BeamWarnGeo.rotateX(-Math.PI / 2);
+// 3 層由小到大、自殺生院口部高空斜向下吹襲手掌的錐形淡綠風暴（頂端窄=口部、底端寬=掌心衝擊面）
+const p2StormLen = 33.5;
+const p2StormCone1Geo = new THREE.CylinderGeometry(0.95, 2.35, p2StormLen, 14, 1, true);
+const p2StormCone2Geo = new THREE.CylinderGeometry(1.65, 4.10, p2StormLen, 16, 1, true);
+const p2StormCone3Geo = new THREE.CylinderGeometry(2.30, 5.85, p2StormLen, 18, 1, true);
+const p2StormGroundRingGeo = new THREE.RingGeometry(1.4, 5.4, 24);
+p2StormGroundRingGeo.rotateX(-Math.PI / 2);
+
+const p2HiganBeamSlot = (() => {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const warnMat = new THREE.MeshBasicMaterial({
+    color: 0x7ae8a8,
+    transparent: true,
+    opacity: 0.36,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const warnCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xd8ffe6,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const warnStrip = new THREE.Mesh(p2BeamWarnGeo, warnMat);
+  const warnCenter = new THREE.Mesh(p2BeamWarnGeo, warnCoreMat);
+  warnCenter.scale.set(0.32, 1, 1);
+  warnCenter.position.y = 0.02;
+
+  // 3 層淡綠風暴錐體容器（從殺生院口部 y=+16.2, z=-25.5 斜向下吹至掌心 y=0.6, z=+1.5）
+  const stormPivot = new THREE.Group();
+  stormPivot.position.set(0, 8.4, -12.0);
+  // 圓柱預設沿 +Y 軸，繞 X 軸旋轉使頂端 (+Y) 指向後方上方 (-Z,+Y)、底端 (-Y) 指向掌心前方 (+Z,-Y)
+  stormPivot.rotation.x = -Math.atan2(27.0, 15.6);
+  stormPivot.visible = false;
+
+  const layer1Mat = new THREE.MeshBasicMaterial({
+    color: 0xdcffea,
+    map: p2StormTexInner,
+    transparent: true,
+    opacity: 0.90,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const layer2Mat = new THREE.MeshBasicMaterial({
+    color: 0xb8ffd0,
+    map: p2StormTexMid,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const layer3Mat = new THREE.MeshBasicMaterial({
+    color: 0x7ae8a8,
+    map: p2StormTexOuter,
+    transparent: true,
+    opacity: 0.50,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const cone1 = new THREE.Mesh(p2StormCone1Geo, layer1Mat);
+  const cone2 = new THREE.Mesh(p2StormCone2Geo, layer2Mat);
+  const cone3 = new THREE.Mesh(p2StormCone3Geo, layer3Mat);
+  stormPivot.add(cone1, cone2, cone3);
+
+  const groundRingMat = new THREE.MeshBasicMaterial({
+    color: 0xb8ffd0,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const groundRing = new THREE.Mesh(p2StormGroundRingGeo, groundRingMat);
+  groundRing.position.set(0, 0.14, 0.6);
+  groundRing.visible = false;
+
+  grp.add(warnStrip, warnCenter, stormPivot, groundRing);
+  scene.add(grp);
+  return {
+    active: false,
+    group: grp,
+    warnStrip,
+    warnCenter,
+    warnMat,
+    warnCoreMat,
+    stormPivot,
+    cone1,
+    cone2,
+    cone3,
+    layer1Mat,
+    layer2Mat,
+    layer3Mat,
+    groundRing,
+    groundRingMat,
+    laneX: 0,
+    centerZ: 0,
+    floorY: 44.2,
+    halfWidth: 2.65,
+    damage: 110,
+    warnTimer: 0,
+    warnDur: 1.15,
+    fireTimer: 0.85,
+    fireDur: 0.85,
+    fired: false,
+    hasHit: false
+  };
+})();
+
+export function spawnKiaraHiganBeam(laneX, centerZ, floorY, damage = 110, warnDur = 1.15) {
+  const b = p2HiganBeamSlot;
+  b.active = true;
+  b.laneX = laneX;
+  b.centerZ = centerZ;
+  b.floorY = floorY;
+  b.damage = damage;
+  b.warnDur = warnDur;
+  b.warnTimer = warnDur;
+  b.fireDur = 0.85;
+  b.fireTimer = 0.85;
+  b.fired = false;
+  b.hasHit = false;
+  b.group.position.set(laneX, floorY + 0.14, centerZ);
+  b.warnStrip.visible = true;
+  b.warnCenter.visible = true;
+  b.stormPivot.visible = false;
+  b.groundRing.visible = false;
+  b.group.visible = true;
+}
+
+// 五停心觀（SE.RA.PH 難度限定）：青金／淡白蓮花治療光暈爆發特效（零 PointLight）
+export function spawnKiaraGoteishinkanVFX(centerX, centerZ, floorY) {
+  _vfxTmpVec.set(centerX, floorY + 0.25, centerZ - 4.0);
+  spawnShockwave(_vfxTmpVec, 0x99f6e4, 14.5, 0.78);
+  spawnShockwave(_vfxTmpVec, 0xfef08a, 10.5, 0.64);
+  _vfxTmpVec.set(centerX, floorY + 6.0, centerZ - 18.0);
+  spawnCrossGlint(_vfxTmpVec, 0xdcfce7, 14.0, 0.95);
+  spawnSparks(_vfxTmpVec, 22, 0x99f6e4, 11.0, 9.5);
+  spawnSparks(_vfxTmpVec, 16, 0xfef08a, 9.5, 8.0);
+}
+
+// Phase 1 寶具「快楽天・胎蔵曼荼羅」Stage 1 專屬：8 隻無縫連接之細長純白發光手臂預載物件池（共用幾何體與材質、零 PointLight）
+const kiaraNpArmsPool = (() => {
+  const root = new THREE.Group();
+  root.visible = false;
+  const armMat = new THREE.MeshBasicMaterial({
+    color: 0xfef2ff,
+    transparent: true,
+    opacity: 0.82,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  // 手臂柱體（y: 0.00 -> 2.75）、手腕球關節、手掌片（底端 2.70 與手臂頂端重疊 0.05 單位）、五根細長指柱（局部 y: +0.14 與掌頂緊密重疊）
+  const shaftGeo = new THREE.CylinderGeometry(0.060, 0.105, 2.75, 7);
+  shaftGeo.translate(0, 1.375, 0);
+  const wristGeo = new THREE.SphereGeometry(0.072, 6, 5);
+  const palmGeo = new THREE.BoxGeometry(0.24, 0.34, 0.072);
+  const fingerGeo = new THREE.CylinderGeometry(0.015, 0.024, 0.36, 5);
+  fingerGeo.translate(0, 0.18, 0);
+
+  const arms = [];
+  const count = 8;
+  for (let i = 0; i < count; i++) {
+    // 單一整體 slenderHandGroup：動畫僅操作此群組，確保手臂、手腕、手掌與五指永遠緊密相連不斷開
+    const slenderHandGroup = new THREE.Group();
+    const ang = (i / count) * Math.PI * 2 + 0.24;
+    const rad = 1.65 + (i % 2) * 0.56;
+
+    const shaft = new THREE.Mesh(shaftGeo, armMat);
+    const wrist = new THREE.Mesh(wristGeo, armMat);
+    wrist.position.set(0, 2.73, 0);
+    const palm = new THREE.Mesh(palmGeo, armMat);
+    palm.position.set(0, 2.87, 0); // 掌底 2.70 與手臂頂端 2.75 重疊 0.05 單位，零斷層！
+
+    for (let f = 0; f < 5; f++) {
+      const fMesh = new THREE.Mesh(fingerGeo, armMat);
+      const spread = (f - 2) * 0.15;
+      // 注意：fMesh 為 palm 子物件，局部 y = +0.14（與掌頂 +0.17 重疊 0.03 單位），緊密相連
+      fMesh.position.set((f - 2) * 0.048, 0.14, 0);
+      fMesh.rotation.z = -spread;
+      fMesh.rotation.x = 0.20 + (f % 2) * 0.10;
+      const lenScale = (f === 2) ? 1.12 : (f === 0 || f === 4 ? 0.84 : 1.0);
+      fMesh.scale.set(1, lenScale, 1);
+      palm.add(fMesh);
+    }
+
+    slenderHandGroup.add(shaft, wrist, palm);
+    slenderHandGroup.position.set(Math.cos(ang) * rad, -2.6, Math.sin(ang) * rad);
+    slenderHandGroup.rotation.y = -ang + Math.PI / 2;
+    root.add(slenderHandGroup);
+    arms.push({
+      pivot: slenderHandGroup,
+      ang,
+      rad,
+      targetY: -0.10 + (i % 3) * 0.28,
+      leanIn: 0.18 + (i % 2) * 0.10,
+      phase: i * 0.82
+    });
+  }
+  root.traverse(o => { o.castShadow = false; o.receiveShadow = false; });
+  scene.add(root);
+  return {
+    active: false,
+    root,
+    armMat,
+    arms,
+    timer: 0,
+    dur: 3.35
+  };
+})();
+
+export function spawnKiaraNpWhiteArms(originPos) {
+  const p = kiaraNpArmsPool;
+  p.active = true;
+  p.timer = 0;
+  p.root.position.set(originPos.x, getGroundHeightAt(originPos.x, originPos.z), originPos.z);
+  p.armMat.opacity = 0.0;
+  for (let i = 0; i < p.arms.length; i++) {
+    const a = p.arms[i];
+    a.pivot.position.set(Math.cos(a.ang) * a.rad, -2.6, Math.sin(a.ang) * a.rad);
+    a.pivot.rotation.x = 0.05;
+  }
+  p.root.visible = true;
+}
+
+export function stopKiaraNpWhiteArms() {
+  kiaraNpArmsPool.active = false;
+  kiaraNpArmsPool.root.visible = false;
+}
+
+// Phase 1 寶具 Stage 1.5：地面「梭形／眼狀黑洞空間裂縫」與向心引力吸引物件池（零 PointLight）
+function createGroundRiftChasmTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.clearRect(0, 0, size, size);
+
+  // 1. 紫紅危險外環柔光
+  const outerGlow = ctx.createRadialGradient(cx, cy, 80, cx, cy, 246);
+  outerGlow.addColorStop(0.00, 'rgba(20, 2, 24, 0.96)');
+  outerGlow.addColorStop(0.68, 'rgba(88, 12, 68, 0.65)');
+  outerGlow.addColorStop(0.92, 'rgba(255, 42, 133, 0.45)');
+  outerGlow.addColorStop(1.00, 'rgba(192, 38, 211, 0.00)');
+  ctx.fillStyle = outerGlow;
+  ctx.beginPath(); ctx.arc(cx, cy, 246, 0, Math.PI * 2); ctx.fill();
+
+  // 2. 梭形（眼狀）黑色深邃裂谷主體
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(26, cy);
+  ctx.quadraticCurveTo(cx, 54, size - 26, cy);
+  ctx.quadraticCurveTo(cx, size - 54, 26, cy);
+  ctx.closePath();
+  ctx.fillStyle = '#050008';
+  ctx.fill();
+  ctx.clip();
+
+  // 深淵向心渦流紋路
+  ctx.strokeStyle = 'rgba(168, 85, 247, 0.42)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 230, cy + Math.sin(a) * 180);
+    ctx.quadraticCurveTo(cx + Math.cos(a + 0.5) * 90, cy + Math.sin(a + 0.5) * 70, cx, cy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 梭形裂口紫紅亮邊
+  ctx.strokeStyle = '#f472b6';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(26, cy);
+  ctx.quadraticCurveTo(cx, 54, size - 26, cy);
+  ctx.quadraticCurveTo(cx, size - 54, 26, cy);
+  ctx.closePath();
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const kiaraGroundRiftPool = (() => {
+  const grp = new THREE.Group();
+  grp.visible = false;
+
+  const chasmTex = createGroundRiftChasmTexture();
+  const chasmMat = new THREE.MeshBasicMaterial({
+    map: chasmTex,
+    transparent: true,
+    opacity: 0.96,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const chasmMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.4, 10.4), chasmMat);
+  chasmMesh.rotation.x = -Math.PI / 2;
+  chasmMesh.position.y = 0.08;
+  grp.add(chasmMesh);
+
+  // 清晰紫紅發光警示外圈（標示逃離安全半徑 4.8）
+  const hazardMat = new THREE.MeshBasicMaterial({
+    color: 0xff2a85,
+    transparent: true,
+    opacity: 0.90,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const hazardRing = new THREE.Mesh(new THREE.RingGeometry(4.56, 4.92, 40), hazardMat);
+  hazardRing.rotation.x = -Math.PI / 2;
+  hazardRing.position.y = 0.11;
+  grp.add(hazardRing);
+
+  // 倒數收縮提示環（讓玩家直覺感知剩餘 2.8 秒逃生時間）
+  const shrinkMat = new THREE.MeshBasicMaterial({
+    color: 0xe879f9,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const shrinkRing = new THREE.Mesh(new THREE.RingGeometry(4.35, 4.55, 36), shrinkMat);
+  shrinkRing.rotation.x = -Math.PI / 2;
+  shrinkRing.position.y = 0.12;
+  grp.add(shrinkRing);
+
+  // 裂縫深淵內隱約露出的暗黑魔神柱群（共用幾何體與材質）
+  const pillarGeo = new THREE.CylinderGeometry(0.26, 0.44, 0.72, 8);
+  const pillarMat = new THREE.MeshStandardMaterial({
+    color: 0x18041b,
+    emissive: 0x4c0a36,
+    emissiveIntensity: 0.55,
+    roughness: 0.55
+  });
+  const pillarPositions = [
+    [-1.8, -0.35], [-0.55, 0.45], [0.75, -0.40], [1.95, 0.30], [0.0, -0.10]
+  ];
+  for (let i = 0; i < pillarPositions.length; i++) {
+    const pm = new THREE.Mesh(pillarGeo, pillarMat);
+    pm.position.set(pillarPositions[i][0], 0.18 + (i % 2) * 0.08, pillarPositions[i][1]);
+    pm.rotation.set((i % 2 === 0 ? 0.12 : -0.12), i * 0.7, (i - 2) * 0.08);
+    grp.add(pm);
+  }
+
+  // 裂縫深淵內 12 顆會閃爍開合的發光紅色眼球（共用低面數球體與材質）
+  const eyeGeo = new THREE.SphereGeometry(0.18, 8, 6);
+  const eyeRedMat = new THREE.MeshBasicMaterial({ color: 0xff1e56 });
+  const eyePupilGeo = new THREE.SphereGeometry(0.075, 6, 5);
+  const eyePupilMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  const eyes = [];
+  const eyeOffsets = [
+    [-2.8,  0.05], [-2.1, -0.75], [-1.9,  0.72], [-1.1, -0.95],
+    [-0.9,  0.12], [-0.3,  0.98], [ 0.4, -0.88], [ 0.2,  0.22],
+    [ 1.1,  0.82], [ 1.3, -0.20], [ 2.1, -0.68], [ 2.7,  0.15]
+  ];
+  for (let i = 0; i < eyeOffsets.length; i++) {
+    const ePivot = new THREE.Group();
+    const sclera = new THREE.Mesh(eyeGeo, eyeRedMat);
+    sclera.scale.set(1.35, 0.32, 0.75);
+    const pupil = new THREE.Mesh(eyePupilGeo, eyePupilMat);
+    pupil.position.set(0, 0.05, 0);
+    pupil.scale.set(0.65, 0.35, 1.0);
+    ePivot.add(sclera, pupil);
+    ePivot.position.set(eyeOffsets[i][0], 0.16, eyeOffsets[i][1]);
+    grp.add(ePivot);
+    eyes.push({ pivot: ePivot, phase: i * 0.73, speed: 3.4 + (i % 4) * 1.1 });
+  }
+
+  grp.traverse(o => { o.castShadow = false; o.receiveShadow = false; });
+  scene.add(grp);
+  return {
+    active: false,
+    resolved: false,
+    group: grp,
+    pos: new THREE.Vector3(),
+    radius: 4.8,
+    pullDur: 2.8,
+    timer: 0,
+    chasmMesh,
+    chasmMat,
+    hazardRing,
+    hazardMat,
+    shrinkRing,
+    shrinkMat,
+    eyes
+  };
+})();
+
+export function spawnKiaraGroundRift(centerPos, yaw = 0, radius = 4.8, pullDur = 2.8) {
+  const r = kiaraGroundRiftPool;
+  const gy = getGroundHeightAt(centerPos.x, centerPos.z);
+  r.active = true;
+  r.resolved = false;
+  r.pos.set(centerPos.x, gy, centerPos.z);
+  r.radius = radius;
+  r.pullDur = pullDur;
+  r.timer = 0;
+  r.group.position.set(centerPos.x, gy, centerPos.z);
+  r.group.rotation.y = yaw;
+  r.group.scale.setScalar(0.15);
+  r.chasmMat.opacity = 0.96;
+  r.hazardMat.opacity = 0.90;
+  r.shrinkRing.scale.setScalar(1.0);
+  r.group.visible = true;
+  spawnShockwave(r.pos, 0xc026d3, radius * 2.1, 0.55);
+  return r;
+}
+
+export function stopKiaraGroundRift() {
+  kiaraGroundRiftPool.active = false;
+  kiaraGroundRiftPool.resolved = false;
+  kiaraGroundRiftPool.group.visible = false;
+}
+
+export function getKiaraGroundRiftState() {
+  return kiaraGroundRiftPool;
+}
+
+// P2_BREATH：天魔吐息／擴散波（從巨型殺生院口胸席捲整個手掌平台的金洋紅光霧衝擊波，需 Shift 無敵幀穿越）
+const p2BreathArcGeo = new THREE.CylinderGeometry(11.5, 11.5, 4.2, 18, 1, true, -Math.PI * 0.28, Math.PI * 0.56);
+const p2BreathCoreGeo = new THREE.BoxGeometry(22.0, 2.8, 1.4);
+
+const P2_BREATH_POOL_SIZE = 2;
+const p2BreathPool = [];
+for (let i = 0; i < P2_BREATH_POOL_SIZE; i++) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const waveMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    map: VFXTextures.scrollingPlasma,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const mistMat = new THREE.MeshBasicMaterial({
+    color: 0xff4fa3,
+    transparent: true,
+    opacity: 0.62,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const arcMesh = new THREE.Mesh(p2BreathArcGeo, waveMat);
+  arcMesh.position.set(0, 2.1, -11.2);
+  const coreWall = new THREE.Mesh(p2BreathCoreGeo, mistMat);
+  coreWall.position.set(0, 1.5, 0);
+  grp.add(arcMesh, coreWall);
+  scene.add(grp);
+  p2BreathPool.push({
+    active: false,
+    group: grp,
+    waveMat,
+    mistMat,
+    centerX: 0,
+    floorY: 42,
+    curZ: -11,
+    endZ: 12,
+    speed: 14.5,
+    damage: 92,
+    hasHit: false
+  });
+}
+
+export function spawnKiaraBreathWave(centerX, centerZ, floorY, damage = 92) {
+  let slot = null;
+  for (let i = 0; i < P2_BREATH_POOL_SIZE; i++) {
+    if (!p2BreathPool[i].active) { slot = p2BreathPool[i]; break; }
+  }
+  if (!slot) slot = p2BreathPool[0];
+  slot.active = true;
+  slot.centerX = centerX;
+  slot.floorY = floorY;
+  slot.curZ = centerZ - 11.0;
+  slot.endZ = centerZ + 11.5;
+  slot.speed = 14.5;
+  slot.damage = damage;
+  slot.hasHit = false;
+  slot.group.position.set(centerX, floorY, slot.curZ);
+  slot.waveMat.opacity = 0.88;
+  slot.mistMat.opacity = 0.64;
+  slot.group.visible = true;
+}
 
 export function spawnCrossGlint(pos, color = 0x80f4ff, scale = 3.2, dur = 0.45) {
   const mat = new THREE.SpriteMaterial({
@@ -2918,6 +6806,58 @@ export function clearBlackHoles() {
     scene.remove(bh.group);
   }
   blackHoles.length = 0;
+  // 同步清空 Sakura Hand 物件池特效（換層或重置時不殘留）
+  for (let i = 0; i < SUPPORT_TETHER_POOL_SIZE; i++) {
+    supportTetherPool[i].active = false;
+    supportTetherPool[i].targetEnemy = null;
+    supportTetherPool[i].group.visible = false;
+  }
+  for (let i = 0; i < ALLY_HALO_POOL_SIZE; i++) {
+    allyBuffHaloPool[i].active = false;
+    allyBuffHaloPool[i].targetEnemy = null;
+    allyBuffHaloPool[i].group.visible = false;
+  }
+  for (let i = 0; i < DEBUFF_ZONE_POOL_SIZE; i++) {
+    debuffZonePool[i].active = false;
+    debuffZonePool[i].group.visible = false;
+  }
+  for (let i = 0; i < KIARA_PALM_POOL_SIZE; i++) {
+    kiaraPalmWavePool[i].active = false;
+    kiaraPalmWavePool[i].group.visible = false;
+  }
+  for (let i = 0; i < KIARA_LIGHTNING_POOL_SIZE; i++) {
+    kiaraLightningPool[i].active = false;
+    kiaraLightningPool[i].group.visible = false;
+  }
+  for (let i = 0; i < P2_SIGIL_POOL_SIZE; i++) {
+    p2SigilPool[i].active = false;
+    p2SigilPool[i].group.visible = false;
+  }
+  p2HiganBeamSlot.active = false;
+  p2HiganBeamSlot.group.visible = false;
+  stopKiaraNpWhiteArms();
+  stopKiaraGroundRift();
+  for (let i = 0; i < P2_BREATH_POOL_SIZE; i++) {
+    p2BreathPool[i].active = false;
+    p2BreathPool[i].group.visible = false;
+  }
+  for (let i = 0; i < NP_WATER_RIPPLE_POOL_SIZE; i++) {
+    npWaterRipplePool[i].active = false;
+    npWaterRipplePool[i].group.visible = false;
+  }
+  for (let i = 0; i < NP_CROSS_FLASH_POOL_SIZE; i++) {
+    npCrossFlashPool[i].active = false;
+    npCrossFlashPool[i].group.visible = false;
+  }
+  for (let i = 0; i < GROUND_CRACK_POOL_SIZE; i++) {
+    groundCrackPool[i].active = false;
+    groundCrackPool[i].group.visible = false;
+  }
+  for (let i = 0; i < DIAG_SLASH_POOL_SIZE; i++) {
+    diagSlashPool[i].active = false;
+    diagSlashPool[i].mesh.visible = false;
+  }
+  playerInsideDebuffZone = false;
 }
 
 export function spawnWaterFountainVFX(pos) {
@@ -2994,76 +6934,66 @@ export function spawnSlamImpactVFX(pos, color = 0xff1e56, maxScale = 14.5) {
   scene.add(domeMesh);
   activeVFX.push({ type: 'dome', mesh: domeMesh, materials: [domeMat], maxRadius: maxScale * 0.55, life: 0.55, maxLife: 0.55 });
 
-  for (let i = 0; i < 14; i++) {
-    const ang = (i / 14) * Math.PI * 2 + Math.random() * 0.25;
-    const spd = 6.5 + Math.random() * 6.5;
-    const chunkMat = new THREE.MeshStandardMaterial({
-      color: 0x1e1626,
-      emissive: color,
-      emissiveIntensity: 0.55,
-      roughness: 0.7
-    });
-    const chunk = new THREE.Mesh(debrisChunkGeo, chunkMat);
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2 + Math.random() * 0.25;
+    const spd = 6.5 + Math.random() * 5.5;
+    const chunk = new THREE.Mesh(debrisChunkGeo, sharedDebrisMat);
+    chunk.castShadow = false;
+    chunk.receiveShadow = false;
     chunk.position.set(pos.x + Math.cos(ang) * 1.4, gy + 0.4, pos.z + Math.sin(ang) * 1.4);
-    chunk.scale.set(0.8 + Math.random() * 0.9, 0.7 + Math.random() * 0.8, 0.8 + Math.random() * 0.9);
+    chunk.scale.set(0.8 + Math.random() * 0.8, 0.7 + Math.random() * 0.7, 0.8 + Math.random() * 0.8);
     scene.add(chunk);
 
     activeVFX.push({
       type: 'debris',
       mesh: chunk,
-      materials: [chunkMat],
+      sharedMaterial: true,
       floorY: gy + 0.15,
-      vel: new THREE.Vector3(Math.cos(ang) * spd, 6.5 + Math.random() * 5.5, Math.sin(ang) * spd),
-      rotVel: new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12),
-      life: 0.85 + Math.random() * 0.25,
-      maxLife: 1.1
+      vel: new THREE.Vector3(Math.cos(ang) * spd, 6.2 + Math.random() * 5.0, Math.sin(ang) * spd),
+      rotVel: new THREE.Vector3((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10),
+      life: 0.75 + Math.random() * 0.20,
+      maxLife: 0.95
     });
   }
 
-  spawnShockwave(pos, color, maxScale, 0.68);
-  spawnShockwave(pos, 0xff9e00, maxScale * 0.75, 0.54);
-  spawnGroundWaterScar(pos, color, maxScale * 0.48, 2.2);
-  spawnSparks(new THREE.Vector3(pos.x, gy + 0.6, pos.z), 34, 0xffd166, 12, 10);
+  spawnShockwave(pos, color, maxScale, 0.62);
+  spawnGroundWaterScar(pos, color, maxScale * 0.46, 1.8);
+  _vfxTmpVec.set(pos.x, gy + 0.6, pos.z);
+  spawnSparks(_vfxTmpVec, 14, 0xffd166, 11, 9);
 }
 
-// 高濃度半不透光雲霧特效（用於英靈退去金霧、魔神柱崩壞紫霧，約可遮蔽 50% 體積）
+// 高濃度半不透光雲霧特效（物件池上限 22 朵，防止半透明 Overdraw 卡頓）
 export function spawnDenseMistCloud(pos, colorHex = 0xfbbf24, count = 4, spreadR = 1.2, scaleBase = 2.4, opaqueRatio = 0.6) {
-  for (let i = 0; i < count; i++) {
+  let spawned = 0;
+  for (let i = 0; i < MIST_POOL_SIZE && spawned < count; i++) {
+    const slot = mistPool[i];
+    if (slot.active) continue;
+    spawned++;
     const isOpaque = Math.random() < opaqueRatio;
-    const mat = new THREE.SpriteMaterial({
-      map: VFXTextures.denseMist,
-      color: colorHex,
-      transparent: true,
-      opacity: isOpaque ? 0.86 : 0.72,
-      blending: isOpaque ? THREE.NormalBlending : THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    const sprite = new THREE.Sprite(mat);
+    slot.active = true;
+    slot.mat.color.setHex(colorHex);
+    slot.baseOpacity = isOpaque ? 0.78 : 0.62;
+    slot.mat.opacity = slot.baseOpacity;
+    slot.mat.blending = isOpaque ? THREE.NormalBlending : THREE.AdditiveBlending;
+
     const ang = Math.random() * Math.PI * 2;
     const rad = Math.random() * spreadR;
-    sprite.position.set(
+    slot.sprite.position.set(
       pos.x + Math.cos(ang) * rad,
       pos.y + Math.random() * 1.4,
       pos.z + Math.sin(ang) * rad
     );
-    const s = scaleBase * (0.75 + Math.random() * 0.65);
-    sprite.scale.set(s, s, 1);
-    scene.add(sprite);
+    const s = scaleBase * (0.72 + Math.random() * 0.52);
+    slot.sprite.scale.set(s, s, 1);
+    slot.sprite.visible = true;
 
-    const vel = new THREE.Vector3(
+    slot.vel.set(
       Math.cos(ang) * (0.6 + Math.random() * 1.2),
-      1.2 + Math.random() * 1.8,
+      1.2 + Math.random() * 1.6,
       Math.sin(ang) * (0.6 + Math.random() * 1.2)
     );
-    activeVFX.push({
-      type: 'mist',
-      mesh: sprite,
-      materials: [mat],
-      vel,
-      baseOpacity: mat.opacity,
-      life: 0.75 + Math.random() * 0.45,
-      maxLife: 1.2
-    });
+    slot.life = 0.65 + Math.random() * 0.35;
+    slot.maxLife = 1.0;
   }
 }
 
@@ -3147,38 +7077,24 @@ export function spawnSlashWave(pos, yaw, rollAngle = 0, color = 0x80f4ff, scale 
 
 export function spawnShockwave(pos, color = 0x8b5cf6, maxScale = 7.5, dur = 0.48) {
   const gy = getGroundHeightAt(pos.x, pos.z);
-  const mat1 = new THREE.MeshBasicMaterial({
-    color,
-    map: VFXTextures.rippleRing,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.95,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  const mesh1 = new THREE.Mesh(ripplePlaneGeo, mat1);
-  mesh1.position.set(pos.x, gy + 0.12, pos.z);
-  mesh1.rotation.x = -Math.PI / 2;
-  scene.add(mesh1);
-  activeVFX.push({ type: 'shock', mesh: mesh1, materials: [mat1], maxScale: maxScale * 0.55, life: dur, maxLife: dur });
+  let acquired = 0;
+  for (let i = 0; i < SHOCK_POOL_SIZE && acquired < 2; i++) {
+    const slot = shockPool[i];
+    if (slot.active) continue;
+    slot.active = true;
+    slot.mat.color.setHex(acquired === 0 ? color : 0xd8ffff);
+    slot.mat.opacity = acquired === 0 ? 0.95 : 0.78;
+    slot.mesh.position.set(pos.x, gy + (acquired === 0 ? 0.12 : 0.16), pos.z);
+    slot.mesh.scale.set(0.6, 0.6, 1);
+    slot.mesh.visible = true;
+    slot.maxScale = maxScale * (acquired === 0 ? 0.55 : 0.38);
+    slot.life = acquired === 0 ? dur : dur * 0.82;
+    slot.maxLife = slot.life;
+    acquired++;
+  }
 
-  const mat2 = new THREE.MeshBasicMaterial({
-    color: 0xd8ffff,
-    map: VFXTextures.rippleRing,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.8,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  const mesh2 = new THREE.Mesh(ripplePlaneGeo, mat2);
-  mesh2.position.set(pos.x, gy + 0.16, pos.z);
-  mesh2.rotation.x = -Math.PI / 2;
-  scene.add(mesh2);
-  activeVFX.push({ type: 'shock', mesh: mesh2, materials: [mat2], maxScale: maxScale * 0.38, life: dur * 0.82, maxLife: dur * 0.82 });
-
-  if (maxScale >= 4.0) {
-    spawnGroundWaterScar(pos, color, maxScale * 0.52, 1.5);
+  if (maxScale >= 4.5 && activeVFX.length < 48) {
+    spawnGroundWaterScar(pos, color, maxScale * 0.48, 1.35);
   }
 }
 
@@ -3293,21 +7209,27 @@ export function spawnIceSkateTrack(pos, yaw, sideSign = 1) {
 
 const upAxis = new THREE.Vector3(0, 1, 0);
 export function spawnSparks(pos, count = 10, color = 0x5ce1e6, speed = 6.5, upward = 3.5) {
-  for (let i = 0; i < count; i++) {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.96,
-      blending: THREE.AdditiveBlending
-    });
-    const mesh = new THREE.Mesh(sparkNeedleGeo, mat);
-    mesh.position.copy(pos);
+  let spawned = 0;
+  for (let i = 0; i < SPARK_POOL_SIZE && spawned < count; i++) {
+    const slot = sparkPool[i];
+    if (slot.active) continue;
+    spawned++;
+    slot.active = true;
+    slot.mat.color.setHex(color);
+    slot.mat.opacity = 0.96;
+    slot.mesh.position.copy(pos);
     const angle = Math.random() * Math.PI * 2;
     const spd = (0.45 + Math.random() * 0.85) * speed;
-    const vel = new THREE.Vector3(Math.cos(angle) * spd, (Math.random() * 0.8 + 0.25) * upward, Math.sin(angle) * spd);
-    mesh.quaternion.setFromUnitVectors(upAxis, vel.clone().normalize());
-    scene.add(mesh);
-    activeVFX.push({ type: 'spark', mesh, materials: [mat], vel, life: 0.32 + Math.random() * 0.2, maxLife: 0.48 });
+    slot.vel.set(Math.cos(angle) * spd, (Math.random() * 0.8 + 0.25) * upward, Math.sin(angle) * spd);
+    const vLen = slot.vel.length();
+    if (vLen > 0.01) {
+      _vfxTmpDir.copy(slot.vel).divideScalar(vLen);
+      slot.mesh.quaternion.setFromUnitVectors(upAxis, _vfxTmpDir);
+    }
+    slot.mesh.scale.set(1, 1, 1);
+    slot.mesh.visible = true;
+    slot.life = 0.28 + Math.random() * 0.18;
+    slot.maxLife = 0.46;
   }
 }
 
@@ -3353,40 +7275,30 @@ export function spawnShapeshifterRibbonCage(targetPos, edgeHex = 0xfbbf24, damag
 
 export function spawnDemonOrb(startPos, targetPos, damage = 65, options = {}) {
   const { isSplitParent = false, speed = 11.5, scale = 1.0, coreColor = 0xfff8d6, ringColor = 0xff2a6d } = options;
-  const group = new THREE.Group();
-  group.position.copy(startPos);
-  group.scale.setScalar(isSplitParent ? 1.45 : scale);
+  let slot = null;
+  for (let i = 0; i < ORB_POOL_SIZE; i++) {
+    if (!demonOrbPool[i].active) {
+      slot = demonOrbPool[i];
+      break;
+    }
+  }
+  if (!slot) return; // 達同場光彈上限，避免粒子與 Overdraw 爆炸
 
-  const core = new THREE.Mesh(orbGeo, new THREE.MeshBasicMaterial({ color: isSplitParent ? 0xffccd5 : coreColor }));
-  const shell = new THREE.Mesh(
-    new THREE.TorusGeometry(0.38, 0.045, 6, 18),
-    new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending })
-  );
-  const corona = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: VFXTextures.orbCorona,
-      color: isSplitParent ? 0xff1e56 : ringColor,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending
-    })
-  );
-  corona.scale.set(1.65, 1.65, 1);
+  slot.active = true;
+  slot.group.position.copy(startPos);
+  slot.group.scale.setScalar(isSplitParent ? 1.45 : scale);
+  slot.coreMat.color.setHex(isSplitParent ? 0xffccd5 : coreColor);
+  slot.shellMat.color.setHex(ringColor);
+  slot.coronaMat.color.setHex(isSplitParent ? 0xff1e56 : ringColor);
+  slot.group.visible = true;
 
-  group.add(core, shell, corona);
-  scene.add(group);
-
-  const dir = targetPos.clone().add(new THREE.Vector3(0, 1.0, 0)).sub(startPos).normalize();
-  enemyProjectiles.push({
-    group,
-    shell,
-    vel: dir.multiplyScalar(speed),
-    damage,
-    isSplitParent,
-    splitTimer: isSplitParent ? 0.92 : 0,
-    trailTimer: 0,
-    life: 3.4
-  });
+  _vfxTmpDir.set(targetPos.x - startPos.x, targetPos.y + 1.0 - startPos.y, targetPos.z - startPos.z).normalize();
+  slot.vel.copy(_vfxTmpDir).multiplyScalar(speed);
+  slot.damage = damage;
+  slot.isSplitParent = isSplitParent;
+  slot.splitTimer = isSplitParent ? 0.92 : 0;
+  slot.trailTimer = 0;
+  slot.life = 3.2;
 }
 
 export function spawnDemonEyeBeam(eyeObj, targetGroundPos, damage = 95, customSweepVec = null) {
@@ -3462,6 +7374,34 @@ export function spawnDemonEyeBeam(eyeObj, targetGroundPos, damage = 95, customSw
     life: 0.56,
     maxLife: 0.56
   });
+}
+
+export function spawnSakuraCannonBeam(startPos, endPos) {
+  let slot = null;
+  for (let i = 0; i < SAKURA_BEAM_POOL_SIZE; i++) {
+    if (!sakuraBeamPool[i].active) {
+      slot = sakuraBeamPool[i];
+      break;
+    }
+  }
+  if (!slot) slot = sakuraBeamPool[0];
+
+  const len = Math.max(0.5, startPos.distanceTo(endPos));
+  slot.active = true;
+  slot.len = len;
+  slot.life = 0.46;
+  slot.maxLife = 0.46;
+  slot.group.position.copy(startPos);
+  slot.group.lookAt(endPos);
+  slot.group.scale.set(1.4, 1.4, len);
+  slot.materials[0].opacity = 0.92;
+  slot.materials[1].opacity = 0.95;
+  slot.materials[2].opacity = 0.98;
+  slot.group.visible = true;
+
+  spawnShockwave(endPos, 0xf4a6c5, 5.0, 0.42);
+  spawnSparks(endPos, 12, 0xf4a6c5, 8, 6);
+  spawnSparks(startPos, 8, 0x9b2c8e, 6, 4);
 }
 
 export function spawnAscensionTransformVFX(pos, targetStage = 1) {
@@ -3661,8 +7601,6 @@ export function spawnDamageNumber(worldPos, amount, color = '#80f4ff', isCrit = 
 // [9] 每幀動態更新
 // =========================================================================
 export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit, onPlayerHeal, onShardExpired) {
-  const playerHeadTarget = playerPos.clone().add(new THREE.Vector3(0, 1.15, 0));
-
   VFXTextures.scrollingPlasma.offset.y -= dt * 7.5;
   VFXTextures.ribbonRune.offset.y -= dt * 3.8;
 
@@ -3671,6 +7609,114 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
   }
   if (skyDomeMesh) {
     skyDomeMesh.rotation.y += dt * (currentThemeIndex === 3 ? 0.012 : 0.008);
+  }
+  if (palmArenaState.active && palmLotusDiscMesh) {
+    palmLotusDiscMesh.rotation.z += dt * 0.14;
+  }
+  // 更新寶具地面同心圓發光水波紋物件池
+  for (let i = 0; i < NP_WATER_RIPPLE_POOL_SIZE; i++) {
+    const wr = npWaterRipplePool[i];
+    if (!wr.active) continue;
+    wr.age += dt;
+    const t = wr.age / wr.dur;
+    if (t >= 1) {
+      wr.active = false;
+      wr.group.visible = false;
+      continue;
+    }
+    const mSc = 0.55 + (1 - Math.pow(1 - t, 3)) * wr.maxRadius * 0.78;
+    wr.mirrorDisc.scale.set(mSc, mSc, 1);
+    wr.mirrorMat.opacity = Math.sin(t * Math.PI) * 0.24;
+    for (let r = 0; r < wr.rings.length; r++) {
+      const rg = wr.rings[r];
+      const rt = (t - rg.delay) / (1 - rg.delay);
+      if (rt <= 0 || rt >= 1) {
+        rg.mat.opacity = 0;
+        continue;
+      }
+      const easeOut = 1 - Math.pow(1 - rt, 2.6);
+      const rad = 0.35 + easeOut * wr.maxRadius * (1.0 - r * 0.12);
+      rg.mesh.scale.set(rad, rad, 1);
+      rg.mesh.rotation.z += dt * (r % 2 === 0 ? 1.4 : -1.1);
+      rg.mat.opacity = Math.pow(1 - rt, 1.35) * (r === 0 ? 0.92 : 0.72);
+    }
+  }
+  // 更新寶具終結技極亮青白一文字斬擊光閃物件池
+  for (let i = 0; i < NP_CROSS_FLASH_POOL_SIZE; i++) {
+    const cf = npCrossFlashPool[i];
+    if (!cf.active) continue;
+    cf.age += dt;
+    const t = cf.age / cf.dur;
+    if (t >= 1) {
+      cf.active = false;
+      cf.group.visible = false;
+      continue;
+    }
+    const expandX = t < 0.16 ? (0.25 + (t / 0.16) * 1.15) : (1.40 + (t - 0.16) * 0.35);
+    const thinY = t < 0.14 ? (1.55 - (t / 0.14) * 0.25) : Math.max(0.02, 1.30 * Math.pow(1 - (t - 0.14) / 0.86, 2.2));
+    cf.beamPivot.scale.set(expandX, thinY, thinY);
+    const alpha = t < 0.18 ? 1.0 : Math.max(0, 1 - (t - 0.18) / 0.82);
+    cf.outerMat.opacity = alpha * 0.96;
+    cf.coreMat.opacity = Math.pow(alpha, 0.7);
+    cf.vertMat.opacity = alpha * 0.85;
+    const starSc = (1.0 - t * 0.65) * (t < 0.15 ? 9.2 : 7.0);
+    cf.starSprite.scale.set(starSc, starSc, 1);
+    cf.starMat.opacity = alpha;
+  }
+  // 更新裂地光紋物件池
+  for (let i = 0; i < GROUND_CRACK_POOL_SIZE; i++) {
+    const gc = groundCrackPool[i];
+    if (!gc.active) continue;
+    gc.age += dt;
+    const t = gc.age / gc.dur;
+    if (t >= 1) {
+      gc.active = false;
+      gc.group.visible = false;
+      continue;
+    }
+    const grow = t < 0.14 ? (0.35 + (t / 0.14) * 0.75) : (1.10 + (t - 0.14) * 0.12);
+    gc.crackMesh.scale.set(grow * gc.baseScale, grow * gc.baseScale, 1);
+    gc.crackMat.opacity = t < 0.35 ? 0.96 : Math.max(0, 0.96 * (1 - (t - 0.35) / 0.65));
+    const rGrow = 0.25 + (1 - Math.pow(1 - Math.min(1, t * 2.2), 2.5)) * 1.45;
+    gc.ringMesh.scale.set(rGrow * gc.baseScale, rGrow * gc.baseScale, 1);
+    gc.ringMesh.rotation.z += dt * 1.8;
+    gc.ringMat.opacity = Math.max(0, (1 - Math.min(1, t * 2.1)) * 0.88);
+  }
+  // 更新斜向刀光殘影物件池
+  for (let i = 0; i < DIAG_SLASH_POOL_SIZE; i++) {
+    const ds = diagSlashPool[i];
+    if (!ds.active) continue;
+    ds.age += dt;
+    const t = ds.age / ds.dur;
+    if (t >= 1) {
+      ds.active = false;
+      ds.mesh.visible = false;
+      continue;
+    }
+    const sc = (0.75 + (1 - Math.pow(1 - t, 2.4)) * 0.68) * ds.baseScale;
+    ds.mesh.scale.set(sc, sc, 1);
+    ds.mesh.rotation.z += dt * 5.2 * ds.spinDir;
+    ds.mat.opacity = Math.pow(1 - t, 1.35) * 0.98;
+  }
+  if (palmArenaState.active && moonCellGroup && moonCellGroup.userData) {
+    const mc = moonCellGroup.userData;
+    // Moon Cell 極緩慢傾斜自轉 ＋ 柔和上下浮動 ＋ 運算核心反旋 ＋ 光暈呼吸明滅
+    moonCellGroup.position.y = mc.basePos.y + Math.sin(elapsedTime * 0.85) * 1.15;
+    mc.spinPivot.rotation.y += dt * 0.14;
+    mc.spinPivot.rotation.x = 0.36 + Math.sin(elapsedTime * 0.45) * 0.06;
+    mc.corePivot.rotation.y -= dt * 0.55;
+    mc.coreShell.rotation.x += dt * 0.42;
+    mc.coreShell.rotation.z -= dt * 0.38;
+
+    const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 1.9);
+    const outerSc = 43.5 + pulse * 5.0;
+    const innerSc = 23.0 + (1 - pulse) * 3.8;
+    mc.haloOuterSprite.scale.set(outerSc, outerSc, 1);
+    mc.haloOuterMat.opacity = 0.76 + pulse * 0.18;
+    mc.haloOuterMat.rotation += dt * 0.05;
+    mc.haloInnerSprite.scale.set(innerSc, innerSc, 1);
+    mc.haloInnerMat.opacity = 0.80 + (1 - pulse) * 0.18;
+    mc.haloInnerMat.rotation -= dt * 0.11;
   }
   if (coreTorsoPropsGroup.visible) {
     for (let i = 0; i < coreOrbitRings.length; i++) {
@@ -3700,34 +7746,42 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
     f.healRing.rotation.z += dt * 1.8;
     f.waterJet.rotation.y += dt * 3.2;
     if (f.healCooldown > 0) f.healCooldown -= dt;
+    f.sparkTimer = (f.sparkTimer || 0) - dt;
 
-    // 噴泉柱體合計 5 層高度（+0.55m / +1.05m / +1.55m / +2.05m / +2.55m）立體噴灑水珠
+    // 節流噴泉粒子生成（每 0.16s 生成 2 顆水珠，大幅減少背景 Draw Calls）
     const isHealingNow = playerPos.distanceTo(f.pos) < 2.65;
-    if (Math.random() < (isHealingNow ? 0.95 : 0.65)) {
-      const tiers = [0.55, 1.05, 1.55, 2.05, 2.55];
-      tiers.forEach((hOff, tIdx) => {
-        const nozzlePos = new THREE.Vector3(f.pos.x, f.pos.y + hOff, f.pos.z);
-        const col = isHealingNow ? (tIdx % 2 === 0 ? 0x34d399 : 0xa7f3d0) : (tIdx % 2 === 0 ? 0x7cebff : 0xe0f2fe);
-        const radialSpd = 6.2 - tIdx * 0.45;
-        const upSpd = 1.6 + tIdx * 0.75;
-        spawnSparks(nozzlePos, isHealingNow ? 2 : 1, col, radialSpd, upSpd);
-      });
+    if (f.sparkTimer <= 0) {
+      f.sparkTimer = isHealingNow ? 0.10 : 0.18;
+      const tierH = 0.75 + Math.random() * 1.75;
+      _vfxNozzlePos.set(f.pos.x, f.pos.y + tierH, f.pos.z);
+      const col = isHealingNow ? 0x34d399 : 0x7cebff;
+      spawnSparks(_vfxNozzlePos, isHealingNow ? 3 : 2, col, 5.0, 2.8);
     }
 
     if (isHealingNow && f.healCooldown <= 0) {
       f.healCooldown = 0.8;
       if (onPlayerHeal) onPlayerHeal(85, 30, f.pos);
       spawnShockwave(f.pos, 0x34d399, 3.6, 0.45);
-      spawnSparks(new THREE.Vector3(f.pos.x, f.pos.y + 0.8, f.pos.z), 10, 0x34d399, 5, 6);
+      _vfxNozzlePos.set(f.pos.x, f.pos.y + 0.8, f.pos.z);
+      spawnSparks(_vfxNozzlePos, 6, 0x34d399, 5, 6);
     }
   }
 
   for (let i = sakuraShards.length - 1; i >= 0; i--) {
     const s = sakuraShards[i];
     if (s.collected) continue;
-    s.petalGem.rotation.y += dt * 2.2;
-    s.halo.rotation.z -= dt * 1.6;
-    s.group.position.y = s.pos.y + 1.05 + Math.sin(elapsedTime * 3.2 + s.id) * 0.16;
+    // 雙層五瓣櫻花：離地 1.0~1.2 柔和上下浮動 + 緩慢傾斜自轉，各角度皆清楚呈現五瓣剪影
+    s.petalGem.position.y = 1.12 + Math.sin(elapsedTime * 2.5 + s.id) * 0.13;
+    s.petalGem.rotation.y += dt * 1.35;
+    s.petalGem.rotation.x = 0.42 + Math.sin(elapsedTime * 1.4 + s.id) * 0.12;
+    if (s.innerBlossom) s.innerBlossom.rotation.z = Math.PI / 5 + Math.sin(elapsedTime * 1.8 + s.id) * 0.12;
+    // 地面柔和櫻花投影圓環與外圈反向緩慢旋轉
+    s.halo.rotation.y += dt * 0.85;
+    if (s.groundRim) s.groundRim.rotation.y -= dt * 1.15;
+    if (s.lightBeam) {
+      const bScale = 0.92 + Math.sin(elapsedTime * 2.8 + s.id) * 0.10;
+      s.lightBeam.scale.set(bScale, 1, bScale);
+    }
 
     s.lifeTimer += dt;
     const distToPlayer = playerPos.distanceTo(s.pos);
@@ -3736,6 +7790,27 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
       sakuraShards.splice(i, 1);
       if (onShardExpired) onShardExpired();
     }
+  }
+
+  // 更新櫻花碎片拾取花瓣擴散粒子池
+  for (let i = 0; i < PETAL_BURST_POOL_SIZE; i++) {
+    const pb = petalBurstPool[i];
+    if (!pb.active) continue;
+    pb.life -= dt;
+    if (pb.life <= 0) {
+      pb.active = false;
+      pb.mesh.visible = false;
+      continue;
+    }
+    const ratio = pb.life / pb.maxLife;
+    pb.mesh.position.addScaledVector(pb.vel, dt);
+    pb.vel.y -= 4.2 * dt;
+    pb.vel.x *= Math.pow(0.28, dt);
+    pb.vel.z *= Math.pow(0.28, dt);
+    pb.mesh.rotation.x += pb.rotVel.x * dt;
+    pb.mesh.rotation.y += pb.rotVel.y * dt;
+    pb.mesh.rotation.z += pb.rotVel.z * dt;
+    pb.mat.opacity = Math.min(1, ratio * 1.35);
   }
 
   const bAttr = bubbleField.geometry.attributes.position;
@@ -3781,63 +7856,508 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
     }
   }
 
-  for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
-    const p = enemyProjectiles[i];
+  _vfxHeadTarget.set(playerPos.x, playerPos.y + 1.15, playerPos.z);
+
+  // 更新電子牆受擊局部瞬閃狀態（0.15s 後自動還原共用材質）
+  for (let i = flashingCoverWalls.length - 1; i >= 0; i--) {
+    const cw = flashingCoverWalls[i];
+    cw.flashTimer -= dt;
+    if (cw.flashTimer <= 0) {
+      cw.flashTimer = 0;
+      if (cw.wallMesh) cw.wallMesh.material = sharedMaterials.barrierFill;
+      flashingCoverWalls.splice(i, 1);
+    }
+  }
+
+  // 更新敵人彈幕物件池（零配置回收重用 ＋ 電子牆／障礙柱掩體阻擋判定）
+  for (let i = 0; i < ORB_POOL_SIZE; i++) {
+    const p = demonOrbPool[i];
+    if (!p.active) continue;
     p.life -= dt;
+    const prevX = p.group.position.x;
+    const prevY = p.group.position.y;
+    const prevZ = p.group.position.z;
     p.group.position.addScaledVector(p.vel, dt);
     p.shell.rotation.x += dt * 7.5;
     p.shell.rotation.y += dt * 5.5;
 
+    // 檢測一般遠程飛彈是否撞擊場地電子矮牆或實體障礙柱（重砲 ATK_HEAVY / 跳砸 / 緩速陣不走此通道，照常穿透）
+    const hitWall = testSegmentHitCoverWalls(
+      prevX, prevY, prevZ,
+      p.group.position.x, p.group.position.y, p.group.position.z,
+      0.22
+    );
+    if (hitWall) {
+      if (hitWall.isBarrier) {
+        triggerCoverWallFlash(hitWall);
+      }
+      spawnSparks(_vfxImpactPos, 7, 0x5ce8ff, 5.4, 3.0);
+      spawnSparks(_vfxImpactPos, 3, 0xe0f7ff, 3.6, 2.2);
+      SoundFX.playSlash(1080, 0.045);
+      p.active = false;
+      p.group.visible = false;
+      continue;
+    }
+
     p.trailTimer += dt;
-    if (p.trailTimer >= 0.06) {
+    if (p.trailTimer >= 0.11) {
       p.trailTimer = 0;
-      spawnSparks(p.group.position, 1, 0xff5400, 2.2, 1.5);
+      spawnSparks(p.group.position, 1, p.shellMat.color.getHex(), 2.0, 1.2);
     }
 
     if (p.isSplitParent) {
       p.splitTimer -= dt;
-      const distToPlayer = p.group.position.distanceTo(playerHeadTarget);
+      const distToPlayer = p.group.position.distanceTo(_vfxHeadTarget);
       const localGround = getGroundHeightAt(p.group.position.x, p.group.position.z);
       const isLowEnough = p.group.position.y <= localGround + 2.35;
       if ((isLowEnough && p.splitTimer <= 0.35) || distToPlayer < 6.0 || p.splitTimer <= 0) {
-        const splitOrigin = p.group.position.clone();
-        const groundSpot = new THREE.Vector3(splitOrigin.x, localGround, splitOrigin.z);
-        spawnShockwave(groundSpot, 0xbe123c, 6.2, 0.48);
-        spawnSparks(splitOrigin, 16, 0xff4d6d, 7, 5);
+        _vfxSplitOrigin.copy(p.group.position);
+        _vfxTmpVec.set(_vfxSplitOrigin.x, localGround, _vfxSplitOrigin.z);
+        spawnShockwave(_vfxTmpVec, 0xbe123c, 6.2, 0.48);
+        spawnSparks(_vfxSplitOrigin, 10, 0xff4d6d, 7, 5);
         SoundFX.playHit(false);
 
-        const dx = playerPos.x - splitOrigin.x;
-        const dz = playerPos.z - splitOrigin.z;
+        const dx = playerPos.x - _vfxSplitOrigin.x;
+        const dz = playerPos.z - _vfxSplitOrigin.z;
         const horizDist = Math.max(4.5, Math.hypot(dx, dz));
         const baseYaw = Math.atan2(dx, dz);
 
+        p.active = false;
+        p.group.visible = false;
+
         for (let s = -2; s <= 2; s++) {
           const ang = baseYaw + s * 0.20;
-          const subTarget = new THREE.Vector3(
-            splitOrigin.x + Math.sin(ang) * horizDist,
+          _vfxSubTarget.set(
+            _vfxSplitOrigin.x + Math.sin(ang) * horizDist,
             playerPos.y + 0.05,
-            splitOrigin.z + Math.cos(ang) * horizDist
+            _vfxSplitOrigin.z + Math.cos(ang) * horizDist
           );
-          spawnDemonOrb(splitOrigin, subTarget, Math.round(p.damage * 0.68), { isSplitParent: false, speed: 13.0, scale: 0.74 });
+          spawnDemonOrb(_vfxSplitOrigin, _vfxSubTarget, Math.round(p.damage * 0.68), { isSplitParent: false, speed: 13.0, scale: 0.74 });
         }
-
-        scene.remove(p.group);
-        enemyProjectiles.splice(i, 1);
         continue;
       }
     }
 
-    if (p.group.position.distanceTo(playerHeadTarget) < 1.15) {
-      spawnShockwave(p.group.position, 0xff1e56, 3.4, 0.35);
-      spawnSparks(p.group.position, 12, 0xffd166, 6, 4);
+    if (p.group.position.distanceTo(_vfxHeadTarget) < 1.15) {
+      spawnShockwave(p.group.position, 0xff1e56, 3.2, 0.32);
+      spawnSparks(p.group.position, 8, 0xffd166, 6, 4);
       onPlayerHit(p.damage, p.group.position);
-      scene.remove(p.group);
-      enemyProjectiles.splice(i, 1);
+      p.active = false;
+      p.group.visible = false;
       continue;
     }
     if (p.life <= 0) {
-      scene.remove(p.group);
-      enemyProjectiles.splice(i, 1);
+      p.active = false;
+      p.group.visible = false;
+    }
+  }
+
+  // 更新 Sakura Bot 重砲雷射物件池
+  for (let i = 0; i < SAKURA_BEAM_POOL_SIZE; i++) {
+    const sb = sakuraBeamPool[i];
+    if (!sb.active) continue;
+    sb.life -= dt;
+    if (sb.life <= 0) {
+      sb.active = false;
+      sb.group.visible = false;
+      continue;
+    }
+    const ratio = sb.life / sb.maxLife;
+    const radialScale = 0.45 + ratio * 0.95;
+    sb.group.scale.set(radialScale, radialScale, sb.len);
+    sb.materials[0].opacity = ratio * 0.90;
+    sb.materials[1].opacity = ratio * 0.90;
+    sb.materials[2].opacity = ratio * 0.98;
+  }
+
+  // 更新火花物件池（零配置）
+  for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+    const sp = sparkPool[i];
+    if (!sp.active) continue;
+    sp.life -= dt;
+    if (sp.life <= 0) {
+      sp.active = false;
+      sp.mesh.visible = false;
+      continue;
+    }
+    const ratio = sp.life / sp.maxLife;
+    sp.mesh.position.addScaledVector(sp.vel, dt);
+    sp.vel.y -= 14 * dt;
+    const spd = sp.vel.length();
+    if (spd > 0.1) {
+      _vfxTmpDir.copy(sp.vel).divideScalar(spd);
+      sp.mesh.quaternion.setFromUnitVectors(upAxis, _vfxTmpDir);
+    }
+    sp.mesh.scale.set(ratio, ratio * Math.min(2.2, 0.6 + spd * 0.15), ratio);
+    sp.mat.opacity = ratio;
+  }
+
+  // 更新衝擊波物件池
+  for (let i = 0; i < SHOCK_POOL_SIZE; i++) {
+    const sh = shockPool[i];
+    if (!sh.active) continue;
+    sh.life -= dt;
+    if (sh.life <= 0) {
+      sh.active = false;
+      sh.mesh.visible = false;
+      continue;
+    }
+    const ratio = sh.life / sh.maxLife;
+    const s = 0.6 + (1 - ratio) * sh.maxScale;
+    sh.mesh.scale.set(s, s, 1);
+    sh.mat.opacity = ratio * 0.92;
+  }
+
+  // 更新霧氣物件池
+  for (let i = 0; i < MIST_POOL_SIZE; i++) {
+    const ms = mistPool[i];
+    if (!ms.active) continue;
+    ms.life -= dt;
+    if (ms.life <= 0) {
+      ms.active = false;
+      ms.sprite.visible = false;
+      continue;
+    }
+    const ratio = ms.life / ms.maxLife;
+    ms.sprite.position.addScaledVector(ms.vel, dt);
+    ms.sprite.scale.multiplyScalar(1 + dt * 0.85);
+    ms.mat.opacity = ratio * ms.baseOpacity;
+  }
+
+  // 更新 Sakura Hand 支援補血連線池
+  for (let i = 0; i < SUPPORT_TETHER_POOL_SIZE; i++) {
+    const tb = supportTetherPool[i];
+    if (!tb.active) continue;
+    tb.life -= dt;
+    if (tb.life <= 0) {
+      tb.active = false;
+      tb.targetEnemy = null;
+      tb.group.visible = false;
+      continue;
+    }
+    if (tb.targetEnemy && tb.targetEnemy.group && tb.targetEnemy.hp > 0) {
+      const tp = tb.targetEnemy.group.position;
+      tb.endPos.set(tp.x, tp.y + 1.25, tp.z);
+    }
+    const ratio = tb.life / tb.maxLife;
+    const len = Math.max(0.2, tb.startPos.distanceTo(tb.endPos));
+    const pulseW = 0.65 + 0.55 * Math.sin(elapsedTime * 22) * ratio;
+    tb.group.position.copy(tb.startPos);
+    tb.group.lookAt(tb.endPos);
+    tb.group.scale.set(pulseW, pulseW, len);
+    tb.outerMat.opacity = ratio * 0.85;
+    tb.coreMat.opacity = ratio * 0.96;
+  }
+
+  // 更新友軍粉紅護盾／攻防強化光環池
+  for (let i = 0; i < ALLY_HALO_POOL_SIZE; i++) {
+    const ah = allyBuffHaloPool[i];
+    if (!ah.active) continue;
+    ah.life -= dt;
+    const en = ah.targetEnemy;
+    if (ah.life <= 0 || !en || en.hp <= 0 || en.dyingTimer > 0 || !en.group.parent) {
+      if (en) en.supportBuffTimer = 0;
+      ah.active = false;
+      ah.targetEnemy = null;
+      ah.group.visible = false;
+      continue;
+    }
+    en.supportBuffTimer = Math.max(0, ah.life);
+    ah.group.position.copy(en.group.position);
+    ah.torusMesh.rotation.z += dt * 2.4;
+    ah.torusMesh.position.y = 1.15 + Math.sin(elapsedTime * 3.6 + i) * 0.14;
+    ah.ringMesh.rotation.z -= dt * 1.8;
+    const fade = Math.min(1, ah.life / 1.2);
+    ah.torusMat.opacity = 0.78 * fade;
+    ah.ringMat.opacity = 0.42 * fade;
+  }
+
+  // 更新花瓣泥沼（櫻花電子緩速結界）物件池與玩家踩踏判定
+  playerInsideDebuffZone = false;
+  for (let i = 0; i < DEBUFF_ZONE_POOL_SIZE; i++) {
+    const dz = debuffZonePool[i];
+    if (!dz.active) continue;
+    dz.life -= dt;
+    if (dz.life <= 0) {
+      dz.active = false;
+      dz.group.visible = false;
+      continue;
+    }
+    const fade = Math.min(1, dz.life / 0.7);
+    const pulse = 0.86 + 0.14 * Math.sin(elapsedTime * 5.2 + i);
+    dz.discMesh.rotation.y += dt * 0.58;
+    dz.innerMesh.rotation.y -= dt * 1.25;
+    dz.discMat.opacity = 0.84 * fade * pulse;
+    dz.innerMat.opacity = 0.48 * fade;
+    dz.rimMat.opacity = 0.85 * fade * pulse;
+
+    const d2D = Math.hypot(playerPos.x - dz.pos.x, playerPos.z - dz.pos.z);
+    if (d2D <= dz.radius && Math.abs(playerPos.y - dz.pos.y) < 2.2) {
+      playerInsideDebuffZone = true;
+      dz.tickTimer -= dt;
+      if (dz.tickTimer <= 0) {
+        dz.tickTimer = 1.0;
+        if (onPlayerHit) onPlayerHit(dz.dps, dz.pos, { isDot: true });
+        _vfxTmpVec.set(playerPos.x, playerPos.y + 0.35, playerPos.z);
+        spawnSparks(_vfxTmpVec, 3, 0xe86a9c, 3.8, 2.4);
+      }
+    }
+  }
+
+  // 更新殺生院推掌扇形衝擊波物件池
+  for (let i = 0; i < KIARA_PALM_POOL_SIZE; i++) {
+    const pw = kiaraPalmWavePool[i];
+    if (!pw.active) continue;
+    pw.life -= dt;
+    if (pw.life <= 0) {
+      pw.active = false;
+      pw.group.visible = false;
+      continue;
+    }
+    const ratio = pw.life / pw.maxLife;
+    pw.group.position.addScaledVector(pw.vel, dt);
+    const expand = 1 + (1 - ratio) * 0.95;
+    pw.group.scale.set(expand, 1, expand * 0.85);
+    pw.outerMat.opacity = ratio * 0.90;
+    pw.innerMat.opacity = ratio * 0.94;
+
+    if (!pw.hasHit) {
+      const dist2D = Math.hypot(playerPos.x - pw.group.position.x, playerPos.z - pw.group.position.z);
+      if (dist2D < pw.hitRadius * expand * 0.72 && Math.abs(playerPos.y - pw.group.position.y) < 2.5) {
+        pw.hasHit = true;
+        if (onPlayerHit) onPlayerHit(pw.damage, pw.group.position);
+        moveEntitySafely(playerPos, pw.dir.x * 3.8, pw.dir.z * 3.8, 0.5);
+        spawnShockwave(playerPos, 0xff4fa3, 4.6, 0.38);
+      }
+    }
+  }
+
+  // 更新輔助魔神柱紅光落雷預警與落雷打擊池
+  for (let i = 0; i < KIARA_LIGHTNING_POOL_SIZE; i++) {
+    const kl = kiaraLightningPool[i];
+    if (!kl.active) continue;
+    if (!kl.struck) {
+      kl.warnTimer -= dt;
+      const p = Math.min(1, 1 - Math.max(0, kl.warnTimer / kl.warnDuration));
+      kl.warnFill.scale.setScalar(0.15 + p * 0.85);
+      kl.ringMat.opacity = 0.65 + 0.35 * Math.sin(elapsedTime * 28);
+      kl.fillMat.opacity = 0.16 + p * 0.32;
+      if (kl.warnTimer <= 0) {
+        kl.struck = true;
+        kl.warnRing.visible = false;
+        kl.warnFill.visible = false;
+        kl.boltGroup.visible = true;
+        kl.boltGroup.scale.set(1.15, 1, 1.15);
+        SoundFX.playBeamLaser();
+        spawnShockwave(kl.pos, 0xd946ef, 5.2, 0.42);
+        _vfxTmpVec.set(kl.pos.x, kl.pos.y + 0.5, kl.pos.z);
+        spawnSparks(_vfxTmpVec, 12, 0xfef08a, 7.5, 6.0);
+        const d2D = Math.hypot(playerPos.x - kl.pos.x, playerPos.z - kl.pos.z);
+        if (d2D <= kl.radius && Math.abs(playerPos.y - kl.pos.y) < 2.6) {
+          if (onPlayerHit) onPlayerHit(kl.damage, kl.pos);
+        }
+      }
+    } else {
+      kl.strikeTimer -= dt;
+      if (kl.strikeTimer <= 0) {
+        kl.active = false;
+        kl.group.visible = false;
+        continue;
+      }
+      const r = kl.strikeTimer / 0.36;
+      kl.boltGroup.scale.set(0.35 + r * 0.9, 1, 0.35 + r * 0.9);
+      kl.boltOuterMat.opacity = r * 0.92;
+      kl.boltCoreMat.opacity = r * 0.98;
+    }
+  }
+
+  // 更新殺生院 Phase 1 寶具 Stage 1：8 隻無縫連接之純白細長發光手臂由底部快速伸出並優雅搖曳
+  if (kiaraNpArmsPool.active) {
+    const p = kiaraNpArmsPool;
+    p.timer += dt;
+    const riseP = Math.min(1, p.timer / 0.78);
+    const easeRise = 1 - Math.pow(1 - riseP, 3);
+    const fadeOut = p.timer > 2.45 ? Math.max(0, 1 - (p.timer - 2.45) / 0.90) : 1.0;
+    p.armMat.opacity = Math.min(1, p.timer / 0.25) * 0.82 * fadeOut;
+    for (let i = 0; i < p.arms.length; i++) {
+      const a = p.arms[i];
+      const sway = Math.sin(elapsedTime * 3.8 + a.phase) * 0.09;
+      a.pivot.position.y = -2.6 + (a.targetY + 2.6) * easeRise + Math.sin(elapsedTime * 2.6 + a.phase) * 0.14;
+      a.pivot.rotation.x = a.leanIn * easeRise + sway;
+    }
+    if (p.timer >= p.dur) {
+      p.active = false;
+      p.root.visible = false;
+    }
+  }
+
+  // 更新殺生院 Phase 1 寶具 Stage 1.5：地面黑洞空間裂縫視覺、紅眼開合閃爍與持續向心引力拉扯
+  if (kiaraGroundRiftPool.active) {
+    const r = kiaraGroundRiftPool;
+    r.timer += dt;
+    const openP = Math.min(1, r.timer / 0.36);
+    const openEase = 1 - Math.pow(1 - openP, 3);
+    r.group.scale.setScalar(0.15 + openEase * 0.85);
+
+    // 警示環脈動 ＋ 倒數環向中心收縮
+    const remainRatio = Math.max(0, 1 - r.timer / Math.max(0.01, r.pullDur));
+    r.hazardMat.opacity = 0.65 + 0.32 * Math.sin(elapsedTime * 20);
+    r.shrinkRing.scale.setScalar(Math.max(0.08, remainRatio));
+    r.shrinkMat.opacity = 0.55 + (1 - remainRatio) * 0.40;
+
+    // 裂縫內 12 顆紅色魔神柱眼球微幅閃爍開合
+    for (let i = 0; i < r.eyes.length; i++) {
+      const e = r.eyes[i];
+      const blink = 0.35 + 0.65 * Math.abs(Math.sin(elapsedTime * e.speed + e.phase));
+      e.pivot.scale.set(1, 1, blink);
+    }
+
+    // 引力掙扎階段：持續施加朝裂縫中心拉扯之向心力，玩家需跑動與 [Shift] 衝刺逃離半徑 4.8
+    if (!r.resolved && r.timer < r.pullDur && playerPos) {
+      const dx = r.pos.x - playerPos.x;
+      const dz = r.pos.z - playerPos.z;
+      const dist2D = Math.hypot(dx, dz);
+      if (dist2D > 0.35 && dist2D < r.radius * 2.4 && Math.abs(playerPos.y - r.pos.y) < 3.5) {
+        const pullSpd = 4.45 * (dist2D < r.radius ? 1.05 : 0.72);
+        moveEntitySafely(playerPos, (dx / dist2D) * pullSpd * dt, (dz / dist2D) * pullSpd * dt, 0.45);
+      }
+      if (Math.random() < 0.55) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = r.radius * (0.4 + Math.random() * 0.7);
+        _vfxTmpVec.set(r.pos.x + Math.cos(ang) * rad, r.pos.y + 0.35, r.pos.z + Math.sin(ang) * rad);
+        spawnSparks(_vfxTmpVec, 1, Math.random() < 0.5 ? 0xe879f9 : 0xff1e56, 3.8, 2.2);
+      }
+    }
+  }
+
+  // 更新殺生院 P2_SIGIL（掌心六芒星魔法陣，倒數 1.5s 後爆發）
+  for (let i = 0; i < P2_SIGIL_POOL_SIZE; i++) {
+    const sg = p2SigilPool[i];
+    if (!sg.active) continue;
+    sg.disc.rotation.y += dt * 1.4;
+    if (!sg.detonated) {
+      sg.timer -= dt;
+      const p = Math.min(1, 1 - Math.max(0, sg.timer / sg.delay));
+      sg.fill.scale.setScalar(0.1 + p * 0.9);
+      sg.discMat.opacity = 0.68 + 0.30 * Math.sin(elapsedTime * 22);
+      sg.fillMat.opacity = 0.16 + p * 0.36;
+      if (sg.timer <= 0) {
+        sg.detonated = true;
+        sg.disc.visible = false;
+        sg.fill.visible = false;
+        sg.blast.visible = true;
+        SoundFX.playBeamLaser();
+        spawnShockwave(sg.pos, 0xff4fa3, sg.radius * 2.1, 0.50);
+        _vfxTmpVec.set(sg.pos.x, sg.pos.y + 0.6, sg.pos.z);
+        spawnSparks(_vfxTmpVec, 14, 0xfde047, 8.5, 7.5);
+        const d2D = Math.hypot(playerPos.x - sg.pos.x, playerPos.z - sg.pos.z);
+        if (d2D <= sg.radius && Math.abs(playerPos.y - sg.pos.y) < 3.0) {
+          if (onPlayerHit) onPlayerHit(sg.damage, sg.pos);
+        }
+      }
+    } else {
+      sg.blastTimer -= dt;
+      if (sg.blastTimer <= 0) {
+        sg.active = false;
+        sg.group.visible = false;
+        continue;
+      }
+      const r = sg.blastTimer / 0.45;
+      sg.blast.scale.set(0.5 + r * 0.7, 1, 0.5 + r * 0.7);
+      sg.blastMat.opacity = r * 0.92;
+    }
+  }
+
+  // 更新殺生院 P2_BEAM（「傲慢的吐息」：淡綠預警廊道 -> 由上而下 3 層淡綠色多層次流動風暴＋高速淡綠光粒）
+  if (p2HiganBeamSlot.active) {
+    const b = p2HiganBeamSlot;
+    if (!b.fired) {
+      b.warnTimer -= dt;
+      const p = Math.min(1, 1 - Math.max(0, b.warnTimer / b.warnDur));
+      b.warnMat.opacity = 0.22 + p * 0.44 * (0.65 + 0.35 * Math.sin(elapsedTime * 28));
+      b.warnCoreMat.opacity = 0.48 + p * 0.46;
+      if (b.warnTimer <= 0) {
+        b.fired = true;
+        b.warnStrip.visible = false;
+        b.warnCenter.visible = false;
+        b.stormPivot.visible = true;
+        b.groundRing.visible = true;
+        SoundFX.playSlash(260, 0.36);
+        _vfxTmpVec.set(b.laneX, b.floorY + 0.25, b.centerZ + 0.6);
+        spawnShockwave(_vfxTmpVec, 0xb8ffd0, 10.5, 0.55);
+        spawnShockwave(_vfxTmpVec, 0x7ae8a8, 7.2, 0.46);
+        spawnSparks(_vfxTmpVec, 20, 0xb8ffd0, 11.0, 7.5);
+      }
+    } else {
+      b.fireTimer -= dt;
+      // UV 由頂端(殺生院口部)高速向下捲動至掌心，搭配 3 層風錐差速旋動
+      p2StormTexInner.offset.y += dt * 5.8;
+      p2StormTexMid.offset.y += dt * 4.4;
+      p2StormTexOuter.offset.y += dt * 3.2;
+      b.cone1.rotation.y += dt * 4.8;
+      b.cone2.rotation.y -= dt * 3.4;
+      b.cone3.rotation.y += dt * 2.2;
+
+      // 高速飛向掌心的淡綠光點粒子（零 PointLight）
+      if (Math.random() < 0.78) {
+        const tDrop = Math.random();
+        _vfxTmpVec.set(
+          b.laneX + (Math.random() - 0.5) * (1.4 + tDrop * 4.2),
+          b.floorY + 13.5 * (1 - tDrop) + 0.6,
+          b.centerZ - 21.0 * (1 - tDrop) + 1.2
+        );
+        spawnSparks(_vfxTmpVec, 2, Math.random() < 0.5 ? 0xb8ffd0 : 0x7ae8a8, 9.5, 3.8);
+      }
+
+      if (!b.hasHit && Math.abs(playerPos.x - b.laneX) <= b.halfWidth && Math.abs(playerPos.y - b.floorY) < 3.5) {
+        b.hasHit = true;
+        _vfxTmpVec.set(b.laneX, b.floorY, playerPos.z - 2.0);
+        if (onPlayerHit) onPlayerHit(b.damage, _vfxTmpVec);
+      }
+      if (b.fireTimer <= 0) {
+        b.active = false;
+        b.group.visible = false;
+        b.stormPivot.visible = false;
+        b.groundRing.visible = false;
+      } else {
+        const r = b.fireTimer / b.fireDur;
+        const flare = 0.65 + (1 - r) * 0.52;
+        b.stormPivot.scale.set(flare, 1, flare);
+        b.layer1Mat.opacity = r * 0.90;
+        b.layer2Mat.opacity = r * 0.72;
+        b.layer3Mat.opacity = r * 0.50;
+        b.groundRing.scale.setScalar(0.75 + (1 - r) * 1.15);
+        b.groundRingMat.opacity = r * 0.76;
+      }
+    }
+  }
+
+  // 更新殺生院 P2_BREATH（「獸的權能」：橫掃手掌平台的衝擊波，未閃避受擊時附加 1.5 秒暈眩）
+  for (let i = 0; i < P2_BREATH_POOL_SIZE; i++) {
+    const bw = p2BreathPool[i];
+    if (!bw.active) continue;
+    bw.curZ += bw.speed * dt;
+    bw.group.position.set(bw.centerX, bw.floorY, bw.curZ);
+    const prog = (bw.curZ - (bw.endZ - 22.5)) / 22.5;
+    const fade = Math.max(0, 1 - Math.max(0, (prog - 0.72) / 0.28));
+    bw.waveMat.opacity = 0.85 * fade;
+    bw.mistMat.opacity = 0.62 * fade;
+
+    if (Math.random() < 0.4) {
+      _vfxTmpVec.set(bw.centerX + (Math.random() - 0.5) * 16, bw.floorY + 1.0, bw.curZ);
+      spawnSparks(_vfxTmpVec, 1, Math.random() < 0.5 ? 0xfde047 : 0xff4fa3, 4.5, 2.5);
+    }
+
+    if (!bw.hasHit && Math.abs(playerPos.z - bw.curZ) < 1.35 && Math.abs(playerPos.y - bw.floorY) < 3.2) {
+      bw.hasHit = true;
+      _vfxTmpVec.set(playerPos.x, bw.floorY, bw.curZ - 2.0);
+      if (onPlayerHit) onPlayerHit(bw.damage, _vfxTmpVec, { stunDuration: 1.5 });
+      moveEntitySafely(playerPos, 0, 2.6, 0.5);
+    }
+
+    if (bw.curZ >= bw.endZ) {
+      bw.active = false;
+      bw.group.visible = false;
     }
   }
 
@@ -3867,6 +8387,27 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
   for (const cry of floatingCrystals) {
     cry.rotation.y += dt * 1.4;
     cry.position.y += Math.sin(elapsedTime * 2 + cry.position.x) * 0.004;
+  }
+
+  // 空洞深淵電子警戒波紋呼吸閃爍
+  voidHazardRippleMat.opacity = 0.58 + Math.sin(elapsedTime * 3.4) * 0.16;
+  voidHazardRimMat.opacity = 0.74 + Math.sin(elapsedTime * 4.6) * 0.18;
+
+  // Theme 3 呼吸脈動粉紫神經節點 / 懸浮數據方尖碑 / Theme 4 佛光光環動態更新
+  for (let i = 0; i < animatedSceneProps.length; i++) {
+    const ap = animatedSceneProps[i];
+    if (ap.kind === 'neuralPulse') {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 3.1 + ap.phase);
+      const sc = 0.92 + pulse * 0.18;
+      ap.mesh.scale.setScalar(sc);
+      ap.mesh.position.y = ap.baseY + Math.sin(elapsedTime * 2.0 + ap.phase) * 0.08;
+      ap.mat.emissiveIntensity = 0.65 + pulse * 1.15;
+    } else if (ap.kind === 'floatSpin') {
+      ap.mesh.rotation.y += dt * ap.spinSpeed;
+      ap.mesh.position.y = ap.baseY + Math.sin(elapsedTime * 2.2 + ap.phase) * 0.22;
+    } else if (ap.kind === 'haloSpin') {
+      ap.mesh.rotation.y += dt * ap.spinSpeed;
+    }
   }
 
   for (let i = activeVFX.length - 1; i >= 0; i--) {
@@ -3954,14 +8495,273 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
       v.mesh.rotation.x += dt * 5.0;
       v.mesh.scale.setScalar(0.5 + ratio * 0.8);
       v.materials[0].opacity = Math.min(1, ratio * 1.35);
+    } else if (v.type === 'sakuraBeam') {
+      const radialScale = 0.45 + ratio * 0.95;
+      v.mesh.scale.set(radialScale, radialScale, 1);
+      v.materials.forEach((m, mIdx) => { m.opacity = ratio * (mIdx === 2 ? 0.98 : 0.90); });
     }
 
     if (v.life <= 0) {
       if (v.geometries) v.geometries.forEach(g => g.dispose());
-      if (v.materials) v.materials.forEach(m => m.dispose());
-      else if (v.mesh.material) v.mesh.material.dispose();
+      if (!v.sharedMaterial) {
+        if (v.materials) v.materials.forEach(m => m.dispose());
+        else if (v.mesh.material) v.mesh.material.dispose();
+      }
       scene.remove(v.mesh);
       activeVFX.splice(i, 1);
+    }
+  }
+}
+
+// =========================================================================
+// [9] SE.RA.PH 3D 數據寶箱系統（戰利品生成、浮動光柱、靠近掀蓋爆發特效）
+// =========================================================================
+export const dataChests = [];
+
+const chestBodyGeo = new THREE.BoxGeometry(1.42, 0.58, 0.98);
+const chestBodyEdgesGeo = new THREE.EdgesGeometry(chestBodyGeo);
+const chestLidGeo = new THREE.BoxGeometry(1.48, 0.30, 1.04);
+const chestLidEdgesGeo = new THREE.EdgesGeometry(chestLidGeo);
+const chestCrownGeo = new THREE.BoxGeometry(1.24, 0.14, 0.80);
+const chestClaspGeo = new THREE.BoxGeometry(0.28, 0.30, 0.10);
+const chestTrimGeo = new THREE.BoxGeometry(1.46, 0.08, 1.02);
+const chestCoreGeo = new THREE.OctahedronGeometry(0.28, 0);
+const chestBeamGeo = new THREE.CylinderGeometry(0.38, 0.96, 9.8, 18, 1, true);
+const chestRingGeo = new THREE.RingGeometry(1.08, 1.38, 32);
+
+export function clearDataChests() {
+  for (const ch of dataChests) {
+    ch.materials.forEach(m => m.dispose());
+    scene.remove(ch.group);
+  }
+  dataChests.length = 0;
+}
+
+export function spawnDataChest(pos) {
+  try {
+    if (!pos || typeof pos.x !== 'number' || typeof pos.z !== 'number') return null;
+    const gy = getGroundHeightAt(pos.x, pos.z);
+    const group = new THREE.Group();
+    group.position.set(pos.x, gy, pos.z);
+
+  const materials = [];
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x0b2550,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.42,
+    roughness: 0.24,
+    metalness: 0.55,
+    transparent: true,
+    opacity: 1.0
+  });
+  const lidMat = new THREE.MeshStandardMaterial({
+    color: 0x10346b,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.48,
+    roughness: 0.20,
+    metalness: 0.60,
+    transparent: true,
+    opacity: 1.0
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.85,
+    roughness: 0.16,
+    metalness: 0.82,
+    transparent: true,
+    opacity: 1.0
+  });
+  const edgeMat = new THREE.LineBasicMaterial({
+    color: 0x7df9ff,
+    transparent: true,
+    opacity: 0.95
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f7ff,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending
+  });
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  materials.push(bodyMat, lidMat, goldMat, edgeMat, coreMat, beamMat, ringMat);
+
+  // 浮動自轉本體容器
+  const floatPivot = new THREE.Group();
+  floatPivot.position.y = 0.58;
+  group.add(floatPivot);
+
+  // 寶箱下座＋青藍發光邊框＋金色箍環
+  const bodyMesh = new THREE.Mesh(chestBodyGeo, bodyMat);
+  bodyMesh.position.y = 0.29;
+  bodyMesh.castShadow = true;
+  bodyMesh.add(new THREE.LineSegments(chestBodyEdgesGeo, edgeMat));
+  floatPivot.add(bodyMesh);
+
+  const trimBot = new THREE.Mesh(chestTrimGeo, goldMat);
+  trimBot.position.y = 0.06;
+  const trimMid = new THREE.Mesh(chestTrimGeo, goldMat);
+  trimMid.position.y = 0.56;
+  floatPivot.add(trimBot, trimMid);
+
+  // 內部記憶核心水晶（掀蓋後耀眼浮現）
+  const innerCore = new THREE.Mesh(chestCoreGeo, coreMat);
+  innerCore.position.y = 0.52;
+  floatPivot.add(innerCore);
+
+  // 可向後掀開的寶箱蓋（樞軸位於後上緣）
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 0.58, -0.49);
+  floatPivot.add(lidPivot);
+
+  const lidMesh = new THREE.Mesh(chestLidGeo, lidMat);
+  lidMesh.position.set(0, 0.15, 0.49);
+  lidMesh.castShadow = true;
+  lidMesh.add(new THREE.LineSegments(chestLidEdgesGeo, edgeMat));
+  lidPivot.add(lidMesh);
+
+  const crownMesh = new THREE.Mesh(chestCrownGeo, goldMat);
+  crownMesh.position.set(0, 0.34, 0.49);
+  lidPivot.add(crownMesh);
+
+  // 正面金色發光鎖扣
+  const claspMesh = new THREE.Mesh(chestClaspGeo, goldMat);
+  claspMesh.position.set(0, 0.02, 1.02);
+  lidPivot.add(claspMesh);
+
+  // 柔和垂直光柱＋地面全息法陣提示
+  const beamMesh = new THREE.Mesh(chestBeamGeo, beamMat);
+  beamMesh.position.y = 4.9;
+  group.add(beamMesh);
+
+  const floorRing = new THREE.Mesh(chestRingGeo, ringMat);
+  floorRing.rotation.x = -Math.PI / 2;
+  floorRing.position.y = 0.06;
+  group.add(floorRing);
+
+  scene.add(group);
+  spawnShockwave(new THREE.Vector3(pos.x, gy, pos.z), 0x38bdf8, 5.8, 0.55);
+  spawnShockwave(new THREE.Vector3(pos.x, gy, pos.z), 0xfde047, 4.2, 0.48);
+  spawnSparks(new THREE.Vector3(pos.x, gy + 1.0, pos.z), 20, 0xfde047, 6.5, 6.5);
+
+  const chestObj = {
+    group,
+    floatPivot,
+    lidPivot,
+    innerCore,
+    beamMesh,
+    floorRing,
+    materials,
+    beamMat,
+    ringMat,
+    pos: new THREE.Vector3(pos.x, gy, pos.z),
+    opened: false,
+    openElapsed: 0,
+    spawnGraceTimer: 0.75,
+    phase: Math.random() * Math.PI * 2
+  };
+  dataChests.push(chestObj);
+  return chestObj;
+  } catch (err) {
+    console.error('[spawnDataChest] 生成寶箱失敗：', err);
+    return null;
+  }
+}
+
+export function updateDataChests(dt, elapsedTime, playerPos, onChestOpened) {
+  for (let i = dataChests.length - 1; i >= 0; i--) {
+    const ch = dataChests[i];
+    if (!ch || !ch.group) {
+      dataChests.splice(i, 1);
+      continue;
+    }
+    try {
+      ch.floorRing.rotation.z += dt * 1.9;
+      ch.innerCore.rotation.y += dt * 3.8;
+
+      if (!ch.opened) {
+        if (ch.spawnGraceTimer > 0) ch.spawnGraceTimer = Math.max(0, ch.spawnGraceTimer - dt);
+        // 待機浮動＋微幅自轉＋光柱呼吸與上升光粒
+        ch.floatPivot.position.y = 0.54 + Math.sin(elapsedTime * 2.8 + ch.phase) * 0.14;
+        ch.floatPivot.rotation.y += dt * 0.72;
+        ch.beamMat.opacity = 0.20 + Math.sin(elapsedTime * 3.5 + ch.phase) * 0.08;
+
+        if (Math.random() < 0.38) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 0.35 + Math.random() * 0.75;
+          const sp = new THREE.Vector3(ch.pos.x + Math.cos(ang) * rad, ch.pos.y + 0.35, ch.pos.z + Math.sin(ang) * rad);
+          spawnSparks(sp, 1, Math.random() < 0.5 ? 0x7df9ff : 0xfde047, 2.2, 4.4);
+        }
+
+        // 玩家靠近寶箱自動觸發開啟（需過 0.75 秒防重疊保護窗）
+        const d2D = Math.hypot(playerPos.x - ch.pos.x, playerPos.z - ch.pos.z);
+        if (ch.spawnGraceTimer <= 0 && d2D < 2.45 && Math.abs(playerPos.y - ch.pos.y) < 2.6) {
+          ch.opened = true;
+          ch.openElapsed = 0;
+
+          // 爆發青藍與金色光粒子、衝擊波與十字閃光
+          try {
+            const burstSpot = new THREE.Vector3(ch.pos.x, ch.pos.y + 1.15, ch.pos.z);
+            spawnCrossGlint(burstSpot, 0xffffff, 6.2, 0.62);
+            spawnCrossGlint(burstSpot, 0xfde047, 5.2, 0.70);
+            spawnShockwave(ch.pos, 0x38bdf8, 8.8, 0.60);
+            spawnShockwave(ch.pos, 0xfde047, 6.2, 0.52);
+            spawnSparks(burstSpot, 34, 0x7df9ff, 10.5, 11.0);
+            spawnSparks(burstSpot, 28, 0xfde047, 9.2, 10.2);
+          } catch (vfxErr) {
+            console.error('[updateDataChests] 寶箱粒子特效異常：', vfxErr);
+          }
+
+          if (onChestOpened) {
+            try {
+              onChestOpened(ch);
+            } catch (cbErr) {
+              console.error('[updateDataChests] 寶箱開啟回呼異常：', cbErr);
+            }
+          }
+        }
+      } else {
+        // 掀蓋與浮起消散演出（1.35 秒）
+        ch.openElapsed += dt;
+        const openP = Math.min(1, ch.openElapsed / 0.34);
+        const easeOpen = 1 - Math.pow(1 - openP, 3);
+        ch.lidPivot.rotation.x = -easeOpen * Math.PI * 0.66;
+        ch.innerCore.position.y = 0.52 + easeOpen * 1.35;
+        ch.innerCore.scale.setScalar(1 + easeOpen * 0.65);
+
+        if (ch.openElapsed > 0.55) {
+          const fade = Math.max(0, 1 - (ch.openElapsed - 0.55) / 0.80);
+          ch.materials.forEach(m => {
+            if (m === ch.beamMat) m.opacity = fade * 0.22;
+            else if (m === ch.ringMat) m.opacity = fade * 0.75;
+            else m.opacity = fade;
+          });
+          ch.floatPivot.position.y += dt * 0.45;
+        }
+
+        if (ch.openElapsed >= 1.35) {
+          ch.materials.forEach(m => m.dispose());
+          scene.remove(ch.group);
+          dataChests.splice(i, 1);
+        }
+      }
+    } catch (err) {
+      console.error('[updateDataChests] 寶箱更新異常：', err);
     }
   }
 }

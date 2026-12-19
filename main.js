@@ -2,7 +2,7 @@
 // [MODULE: MAIN v28] 雙圖輪播首頁 + 難度啟動 + 動作取消(Action Cancel) + 打擊頓幀
 // =========================================================================
 import * as THREE from 'three';
-import { CONFIG, SoundFX, showBanner, setBossMusicMode, setDifficulty } from './config_audio.js';
+import { CONFIG, SoundFX, showBanner, setBossMusicMode, setDifficulty, getDifficultyConfig } from './config_audio.js';
 import {
   scene, camera, renderer, composer, dirLight, starField,
   applyFloorTheme, cycleSceneTheme, getCurrentThemeInfo,
@@ -11,16 +11,27 @@ import {
   moveEntitySafely, updateWorldChunks,
   activeBridgeEntrancePos, sakuraShards, healingFountains, clearSakuraShards,
   DualBladeTrail, npTornado, spawnCrossGlint,
+  spawnNpWaterMirrorRipple, spawnNpHorizontalCrossFlash,
+  spawnGroundCrackVFX, spawnDiagonalSlashTrail,
   spawnSlashWave, spawnShockwave, spawnSparks,
   spawnWaterFountainVFX, clearBlackHoles, spawnDamageNumber, updateVFXAndProjectiles,
   spawnDenseMistCloud, spawnAscensionTransformVFX, spawnSkillEFollowVFX,
-  spawnSkillEFollowAsc1VFX, spawnIceSkateTrack
+  spawnSkillEFollowAsc1VFX, spawnIceSkateTrack, isPlayerInDebuffZone,
+  dataChests, spawnDataChest, clearDataChests, updateDataChests,
+  preloadFemaleHandModel, activateKiaraPalmArena, palmArenaState
 } from './world_vfx.js';
+import {
+  GALLERY_CGS, initGalleryUI, openGalleryModal, closeGalleryModal, isGalleryOpen,
+  isEpilogueOpen, startEpilogueCarousel, stopEpilogueCarousel,
+  unlockCG, unlockRandomChestCG, unlockAllCGs, getGalleryProgress,
+  showMemoryUnlockToast, refreshGalleryBadges
+} from './gallery.js';
 import { createMeltryllisModel } from './player_melt.js';
 import {
-  floorState, enemies, exitPortalGroup, portalRing, clearBossWarnings,
+  floorState, enemies, exitPortalGroup, portalRing, updateExitPortalVFX, clearBossWarnings,
   updateBossHUD, onPlayerExplorationStep, onSakuraShardMissed, onSakuraShardCollected,
-  spawnEnemy, spawnEnemiesInChunk, triggerBossDyingSequence, checkFloorEventsOnKill,
+  spawnEnemy, spawnEnemiesInChunk, spawnKiaraBoss, triggerActiveKiaraPhase2,
+  triggerKiaraPhase1NP, preloadKiaraAssets, triggerBossDyingSequence, checkFloorEventsOnKill,
   updateEnemiesAndBoss
 } from './enemies.js';
 
@@ -67,6 +78,36 @@ const TALENT_POOL = [
     title: 'E 技能進化：雙重踏舞・連段派生',
     desc: 'E 膝刺後 2.5 秒內再按 E 或左鍵發動專屬二段派生：一破「凌空躍頂・交替重踩」高爆發處決／三破「空中迴旋雙刃斬＋水波衝擊波」！',
     requires: (p) => p.unlockedSkills.e
+  },
+  {
+    id: 'dodge_swallow_evolve',
+    rarity: 'gold',
+    maxRank: 1,
+    tag: 'SKILL EVOLVE // 閃避進化',
+    icon: '🦅',
+    title: '閃避進化：旋空連舞・飛燕蹴',
+    desc: '解鎖 Shift 滑步／滑行後、或極限迴避反擊側踢後再按左鍵，發動「3 連後空翻＋空中聚氣飛踢」（冷卻 7.0s）。',
+    requires: () => true
+  },
+  {
+    id: 'skill_q_followup_evolve',
+    rarity: 'gold',
+    maxRank: 1,
+    tag: 'SKILL EVOLVE // Q 技能進化',
+    icon: '⚔️',
+    title: 'Q 技能進化：魔劍反擊・追擊下劈',
+    desc: '解鎖靈基 1 [Q] 魔劍反擊成功後，於 1.5 秒內再按 [Q] 自動鎖定跳躍施放高爆發「追擊重擊下劈」！',
+    requires: () => true
+  },
+  {
+    id: 'skill_r_derive_evolve',
+    rarity: 'gold',
+    maxRank: 1,
+    tag: 'SKILL EVOLVE // R 技能進化',
+    icon: '🦢',
+    title: 'R 技能進化：黑天鵝・四連影踢',
+    desc: '解鎖靈基 3 [R] 黑天鵝後跳（或受擊自動後跳）後，於 1.8 秒內按 [R] 或左鍵派生高速 4 連穿梭踢擊！',
+    requires: (p) => p.unlockedSkills.r
   },
   {
     id: 'skill_r_evolve',
@@ -242,9 +283,15 @@ function applyAudioSettings() {
     LocalBGM.updateVolume();
   }
 
-  // 2. 連動現行播放中的角色語音音量
+  // 2. 連動現行播放中的角色語音與殺生院語音音量
   if (VoiceFX.currentAudio) {
     VoiceFX.currentAudio.volume = Math.max(0, Math.min(1, effMaster * audioSettings.voice));
+  }
+  if (typeof KiaraVoice !== 'undefined') {
+    KiaraVoice.updateVolume();
+  }
+  if (typeof BondVoicePlayer !== 'undefined') {
+    BondVoicePlayer.updateVolume();
   }
 
   // 3. 連動 config_audio.js 的 SoundFX（若有對應屬性則一併寫入）
@@ -261,17 +308,65 @@ function applyAudioSettings() {
 
 const VoiceFX = {
   currentAudio: null,
-  hurtCooldown: 0,
+  currentPriority: 0,
+  lastPlayedMs: {},
+  // 單聲道優先權：寶具/BOSS入場(5) > Q追擊下劈(4.5) > 技能(4) > 飛燕蹴/四連影踢(3) > 受擊(2) > 普攻(1)
+  priorities: {
+    np: 5,
+    bossIntro: 5,
+    defeat: 5,
+    victory: 5,
+    battleStart: 5,
+    skillQFollow: 4.5,
+    skillQ: 4,
+    skillE: 4,
+    skillR: 4,
+    skillF: 4,
+    skillF_asc1: 4,
+    skillF_asc3: 4,
+    ascSwitch: 4,
+    swallow: 3,
+    skillRDerive: 3,
+    hurt: 2,
+    atk: 1
+  },
+  cooldownsMs: {
+    hurt: 1400,
+    atk: 3500
+  },
   bank: {
     battleStart: [
       './assets/voice/battle_start_01.mp3',
       './assets/voice/battle_start_02.mp3',
       './assets/voice/battle_start_03.mp3'
     ],
+    bossIntro: [
+      './assets/voice/meltryllis/melt_boss_intro_01.mp3',
+      './assets/voice/meltryllis/melt_boss_intro_02.mp3'
+    ],
     skillQ: ['./assets/voice/skill_q.mp3'],
+    skillQFollow: ['./assets/voice/meltryllis/melt_q_followup_01.mp3'],
     skillE: ['./assets/voice/skill_e.mp3'],
     skillR: ['./assets/voice/skill_r.mp3'],
+    skillRDerive: ['./assets/voice/meltryllis/melt_r_derive_01.mp3'],
     skillF: ['./assets/voice/skill_f.mp3'],
+    skillF_asc1: [
+      './assets/voice/skill_f.mp3',
+      './assets/voice/meltryllis/melt_f_fluid_01.mp3'
+    ],
+    skillF_asc3: [
+      './assets/voice/skill_f.mp3',
+      './assets/voice/meltryllis/melt_f_sadism_01.mp3'
+    ],
+    swallow: [
+      './assets/voice/meltryllis/melt_counter_swallow_01.mp3',
+      './assets/voice/meltryllis/melt_counter_swallow_02.mp3'
+    ],
+    atk: [
+      './assets/voice/meltryllis/melt_atk_01.mp3',
+      './assets/voice/meltryllis/melt_atk_02.mp3',
+      './assets/voice/meltryllis/melt_atk_03.mp3'
+    ],
     np: [
       './assets/voice/np_01.mp3',
       './assets/voice/np_02.mp3'
@@ -293,42 +388,229 @@ const VoiceFX = {
       './assets/voice/asc_switch_02.mp3'
     ]
   },
-  play(key, interrupt = true) {
-    const list = this.bank[key];
-    if (!list || list.length === 0) return;
+  play(key, forceInterrupt = false) {
+    try {
+      const list = this.bank[key];
+      if (!list || list.length === 0) return;
 
-    // 靜音或音量為 0 時不播放
-    const effVol = audioSettings.muted ? 0 : audioSettings.master * audioSettings.voice;
-    if (effVol <= 0.001) return;
+      // 靜音或音量為 0 時不播放
+      const effVol = audioSettings.muted ? 0 : audioSettings.master * audioSettings.voice;
+      if (effVol <= 0.001) return;
 
-    // 受擊語音加入 1.4 秒防洗版冷卻
-    if (key === 'hurt') {
       const now = performance.now();
-      if (now - this.hurtCooldown < 1400) return;
-      this.hurtCooldown = now;
-    }
+      const cdMs = this.cooldownsMs[key] || 0;
+      if (cdMs > 0 && now - (this.lastPlayedMs[key] || 0) < cdMs) return;
 
-    if (this.currentAudio && !this.currentAudio.paused) {
-      if (!interrupt) return;
-      this.currentAudio.pause();
-      this.currentAudio.currentTime = 0;
+      const prio = this.priorities[key] || 3;
+      const isPlaying = !!(this.currentAudio && !this.currentAudio.paused && !this.currentAudio.ended);
+      if (isPlaying) {
+        // 低優先權（如普攻、受擊）絕不中斷任何正在播放的較高優先權語音
+        if (!forceInterrupt && prio < this.currentPriority) return;
+        if (prio === 1) return; // 普攻永不中斷任何語音（包含同級）
+        this.currentAudio.pause();
+        this.currentAudio.currentTime = 0;
+      }
+
+      this.lastPlayedMs[key] = now;
+      const src = list[Math.floor(Math.random() * list.length)];
+      const audio = new Audio(src);
+      audio.volume = Math.max(0, Math.min(1, effVol));
+      this.currentAudio = audio;
+      this.currentPriority = prio;
+
+      // 與 BGM 壓低（Audio Ducking）連動（普攻短氣聲除外，所有招式／派生／寶具／BOSS開場皆平滑壓低 BGM）
+      const shouldDuck = prio >= 3 && typeof LocalBGM !== 'undefined';
+      if (shouldDuck) LocalBGM.setDucking(true);
+
+      const cleanup = () => {
+        if (this.currentAudio === audio) {
+          this.currentAudio = null;
+          this.currentPriority = 0;
+          if (shouldDuck && (typeof BondVoicePlayer === 'undefined' || !BondVoicePlayer.audio)) {
+            LocalBGM.setDucking(false);
+          }
+        }
+      };
+      audio.addEventListener('ended', cleanup, { once: true });
+      audio.addEventListener('error', cleanup, { once: true });
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => { cleanup(); });
+      }
+    } catch (_e) {
+      // 音檔尚未放入或瀏覽器阻擋自動播放時靜默忽略
+    }
+  }
+};
+window.playMeltBossIntroVoice = () => VoiceFX.play('bossIntro', true);
+
+// =========================================================================
+// [KIARA VOICE MANAGER] 殺生院祈荒專屬 8 情境語音系統（單聲道優先權 / 防洗頻冷卻 / 獨立音量）
+// =========================================================================
+const KiaraVoice = {
+  baseVolume: 0.85,
+  currentAudio: null,
+  currentPriority: 0,
+  lastPlayedMs: {},
+  audioCache: new Map(),
+  priorities: {
+    defeat: 4,
+    kill_player: 4,
+    phase2: 4,
+    np: 4,
+    intro: 4,
+    skill: 3,
+    atk: 2,
+    hit: 1
+  },
+  cooldownsMs: {
+    hit: 4500,
+    atk: 3000
+  },
+  bank: {
+    intro: [
+      './assets/voice/kiara/kiara_intro_01.mp3',
+      './assets/voice/kiara/kiara_intro_02.mp3',
+      './assets/voice/kiara/kiara_intro_03.mp3'
+    ],
+    hit: [
+      './assets/voice/kiara/kiara_hit_01.mp3',
+      './assets/voice/kiara/kiara_hit_02.mp3'
+    ],
+    atk: [
+      './assets/voice/kiara/kiara_atk_01.mp3',
+      './assets/voice/kiara/kiara_atk_02.mp3',
+      './assets/voice/kiara/kiara_atk_03.mp3',
+      './assets/voice/kiara/kiara_atk_04.mp3'
+    ],
+    skill: [
+      './assets/voice/kiara/kiara_skill_01.mp3',
+      './assets/voice/kiara/kiara_skill_02.mp3',
+      './assets/voice/kiara/kiara_skill_03.mp3'
+    ],
+    np: [
+      './assets/voice/kiara/kiara_np_01.mp3',
+      './assets/voice/kiara/kiara_np_02.mp3'
+    ],
+    phase2: [
+      './assets/voice/kiara/kiara_phase2_01.mp3'
+    ],
+    kill_player: [
+      './assets/voice/kiara/kiara_kill_player_01.mp3',
+      './assets/voice/kiara/kiara_kill_player_02.mp3'
+    ],
+    defeat: [
+      './assets/voice/kiara/kiara_defeat_01.mp3',
+      './assets/voice/kiara/kiara_defeat_02.mp3'
+    ]
+  },
+  getEffectiveVolume() {
+    if (audioSettings.muted || audioSettings.voice <= 0.001) return 0;
+    const voiceFactor = Math.max(0.5, Math.min(1.18, audioSettings.voice / 0.36));
+    return Math.max(0, Math.min(1, audioSettings.master * this.baseVolume * voiceFactor));
+  },
+  updateVolume() {
+    if (this.currentAudio) {
+      this.currentAudio.volume = this.getEffectiveVolume();
+    }
+  },
+  preloadAll() {
+    try {
+      Object.values(this.bank).forEach((list) => {
+        for (let i = 0; i < list.length; i++) {
+          const src = list[i];
+          if (!this.audioCache.has(src)) {
+            const a = new Audio();
+            a.preload = 'metadata';
+            a.src = src;
+            this.audioCache.set(src, a);
+          }
+        }
+      });
+    } catch (e) {}
+  },
+  play(category, onEnded = null) {
+    let endedFired = false;
+    const fireOnEnded = () => {
+      if (endedFired) return;
+      endedFired = true;
+      if (typeof onEnded === 'function') {
+        try { onEnded(); } catch (e) {}
+      }
+    };
+
+    const list = this.bank[category];
+    if (!list || list.length === 0) { fireOnEnded(); return false; }
+
+    const effVol = this.getEffectiveVolume();
+    if (effVol <= 0.001) { fireOnEnded(); return false; }
+
+    const now = performance.now();
+    const cd = this.cooldownsMs[category] || 0;
+    if (cd > 0 && now - (this.lastPlayedMs[category] || 0) < cd) { fireOnEnded(); return false; }
+
+    const prio = this.priorities[category] || 1;
+    const isPlaying = this.currentAudio && !this.currentAudio.paused && !this.currentAudio.ended;
+    if (isPlaying) {
+      // hit（最低優先權）絕不打斷任何正在播放的語音；其餘僅允許更高或同等高優先權中斷
+      if (prio <= 1) { fireOnEnded(); return false; }
+      if (prio < this.currentPriority) { fireOnEnded(); return false; }
+      if (prio === this.currentPriority && prio < 4) { fireOnEnded(); return false; }
+      try {
+        this.currentAudio.pause();
+        this.currentAudio.currentTime = 0;
+      } catch (e) {}
     }
 
     const src = list[Math.floor(Math.random() * list.length)];
-    const audio = new Audio(src);
-    audio.volume = Math.max(0, Math.min(1, effVol));
-    audio.play().catch(() => {});
-    this.currentAudio = audio;
+    let audio = this.audioCache.get(src);
+    if (!audio) {
+      audio = new Audio(src);
+      this.audioCache.set(src, audio);
+    }
+    try {
+      audio.currentTime = 0;
+      audio.volume = effVol;
+      this.currentAudio = audio;
+      this.currentPriority = prio;
+      this.lastPlayedMs[category] = now;
+
+      const clearIfActive = () => {
+        if (this.currentAudio === audio) {
+          this.currentPriority = 0;
+        }
+        fireOnEnded();
+      };
+      audio.onended = clearIfActive;
+      audio.onerror = clearIfActive;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => clearIfActive());
+      }
+      return true;
+    } catch (e) {
+      this.currentPriority = 0;
+      fireOnEnded();
+      return false;
+    }
   }
 };
+
+export function playKiaraVoice(category, onEnded = null) {
+  return KiaraVoice.play(category, onEnded);
+}
+window.playKiaraVoice = playKiaraVoice;
 
 // =========================================================================
 // [LOCAL BGM SYSTEM] 3首迷宮探索 + 3首 Boss 戰（自動循環、隨機切換、音量連動）
 // =========================================================================
 const LocalBGM = {
   audio: new Audio(),
-  mode: 'normal', // 'normal' | 'boss'
+  mode: 'normal', // 'title' | 'normal' | 'boss' | 'kiara' | 'kiaraP2'
   index: 0,
+  fadeTimer: null,
+  duckMultiplier: 1.0,
+  duckTimer: null,
   tracks: {
     title: [
       { name: '標題 BGM 01', src: './assets/bgm/title_01.mp3' }
@@ -342,7 +624,67 @@ const LocalBGM = {
       { name: '決戰 BGM 01', src: './assets/bgm/boss_01.mp3' },
       { name: '決戰 BGM 02', src: './assets/bgm/boss_02.mp3' },
       { name: '決戰 BGM 03', src: './assets/bgm/boss_03.mp3' }
+    ],
+    kiara: [
+      { name: '決戰 // 魔性菩薩・殺生院祈荒', src: './assets/bgm/bgm_boss_kiara.mp3' }
+    ],
+    kiaraP2: [
+      { name: '決戰 Phase 2 // 魔性菩薩・金色蓮花天國', src: './assets/bgm/bgm_boss_kiara_p2.mp3' }
+    ],
+    ending: [
+      { name: '終章謝幕 // 金色之海的道別', src: './assets/bgm/bgm_ending_farewell.mp3' }
     ]
+  },
+  getTargetVolume() {
+    const effMaster = audioSettings.muted ? 0 : audioSettings.master;
+    return Math.max(0, Math.min(1, effMaster * audioSettings.bgm * this.duckMultiplier));
+  },
+  // 語音播放期間自動壓低 BGM 至 40%（Audio Ducking），結束後平滑恢復 100%
+  setDucking(isDucked) {
+    const targetDuck = isDucked ? 0.40 : 1.0;
+    if (this.duckTimer) {
+      clearInterval(this.duckTimer);
+      this.duckTimer = null;
+    }
+    const startDuck = this.duckMultiplier;
+    const steps = 10;
+    let step = 0;
+    this.duckTimer = setInterval(() => {
+      step++;
+      this.duckMultiplier = startDuck + (targetDuck - startDuck) * (step / steps);
+      if (!this.fadeTimer) {
+        this.audio.volume = this.getTargetVolume();
+      }
+      if (step >= steps) {
+        this.duckMultiplier = targetDuck;
+        if (!this.fadeTimer) this.audio.volume = this.getTargetVolume();
+        clearInterval(this.duckTimer);
+        this.duckTimer = null;
+      }
+    }, 30);
+  },
+  fadeOut(durationMs = 1500) {
+    if (this.fadeTimer) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    const startVol = this.audio.volume;
+    if (startVol <= 0.001 || this.audio.paused) {
+      this.audio.pause();
+      return;
+    }
+    const steps = 18;
+    let step = 0;
+    this.fadeTimer = setInterval(() => {
+      step++;
+      this.audio.volume = Math.max(0, startVol * (1 - step / steps));
+      if (step >= steps) {
+        clearInterval(this.fadeTimer);
+        this.fadeTimer = null;
+        this.audio.pause();
+        this.audio.volume = this.getTargetVolume();
+      }
+    }, Math.max(20, Math.round(durationMs / steps)));
   },
   init() {
     this.audio.loop = true;
@@ -366,10 +708,17 @@ const LocalBGM = {
     window.addEventListener('keydown', startTitleBGM);
   },
   updateVolume() {
-    const effMaster = audioSettings.muted ? 0 : audioSettings.master;
-    this.audio.volume = Math.max(0, Math.min(1, effMaster * audioSettings.bgm));
+    if (this.fadeTimer) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    this.audio.volume = this.getTargetVolume();
   },
   playMode(mode, pickRandom = true) {
+    if (this.fadeTimer) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
     this.mode = mode;
     const list = this.tracks[mode];
     if (!list || list.length === 0) return;
@@ -380,10 +729,72 @@ const LocalBGM = {
     }
     const track = list[this.index];
     this.audio.src = track.src;
-    this.updateVolume();
+    this.audio.loop = true;
+    this.audio.volume = this.getTargetVolume();
     this.audio.play().catch(() => {});
     const label = document.getElementById('bgm-track-name');
     if (label) label.textContent = `曲目：${track.name}`;
+  },
+  // 平滑淡出原曲並切換播放新曲目（用於殺生院專屬 BGM 切換與討伐後恢復關卡音樂）
+  fadeToMode(mode, pickRandom = false, fadeMs = 420) {
+    const list = this.tracks[mode];
+    if (!list || list.length === 0) return;
+    if (this.fadeTimer) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    const prevMode = this.mode;
+    this.mode = mode;
+    if (pickRandom) {
+      this.index = Math.floor(Math.random() * list.length);
+    } else {
+      this.index = 0;
+    }
+    const track = list[this.index];
+    const label = document.getElementById('bgm-track-name');
+    if (label) label.textContent = `曲目：${track.name}`;
+
+    // 若原本未在播放或已切同一曲，直接啟動淡入
+    const startVol = this.audio.paused ? 0 : this.audio.volume;
+    const stepMs = 30;
+    const steps = Math.max(1, Math.round(fadeMs / stepMs));
+    let step = 0;
+
+    const startNextTrackWithFadeIn = () => {
+      if (prevMode !== mode || !this.audio.src.endsWith(track.src.replace('./', ''))) {
+        this.audio.src = track.src;
+      }
+      this.audio.loop = true;
+      this.audio.volume = 0;
+      this.audio.play().catch(() => {});
+      let inStep = 0;
+      const inSteps = Math.max(1, Math.round(450 / stepMs));
+      this.fadeTimer = setInterval(() => {
+        inStep++;
+        const target = this.getTargetVolume();
+        this.audio.volume = Math.min(target, target * (inStep / inSteps));
+        if (inStep >= inSteps) {
+          this.audio.volume = target;
+          clearInterval(this.fadeTimer);
+          this.fadeTimer = null;
+        }
+      }, stepMs);
+    };
+
+    if (startVol <= 0.005) {
+      startNextTrackWithFadeIn();
+      return;
+    }
+
+    this.fadeTimer = setInterval(() => {
+      step++;
+      this.audio.volume = Math.max(0, startVol * (1 - step / steps));
+      if (step >= steps) {
+        clearInterval(this.fadeTimer);
+        this.fadeTimer = null;
+        startNextTrackWithFadeIn();
+      }
+    }, stepMs);
   },
   next() {
     const list = this.tracks[this.mode];
@@ -393,6 +804,74 @@ const LocalBGM = {
   }
 };
 LocalBGM.init();
+
+// =========================================================================
+// [BOND VOICE PLAYER] 相簿 CG 專屬長台詞語音播放器（cg_09 羈絆 5 ＋ 自動 40% Audio Ducking）
+// =========================================================================
+const BondVoicePlayer = {
+  audio: null,
+  onEndCb: null,
+  getEffectiveVolume() {
+    if (audioSettings.muted || audioSettings.voice <= 0.001) return 0;
+    const voiceFactor = Math.max(0.55, Math.min(1.18, audioSettings.voice / 0.36));
+    return Math.max(0, Math.min(1, audioSettings.master * 0.88 * voiceFactor));
+  },
+  updateVolume() {
+    if (this.audio) {
+      this.audio.volume = this.getEffectiveVolume();
+    }
+  },
+  stop() {
+    if (this.audio) {
+      try {
+        this.audio.onended = null;
+        this.audio.onerror = null;
+        this.audio.pause();
+        this.audio.currentTime = 0;
+      } catch (e) {}
+      this.audio = null;
+    }
+    this.onEndCb = null;
+    LocalBGM.setDucking(false);
+  },
+  play(src, onEnded) {
+    this.stop();
+    if (!src) return false;
+    const effVol = this.getEffectiveVolume();
+    if (effVol <= 0.001) {
+      if (typeof onEnded === 'function') onEnded();
+      return false;
+    }
+    try {
+      const a = new Audio(src);
+      a.volume = effVol;
+      this.audio = a;
+      this.onEndCb = onEnded || null;
+      LocalBGM.setDucking(true);
+
+      const finish = () => {
+        if (this.audio === a) {
+          this.audio = null;
+          LocalBGM.setDucking(false);
+          const cb = this.onEndCb;
+          this.onEndCb = null;
+          if (typeof cb === 'function') cb();
+        }
+      };
+      a.onended = finish;
+      a.onerror = finish;
+      const p = a.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => finish());
+      }
+      return true;
+    } catch (e) {
+      LocalBGM.setDucking(false);
+      if (typeof onEnded === 'function') onEnded();
+      return false;
+    }
+  }
+};
 
 // 綁定音訊設定視窗 UI 事件
 function initAudioSettingsUI() {
@@ -534,9 +1013,13 @@ const player = {
   dashCooldown: 0,
   hitStopTimer: 0,
   npFreezeTimer: 0,
+  npCutinFreezeTimer: 0,
   stunTimer: 0,
+  kiaraNpLockTimer: 0,
+  _npWasInvincible: false,
   dyingTimer: 0,
   respawnHoldTimer: 0,
+  revivesRemaining: 1,
   bulletTimeTimer: 0,
   dodgeWindowTimer: 0,
   perfectDodgeCooldown: 0,
@@ -560,6 +1043,16 @@ const player = {
   skillEComboTimer: 0,
   skillEFollowFlags: null,
   skillEFollowAsc1Data: null,
+  skillQFollowTimer: 0,
+  skillQFollowMult: 1.0,
+  skillQFollowPerfect: false,
+  skillQFollowData: null,
+  skillRComboTimer: 0,
+  skillRFollowData: null,
+  dodgeFollowTimer: 0,
+  swallowCooldown: 0,
+  perfectCounterFollowTimer: 0,
+  dodgeBackflipData: null,
   dashAfterimageCount: 0,
   skateTrackTimer: 0,
   talents: {}
@@ -574,13 +1067,261 @@ const shiftState = {
 
 let isTalentModalOpen = false;
 let isAudioModalOpen = false;
+let isPauseModalOpen = false;
+let isReviveModalOpen = false;
+let isDefeatModalOpen = false;
+let isEndingSequenceOpen = false;
+let returnToTitleAfterEpilogue = false;
+let pendingSeraphUnlockNotice = false;
 let isGameStarted = false;
 let titleBgIndex = 0;
 let pendingTalentPicks = 0;
 let forceUnlockEOnNextModal = false;
 let currentTalentPicks = [];
 let pendingMidBossRewardTimer = 0;
+let lastMidBossDefeatPos = null;
 let floorBossRewardGranted = false;
+let wasPointerLockedBeforeModal = false;
+
+function isAnyOverlayModalOpen() {
+  return isTalentModalOpen || isAudioModalOpen || isPauseModalOpen || isReviveModalOpen || isDefeatModalOpen || isEndingSequenceOpen || isGalleryOpen();
+}
+
+function resetHeldInputs(clearKeyboard = false) {
+  isLeftMouseDown = false;
+  camState.isDragging = false;
+  shiftState.down = false;
+  shiftState.holdTime = 0;
+  shiftState.isSkating = false;
+  shiftState.earlyDodgeTimer = 0;
+  if (clearKeyboard) {
+    Object.keys(keys).forEach(k => { keys[k] = false; });
+  }
+}
+
+function openPauseModal() {
+  if (!isGameStarted || isTalentModalOpen || isGalleryOpen()) return;
+  isPauseModalOpen = true;
+  resetHeldInputs();
+  if (document.pointerLockElement === renderer.domElement) {
+    document.exitPointerLock();
+  }
+  refreshGalleryBadges();
+  const el = document.getElementById('pause-modal');
+  if (el) el.classList.add('show');
+}
+
+function closePauseModal() {
+  isPauseModalOpen = false;
+  const el = document.getElementById('pause-modal');
+  if (el) el.classList.remove('show');
+}
+
+// 初始化記憶相簿 UI、暫停選單入口、CG 語音播放與通關後日談輪播回呼
+initGalleryUI({
+  onOpen: () => {
+    resetHeldInputs();
+    if (document.pointerLockElement === renderer.domElement) {
+      document.exitPointerLock();
+    }
+  },
+  onClose: () => {
+    BondVoicePlayer.stop();
+    refreshGalleryBadges();
+  },
+  onPlaySound: (kind) => {
+    if (kind === 'select') SoundFX.playSkillChime(660, 1240);
+    else SoundFX.playSlash(620, 0.08);
+  },
+  onPlayCgVoice: (src, onEnded) => BondVoicePlayer.play(src, onEnded),
+  onStopCgVoice: () => BondVoicePlayer.stop(),
+  onToastShow: (cg, style) => {
+    if (style === 'alter') {
+      SoundFX.playSlash(240, 0.24);
+      camState.shake = Math.max(camState.shake, 0.26);
+    } else if (style === 'epilogue') {
+      SoundFX.playSkillChime(784, 1568);
+    }
+  },
+  onEpilogueStart: () => {
+    resetHeldInputs();
+    isLeftMouseDown = false;
+    // 若正延續通關謝幕專屬曲 bgm_ending_farewell.mp3 則保持無縫循環；僅於相簿手動重溫時切回柔和標題曲
+    if (LocalBGM.mode !== 'ending') {
+      LocalBGM.fadeToMode('title', false, 600);
+    }
+  },
+  onEpilogueEnd: (wasSkipped, returnToGallery) => {
+    BondVoicePlayer.stop();
+    LocalBGM.setDucking(false);
+    if (returnToTitleAfterEpilogue) {
+      returnToTitleAfterEpilogue = false;
+      // 通關後重置為第 1 層準備下輪冒險（保留已解鎖相簿 CG、角色等級與靈基進度並存檔）
+      if (palmArenaState.active) activateKiaraPalmArena(false);
+      floorState.floor = 1;
+      applyFloorTheme(1);
+      syncThemeButtonLabel();
+      document.getElementById('floor-title').textContent = 'FLOOR - 01';
+      initFloorStageState();
+      player.pos.set(0, 0, 0);
+      player.hp = player.maxHp;
+      player.mp = player.maxMp;
+      player.revivesRemaining = 1;
+      saveGameProgress();
+      isGameStarted = false;
+      resetHeldInputs(true);
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock();
+      }
+      document.getElementById('title-screen').classList.remove('hidden');
+      syncSeraphDifficultyLockUI();
+      LocalBGM.playMode('title', false);
+      refreshGalleryBadges();
+      if (pendingSeraphUnlockNotice) {
+        pendingSeraphUnlockNotice = false;
+        showBanner('最高難度解鎖！', '已永久解鎖 [ SE.RA.PH // 櫻之深淵 ] 難度（關閉相簿即可於標題畫面挑戰）', 3600, true);
+      }
+      // 當 returnToGallery === true 時，gallery.js 會於此回呼後立即開啟記憶相簿，關閉相簿即回到標題畫面
+      return;
+    }
+    if (!returnToGallery && isGameStarted) {
+      LocalBGM.fadeToMode('normal', true, 520);
+    }
+  }
+});
+
+const btnTitleGallery = document.getElementById('btn-title-gallery');
+if (btnTitleGallery) {
+  btnTitleGallery.onclick = () => {
+    SoundFX.playSkillChime(580, 1080);
+    openGalleryModal();
+  };
+}
+const btnOpenPause = document.getElementById('btn-open-pause');
+if (btnOpenPause) {
+  btnOpenPause.onclick = () => {
+    SoundFX.playSlash(580, 0.08);
+    openPauseModal();
+  };
+}
+const btnPauseResume = document.getElementById('btn-pause-resume');
+if (btnPauseResume) {
+  btnPauseResume.onclick = () => {
+    SoundFX.playSlash(680, 0.08);
+    closePauseModal();
+  };
+}
+const btnPauseGallery = document.getElementById('btn-pause-gallery');
+if (btnPauseGallery) {
+  btnPauseGallery.onclick = () => {
+    SoundFX.playSkillChime(580, 1080);
+    openGalleryModal();
+  };
+}
+const btnPauseAudio = document.getElementById('btn-pause-audio');
+if (btnPauseAudio) {
+  btnPauseAudio.onclick = () => {
+    closePauseModal();
+    const btnOpenAud = document.getElementById('btn-open-audio');
+    if (btnOpenAud) btnOpenAud.click();
+  };
+}
+const btnPauseGuide = document.getElementById('btn-pause-guide');
+if (btnPauseGuide) {
+  btnPauseGuide.onclick = () => {
+    document.getElementById('guide-modal').classList.add('show');
+  };
+}
+const btnPauseTitle = document.getElementById('btn-pause-title');
+if (btnPauseTitle) {
+  btnPauseTitle.onclick = () => {
+    closePauseModal();
+    isGameStarted = false;
+    resetHeldInputs();
+    document.getElementById('title-screen').classList.remove('hidden');
+    LocalBGM.playMode('title', false);
+    refreshGalleryBadges();
+  };
+}
+
+// 尋找適合生成戰利品數據寶箱的平坦可行走位置（強制與玩家保持 3.4 ~ 4.5 單位安全距離，避免重疊瞬間誤觸）
+function findLootChestSpot(preferredPos, minPlayerDist = 3.5) {
+  const isSafeSpot = (x, z, minD) => {
+    if (!isWorldWalkable(x, z)) return false;
+    const distP = Math.hypot(x - player.pos.x, z - player.pos.z);
+    if (distP < minD) return false;
+    if (floorState.exitPortalPos) {
+      const distPortal = Math.hypot(x - floorState.exitPortalPos.x, z - floorState.exitPortalPos.z);
+      if (distPortal < 3.0) return false;
+    }
+    return isPositionClearOfObstacles(x, z, 1.0);
+  };
+
+  if (preferredPos && isSafeSpot(preferredPos.x, preferredPos.z, minPlayerDist)) {
+    return new THREE.Vector3(preferredPos.x, getGroundHeightAt(preferredPos.x, preferredPos.z), preferredPos.z);
+  }
+
+  // 優先在玩家面向前方與周圍 3.8 / 3.4 / 4.5 單位環狀掃描安全落點
+  const radii = [3.8, 3.4, 4.5, 2.9];
+  for (const r of radii) {
+    for (let k = 0; k < 12; k++) {
+      const ang = player.yaw + (k / 12) * Math.PI * 2;
+      const tx = player.pos.x + Math.sin(ang) * r;
+      const tz = player.pos.z + Math.cos(ang) * r;
+      if (isSafeSpot(tx, tz, Math.min(minPlayerDist, r - 0.2))) {
+        return new THREE.Vector3(tx, getGroundHeightAt(tx, tz), tz);
+      }
+    }
+  }
+  const fallbackX = player.pos.x + Math.sin(player.yaw) * 3.6;
+  const fallbackZ = player.pos.z + Math.cos(player.yaw) * 3.6;
+  if (isWorldWalkable(fallbackX, fallbackZ)) {
+    return new THREE.Vector3(fallbackX, getGroundHeightAt(fallbackX, fallbackZ), fallbackZ);
+  }
+  return player.pos.clone().add(new THREE.Vector3(0, 0, 3.2));
+}
+
+// 寶箱開啟回呼：抽出未解鎖故事 CG 並顯示 3 秒非中斷橫幅；同時支援累計寶箱解鎖後日談 CG（cg_10 / cg_11）
+const CHEST_COUNT_KEY = 'meltryllis_ccc_chests_opened';
+function handleDataChestOpened(chest) {
+  try {
+    SoundFX.playSkillChime(740, 1580);
+    let chestsOpened = 0;
+    try {
+      chestsOpened = (parseInt(localStorage.getItem(CHEST_COUNT_KEY) || '0', 10) || 0) + 1;
+      localStorage.setItem(CHEST_COUNT_KEY, String(chestsOpened));
+    } catch (e) {}
+
+    let unlockedCg = unlockRandomChestCG();
+    // 累計開啟達 8 個寶箱自動解鎖 cg_10〈純白之翼的休憩〉
+    if (!unlockedCg && chestsOpened >= 8) {
+      const r10 = unlockCG('cg_10');
+      if (r10.newlyUnlocked && r10.cg) unlockedCg = r10.cg;
+    }
+    // 相簿解鎖達 10 張以上或累計寶箱達 10 個時解鎖 cg_11〈失落之室的圓舞曲〉
+    if (!unlockedCg && (getGalleryProgress().unlocked >= 10 || chestsOpened >= 10)) {
+      const r11 = unlockCG('cg_11');
+      if (r11.newlyUnlocked && r11.cg) unlockedCg = r11.cg;
+    }
+
+    if (unlockedCg) {
+      showMemoryUnlockToast(unlockedCg);
+      spawnDamageNumber(chest.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), 'MEMORY CG!', '#fde047', true);
+    } else {
+      player.hp = player.maxHp;
+      player.mp = player.maxMp;
+      player.np = 100;
+      player.kills += 5;
+      const killEl = document.getElementById('kill-val');
+      if (killEl) killEl.textContent = player.kills;
+      spawnDamageNumber(chest.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), '+500 PTS // FULL RESTORE', '#fde047', true);
+      showBanner('SE.RA.PH 數據寶箱開啟', '全寶箱 CG 已收錄 // 獲得 +500 積分與 HP/MP/NP 全回復！', 2600, false);
+    }
+    saveGameProgress();
+  } catch (err) {
+    console.error('[handleDataChestOpened] 處理寶箱獎勵失敗：', err);
+  }
+}
 
 function toggleTitleBg() {
   titleBgIndex = (titleBgIndex + 1) % 2;
@@ -597,14 +1338,325 @@ const titleCarouselTimer = setInterval(() => {
   if (!isGameStarted) toggleTitleBg();
 }, 6000);
 
+// =========================================================================
+// [SE.RA.PH 最高難度鎖定系統] 初始鎖定，需於基本難度通關一次擊敗殺生院祈荒後方永久解鎖
+// =========================================================================
+const SERAPH_UNLOCK_KEY = 'meltryllis_ccc_seraph_unlocked';
+
+function isSeraphDifficultyUnlocked() {
+  try {
+    return localStorage.getItem(SERAPH_UNLOCK_KEY) === '1';
+  } catch (e) {
+    return false;
+  }
+}
+
+function setSeraphDifficultyUnlocked(unlocked) {
+  try {
+    if (unlocked) {
+      localStorage.setItem(SERAPH_UNLOCK_KEY, '1');
+    } else {
+      localStorage.removeItem(SERAPH_UNLOCK_KEY);
+    }
+  } catch (e) {}
+  syncSeraphDifficultyLockUI();
+}
+
+function syncSeraphDifficultyLockUI() {
+  const unlocked = isSeraphDifficultyUnlocked();
+  const seraphBtn = document.getElementById('btn-diff-seraph') || document.querySelector('.diff-btn[data-diff="seraph"]');
+  const lockBadge = document.getElementById('seraph-lock-badge');
+  const descEl = document.getElementById('seraph-diff-desc');
+  if (seraphBtn) {
+    seraphBtn.classList.toggle('locked', !unlocked);
+    if (!unlocked && seraphBtn.classList.contains('active')) {
+      seraphBtn.classList.remove('active');
+      const stdBtn = document.querySelector('.diff-btn[data-diff="standard"]');
+      if (stdBtn) stdBtn.classList.add('active');
+      setDifficulty('standard');
+    }
+  }
+  if (lockBadge) lockBadge.style.display = unlocked ? 'none' : 'inline-block';
+  if (descEl) {
+    descEl.textContent = unlocked
+      ? '究極硬核考驗、高血量與緊湊變招'
+      : '需通關一次基本難度解鎖';
+  }
+  const devLockBtn = document.getElementById('dev-toggle-seraph-lock');
+  if (devLockBtn) {
+    devLockBtn.textContent = unlocked ? '🔒 切換：鎖定 SE.RA.PH 難度' : '🔓 切換：解鎖 SE.RA.PH 難度';
+  }
+}
+
 document.querySelectorAll('.diff-btn').forEach(btn => {
   btn.onclick = () => {
+    if (btn.dataset.diff === 'seraph' && !isSeraphDifficultyUnlocked()) {
+      SoundFX.playSlash(210, 0.08);
+      btn.classList.remove('lock-shake');
+      void btn.offsetWidth;
+      btn.classList.add('lock-shake');
+      showBanner('難度尚未解鎖', '需於 CASUAL 或 STANDARD 難度通關一次擊敗殺生院祈荒，即可解鎖 SE.RA.PH 難度', 2400, false);
+      return;
+    }
     document.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     setDifficulty(btn.dataset.diff);
     SoundFX.playSkillChime(580, 880);
   };
 });
+syncSeraphDifficultyLockUI();
+
+// =========================================================================
+// [免費復活（令咒靈基修復）與二度戰敗退回前 1 層探索系統]
+// =========================================================================
+function openReviveModal() {
+  isReviveModalOpen = true;
+  resetHeldInputs(true);
+  if (document.pointerLockElement === renderer.domElement) {
+    try { document.exitPointerLock(); } catch (e) {}
+  }
+  const titleEl = document.getElementById('revive-modal-title');
+  if (titleEl) titleEl.textContent = `靈基修復 // 剩餘 ${player.revivesRemaining} 次`;
+  const modal = document.getElementById('revive-modal');
+  if (modal) modal.classList.add('show');
+}
+
+function closeReviveModal() {
+  isReviveModalOpen = false;
+  const modal = document.getElementById('revive-modal');
+  if (modal) modal.classList.remove('show');
+}
+
+function executeFreeRevive() {
+  if (player.revivesRemaining <= 0) {
+    closeReviveModal();
+    openDefeatModal();
+    return;
+  }
+  player.revivesRemaining = Math.max(0, player.revivesRemaining - 1);
+  closeReviveModal();
+
+  // 若處於掌上平台則維持於掌心安全位置；否則保持原平台安全立足點
+  if (!palmArenaState.active && !isWorldWalkable(player.pos.x, player.pos.z)) {
+    const safeSpawn = getCurrentPlatformSpawnPos();
+    player.pos.copy(safeSpawn);
+  }
+  player.hp = Math.max(1, Math.round(player.maxHp * 0.60));
+  player.mp = Math.max(player.mp, Math.round(player.maxMp * 0.40));
+  player.dyingTimer = 0;
+  player.respawnHoldTimer = 0;
+  player.stunTimer = 0;
+  player.kiaraNpLockTimer = 0;
+  player.hurtFlashTimer = 0;
+  player.invulnTimer = 2.0;
+  player.state = 'idle';
+  player.stateTimer = 0;
+  player.comboStep = 0;
+  melt.setDissolveEffect(0);
+  melt.setHitFlash(0);
+  melt.tips.stunAura.visible = false;
+  melt.root.position.copy(player.pos);
+
+  SoundFX.playServantDissolve(true);
+  SoundFX.playSkillChime(587, 1174);
+  spawnShockwave(player.pos, 0xfbbf24, 8.5, 0.72);
+  spawnShockwave(player.pos, 0xf43f5e, 6.2, 0.52);
+  spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 26, 0xfde047, 7.2, 5.0);
+  showBanner('令咒發動 // 靈基修復完成', '已回復 60% HP 並賦予 2.0 秒無敵防護，繼續戰鬥！', 2600, false);
+}
+
+function openDefeatModal() {
+  isDefeatModalOpen = true;
+  resetHeldInputs(true);
+  if (document.pointerLockElement === renderer.domElement) {
+    try { document.exitPointerLock(); } catch (e) {}
+  }
+  const canRetreat = floorState.floor > 1;
+  const retreatBtn = document.getElementById('btn-defeat-retreat');
+  const tipBox = document.getElementById('defeat-retreat-tip');
+  const titleEl = document.getElementById('defeat-modal-title');
+  if (titleEl) {
+    titleEl.textContent = floorState.floor >= 7 ? '魔性菩薩討伐受挫 // 靈基解體' : `FLOOR - ${String(floorState.floor).padStart(2, '0')} 挑戰失敗`;
+  }
+  if (retreatBtn) {
+    retreatBtn.style.display = canRetreat ? 'block' : 'none';
+    if (canRetreat) {
+      const prevF = String(floorState.floor - 1).padStart(2, '0');
+      retreatBtn.textContent = `⟲ 退回前 1 層探索（FLOOR - ${prevF} // 累積強化）`;
+    }
+  }
+  if (tipBox) {
+    tipBox.innerHTML = canRetreat
+      ? '💡 <b>作戰建議：</b>建議返回上一層累積靈基強化後再戰（將完整保留目前等級、已習得技能與強化天賦）。'
+      : '💡 <b>作戰提示：</b>目前位於第 1 層，點擊「重新挑戰本層」可保留目前等級與靈基強化再次出擊。';
+  }
+  const modal = document.getElementById('defeat-modal');
+  if (modal) modal.classList.add('show');
+}
+
+function closeDefeatModal() {
+  isDefeatModalOpen = false;
+  const modal = document.getElementById('defeat-modal');
+  if (modal) modal.classList.remove('show');
+}
+
+function cleanupBattlefieldForReset() {
+  if (typeof window.__onKiaraPhase1NPEnd === 'function') {
+    try { window.__onKiaraPhase1NPEnd(); } catch (e) {}
+  }
+  if (palmArenaState.active) activateKiaraPalmArena(false);
+  clearBossWarnings(true);
+  clearBlackHoles();
+  setBossMusicMode(false);
+  for (const en of enemies) scene.remove(en.group);
+  enemies.length = 0;
+  updateBossHUD(null);
+  player.lockedTarget = null;
+  player.dyingTimer = 0;
+  player.respawnHoldTimer = 0;
+  player.stunTimer = 0;
+  player.kiaraNpLockTimer = 0;
+  player.hurtFlashTimer = 0;
+  player.invulnTimer = 1.6;
+  player.state = 'idle';
+  player.stateTimer = 0;
+  player.comboStep = 0;
+  player.hp = player.maxHp;
+  player.mp = player.maxMp;
+  player.revivesRemaining = 1;
+  melt.setDissolveEffect(0);
+  melt.setHitFlash(0);
+  melt.tips.stunAura.visible = false;
+}
+
+function retreatToPreviousFloor() {
+  closeDefeatModal();
+  cleanupBattlefieldForReset();
+  const prevFloor = Math.max(1, floorState.floor - 1);
+  floorState.floor = prevFloor;
+  applyFloorTheme(prevFloor);
+  syncThemeButtonLabel();
+  player.pos.set(0, 0, 0);
+  melt.root.position.copy(player.pos);
+  initFloorStageState();
+  document.getElementById('floor-title').textContent = `FLOOR - ${String(prevFloor).padStart(2, '0')}`;
+  document.getElementById('lv-text').textContent = `LV.${player.level}`;
+  LocalBGM.playMode('normal', true);
+  SoundFX.playSkillChime(587, 1174);
+  spawnShockwave(player.pos, 0x38bdf8, 8.5, 0.6);
+  saveGameProgress();
+  showBanner(
+    `退回 FLOOR - ${String(prevFloor).padStart(2, '0')} 探索`,
+    '已保留所有等級與靈基強化，重新探索寶箱與強化三選一後再戰！',
+    3000,
+    false
+  );
+}
+
+function retryCurrentFloor() {
+  closeDefeatModal();
+  cleanupBattlefieldForReset();
+  if (floorState.floor >= 7) {
+    startFloor7FinalBattle();
+    return;
+  }
+  applyFloorTheme(floorState.floor);
+  syncThemeButtonLabel();
+  player.pos.set(0, 0, 0);
+  melt.root.position.copy(player.pos);
+  initFloorStageState();
+  document.getElementById('floor-title').textContent = `FLOOR - ${String(floorState.floor).padStart(2, '0')}`;
+  LocalBGM.playMode('normal', true);
+  SoundFX.playSkillChime(523, 1046);
+  spawnShockwave(player.pos, 0x5ce1e6, 8.0, 0.55);
+  showBanner(`重新挑戰 FLOOR - ${String(floorState.floor).padStart(2, '0')}`, '免費復活次數已重置（剩餘 1 次）', 2200, false);
+}
+
+const btnConfirmRevive = document.getElementById('btn-confirm-revive');
+if (btnConfirmRevive) btnConfirmRevive.onclick = () => executeFreeRevive();
+
+const btnDeclineRevive = document.getElementById('btn-decline-revive');
+if (btnDeclineRevive) {
+  btnDeclineRevive.onclick = () => {
+    SoundFX.playSlash(280, 0.08);
+    closeReviveModal();
+    openDefeatModal();
+  };
+}
+
+const btnDefeatRetreat = document.getElementById('btn-defeat-retreat');
+if (btnDefeatRetreat) btnDefeatRetreat.onclick = () => retreatToPreviousFloor();
+
+const btnDefeatRetry = document.getElementById('btn-defeat-retry');
+if (btnDefeatRetry) btnDefeatRetry.onclick = () => retryCurrentFloor();
+
+const btnDefeatTitle = document.getElementById('btn-defeat-title');
+if (btnDefeatTitle) {
+  btnDefeatTitle.onclick = () => {
+    closeDefeatModal();
+    cleanupBattlefieldForReset();
+    isGameStarted = false;
+    resetHeldInputs(true);
+    document.getElementById('title-screen').classList.remove('hidden');
+    syncSeraphDifficultyLockUI();
+    LocalBGM.playMode('title', false);
+    refreshGalleryBadges();
+  };
+}
+
+// =========================================================================
+// [STARTUP SPLASH] 一次性啟動標題畫面（同分頁 sessionStorage 僅首次播放，點擊可提前淡出）
+// =========================================================================
+const STARTUP_SPLASH_SESSION_KEY = 'meltryllis_ccc_splash_shown';
+(function initStartupSplashOnce() {
+  const splashEl = document.getElementById('startup-splash');
+  if (!splashEl) return;
+  let alreadyShown = false;
+  try {
+    alreadyShown = sessionStorage.getItem(STARTUP_SPLASH_SESSION_KEY) === '1';
+  } catch (e) {}
+  if (alreadyShown) return;
+
+  try {
+    sessionStorage.setItem(STARTUP_SPLASH_SESSION_KEY, '1');
+  } catch (e) {}
+
+  splashEl.classList.add('active');
+  splashEl.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      splashEl.classList.add('revealed');
+    });
+  });
+
+  let dismissed = false;
+  let autoTimer = null;
+  const dismissSplash = () => {
+    if (dismissed) return;
+    dismissed = true;
+    if (autoTimer) {
+      clearTimeout(autoTimer);
+      autoTimer = null;
+    }
+    window.removeEventListener('keydown', onSplashKey);
+    splashEl.classList.add('fade-out');
+    setTimeout(() => {
+      splashEl.classList.remove('active', 'revealed', 'fade-out');
+      splashEl.setAttribute('aria-hidden', 'true');
+    }, 860);
+  };
+
+  const onSplashKey = (e) => {
+    if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+      dismissSplash();
+    }
+  };
+
+  splashEl.addEventListener('click', dismissSplash);
+  window.addEventListener('keydown', onSplashKey);
+  // 淡入並停留展示約 3.0 秒後柔和淡出進入主標題畫面
+  autoTimer = setTimeout(dismissSplash, 3050);
+})();
 
 const btnToggleTitleBg = document.getElementById('btn-toggle-title-bg');
 if (btnToggleTitleBg) {
@@ -617,6 +1669,7 @@ if (btnToggleTitleBg) {
 const btnOpenGuide = document.getElementById('btn-open-guide');
 if (btnOpenGuide) {
   btnOpenGuide.onclick = () => {
+    SoundFX.playSlash(640, 0.08);
     document.getElementById('guide-modal').classList.add('show');
   };
 }
@@ -628,16 +1681,63 @@ if (btnCloseGuide) {
   };
 }
 
+const guideModalEl = document.getElementById('guide-modal');
+if (guideModalEl) {
+  guideModalEl.addEventListener('click', (e) => {
+    if (e.target === guideModalEl) guideModalEl.classList.remove('show');
+  });
+}
+
+const patchNotesModalEl = document.getElementById('patch-notes-modal');
+const btnOpenPatchNotes = document.getElementById('btn-open-patch-notes');
+if (btnOpenPatchNotes && patchNotesModalEl) {
+  btnOpenPatchNotes.onclick = () => {
+    SoundFX.playSkillChime(620, 1080);
+    patchNotesModalEl.classList.add('show');
+  };
+}
+const btnClosePatchNotes = document.getElementById('btn-close-patch-notes');
+if (btnClosePatchNotes && patchNotesModalEl) {
+  btnClosePatchNotes.onclick = () => {
+    SoundFX.playSlash(580, 0.08);
+    patchNotesModalEl.classList.remove('show');
+  };
+}
+if (patchNotesModalEl) {
+  patchNotesModalEl.addEventListener('click', (e) => {
+    if (e.target === patchNotesModalEl) patchNotesModalEl.classList.remove('show');
+  });
+}
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (patchNotesModalEl && patchNotesModalEl.classList.contains('show')) {
+      patchNotesModalEl.classList.remove('show');
+    } else if (guideModalEl && guideModalEl.classList.contains('show')) {
+      guideModalEl.classList.remove('show');
+    }
+  }
+});
+
 const btnGameStart = document.getElementById('btn-game-start');
 if (btnGameStart) {
   btnGameStart.onclick = () => {
-    LocalBGM.playMode('normal', true);
+    // 確保在 SE.RA.PH 尚未解鎖時不會誤用鎖定難度開局
+    if (getDifficultyConfig().id === 'seraph' && !isSeraphDifficultyUnlocked()) {
+      setDifficulty('standard');
+      syncSeraphDifficultyLockUI();
+    }
+    player.revivesRemaining = 1;
     isGameStarted = true;
     clearInterval(titleCarouselTimer);
     document.getElementById('title-screen').classList.add('hidden');
     SoundFX.playNoblePhantasm();
-    VoiceFX.play('battleStart');
-    showBanner('SE.RA.PH // 迷宮探索開始', '往平台深處探索前進，善用 Shift 完美閃避反擊！', 2400, false);
+    if (floorState.floor >= 7) {
+      startFloor7FinalBattle();
+    } else {
+      LocalBGM.playMode('normal', true);
+      VoiceFX.play('battleStart');
+      showBanner('SE.RA.PH // 迷宮探索開始', '往平台深處探索前進，善用 Shift 完美閃避反擊！', 2400, false);
+    }
     if (pendingTalentPicks > 0) {
       setTimeout(() => {
         if (isGameStarted && !isTalentModalOpen && pendingTalentPicks > 0) {
@@ -806,6 +1906,22 @@ function queueTalentPick(count = 1, forceUnlockE = false) {
   }
 }
 
+// 金色技能 3 層優先序權重：Tier 1 解鎖新主動技能 (100) > Tier 2 解鎖派生連招 (40) > Tier 3 純數值/效果強化 (10)
+const GOLD_TIER1_SKILL_IDS = new Set(['unlock_skill_e', 'unlock_skill_r', 'unlock_skill_f']);
+const GOLD_TIER2_DERIVE_IDS = new Set([
+  'skill_e_evolve',
+  'dodge_swallow_evolve',
+  'skill_q_followup_evolve',
+  'skill_r_derive_evolve'
+]);
+
+function getGoldCardWeight(card) {
+  if (!card) return 1;
+  if (GOLD_TIER1_SKILL_IDS.has(card.id)) return 100;
+  if (GOLD_TIER2_DERIVE_IDS.has(card.id)) return 40;
+  return 10;
+}
+
 function buildTalentChoices(forceUnlockE) {
   const eligible = TALENT_POOL.filter(t => {
     const rank = getTalentRank(t.id);
@@ -827,6 +1943,19 @@ function buildTalentChoices(forceUnlockE) {
     if (pool.length === 0) return null;
     return pool[Math.floor(Math.random() * pool.length)];
   };
+  // 依 3 層優先序加權抽選金卡（Tier 1 主動技 100 : Tier 2 派生技 40 : Tier 3 純效果 10）
+  const pickWeightedGold = (arr) => {
+    const pool = arr.filter(c => !usedIds.has(c.id));
+    if (pool.length === 0) return null;
+    let totalW = 0;
+    for (let i = 0; i < pool.length; i++) totalW += getGoldCardWeight(pool[i]);
+    let roll = Math.random() * totalW;
+    for (let i = 0; i < pool.length; i++) {
+      roll -= getGoldCardWeight(pool[i]);
+      if (roll <= 0) return pool[i];
+    }
+    return pool[pool.length - 1];
+  };
 
   // 首次擊敗中級 BOSS 時必出「習得技能：E 灼燒臟腑」
   if (forceUnlockE) {
@@ -837,10 +1966,11 @@ function buildTalentChoices(forceUnlockE) {
   const golds = eligible.filter(t => t.rarity === 'gold');
   const purples = eligible.filter(t => t.rarity === 'purple');
   const blues = eligible.filter(t => t.rarity === 'blue');
+  const hasHighTierGold = golds.some(c => !usedIds.has(c.id) && (GOLD_TIER1_SKILL_IDS.has(c.id) || GOLD_TIER2_DERIVE_IDS.has(c.id)));
 
-  // 平衡抽選三類卡片：優先保證至少 1 張技能解鎖/進化金卡（若卡池仍有），搭配紫卡與藍卡
-  if (picks.length === 0 && golds.length > 0 && Math.random() < 0.82) {
-    tryAdd(pickRandomFrom(golds));
+  // 只要仍有未習得的 Tier 1 主動技能或 Tier 2 派生技，必定優先釋出 1 張加權金卡，確保中前期穩健組建完整操作套組
+  if (picks.length === 0 && golds.length > 0 && (hasHighTierGold || Math.random() < 0.82)) {
+    tryAdd(pickWeightedGold(golds));
   }
   if (picks.length < 3 && purples.length > 0 && Math.random() < 0.65) {
     tryAdd(pickRandomFrom(purples));
@@ -849,10 +1979,16 @@ function buildTalentChoices(forceUnlockE) {
     tryAdd(pickRandomFrom(blues));
   }
 
-  const remaining = eligible.filter(c => !usedIds.has(c.id)).sort(() => Math.random() - 0.5);
-  for (const c of remaining) {
-    if (picks.length >= 3) break;
-    tryAdd(c);
+  // 剩餘欄位：若仍有高優先序金卡優先以權重補足，再混合其餘卡片
+  while (picks.length < 3) {
+    const unusedGolds = golds.filter(c => !usedIds.has(c.id));
+    if (unusedGolds.length > 0 && Math.random() < 0.55) {
+      tryAdd(pickWeightedGold(unusedGolds));
+      continue;
+    }
+    const remaining = eligible.filter(c => !usedIds.has(c.id));
+    if (remaining.length === 0) break;
+    tryAdd(remaining[Math.floor(Math.random() * remaining.length)]);
   }
 
   // 若非強制鎖定第 1 位，微幅打亂顯示順序；若強制包含 E 解鎖卡則保留鮮明位置
@@ -864,14 +2000,13 @@ function buildTalentChoices(forceUnlockE) {
 
 function openTalentSelectionModal() {
   if (pendingTalentPicks <= 0) pendingTalentPicks = 1;
+  if (!isTalentModalOpen) {
+    wasPointerLockedBeforeModal = (document.pointerLockElement === renderer.domElement);
+  }
   isTalentModalOpen = true;
-  isLeftMouseDown = false;
-  shiftState.down = false;
-  shiftState.holdTime = 0;
-  shiftState.isSkating = false;
-  shiftState.earlyDodgeTimer = 0;
+  resetHeldInputs(true);
   if (document.pointerLockElement === renderer.domElement) {
-    document.exitPointerLock();
+    try { document.exitPointerLock(); } catch (e) {}
   }
 
   const mustIncludeE = forceUnlockEOnNextModal;
@@ -905,7 +2040,10 @@ function openTalentSelectionModal() {
       <div class="talent-desc">${t.desc}</div>
       <div class="talent-rank">${rankLabel}</div>
     `;
-    card.onclick = () => selectTalent(t);
+    card.onclick = (e) => {
+      e.stopPropagation();
+      selectTalent(t);
+    };
     row.appendChild(card);
   });
 
@@ -914,40 +2052,61 @@ function openTalentSelectionModal() {
 
 function selectTalent(talent) {
   if (!talent || !isTalentModalOpen) return;
-  player.talents[talent.id] = (player.talents[talent.id] || 0) + 1;
 
-  if (talent.id === 'unlock_skill_e') {
-    player.unlockedSkills.e = true;
-  } else if (talent.id === 'unlock_skill_r') {
-    player.unlockedSkills.r = true;
-  } else if (talent.id === 'unlock_skill_f') {
-    player.unlockedSkills.f = true;
-  } else if (talent.id === 'mp_flow') {
-    player.maxMp += 50;
-    player.mp = player.maxMp;
-  } else if (talent.id === 'saint_graph') {
-    player.maxHp += 300;
-    player.hp = Math.min(player.maxHp, player.hp + 300);
+  try {
+    player.talents[talent.id] = (player.talents[talent.id] || 0) + 1;
+
+    if (talent.id === 'unlock_skill_e') {
+      player.unlockedSkills.e = true;
+    } else if (talent.id === 'unlock_skill_r') {
+      player.unlockedSkills.r = true;
+    } else if (talent.id === 'unlock_skill_f') {
+      player.unlockedSkills.f = true;
+    } else if (talent.id === 'mp_flow') {
+      player.maxMp += 50;
+      player.mp = player.maxMp;
+    } else if (talent.id === 'saint_graph') {
+      player.maxHp += 300;
+      player.hp = Math.min(player.maxHp, player.hp + 300);
+    }
+
+    pendingTalentPicks = Math.max(0, pendingTalentPicks - 1);
+    currentTalentPicks = [];
+    updateAcquiredTalentsUI();
+
+    SoundFX.playSkillChime(660, 1320);
+    const waveColor = talent.rarity === 'gold' ? 0xfbbf24 : (talent.rarity === 'purple' ? 0xc084fc : 0x38bdf8);
+    spawnShockwave(player.pos, waveColor, 6.5, 0.5);
+    const subLabel = talent.maxRank === 1
+      ? 'SPECIAL UNLOCK // 進度已自動存檔'
+      : `LV.${player.talents[talent.id]} // 進度已自動存檔`;
+    showBanner(`獲得強化：${talent.title}`, subLabel, 2200, false);
+    saveGameProgress();
+  } catch (err) {
+    console.error('[selectTalent] 強化套用異常：', err);
+    pendingTalentPicks = Math.max(0, pendingTalentPicks - 1);
   }
-
-  pendingTalentPicks = Math.max(0, pendingTalentPicks - 1);
-  currentTalentPicks = [];
-  updateAcquiredTalentsUI();
-
-  SoundFX.playSkillChime(660, 1320);
-  const waveColor = talent.rarity === 'gold' ? 0xfbbf24 : (talent.rarity === 'purple' ? 0xc084fc : 0x38bdf8);
-  spawnShockwave(player.pos, waveColor, 6.5, 0.5);
-  const subLabel = talent.maxRank === 1
-    ? 'SPECIAL UNLOCK // 進度已自動存檔'
-    : `LV.${player.talents[talent.id]} // 進度已自動存檔`;
-  showBanner(`獲得強化：${talent.title}`, subLabel, 2200, false);
-  saveGameProgress();
 
   if (pendingTalentPicks > 0) {
     openTalentSelectionModal();
   } else {
-    document.getElementById('talent-modal').classList.remove('show');
+    // 確保關閉選單並完整恢復遊戲主迴圈、鍵鼠輸入與自由視角狀態
+    const modal = document.getElementById('talent-modal');
+    if (modal) modal.classList.remove('show');
     isTalentModalOpen = false;
+    isPauseModalOpen = false;
+    player.hitStopTimer = 0;
+    player.npFreezeTimer = 0;
+    if (player.state === 'hurt') player.state = 'idle';
+    resetHeldInputs(true);
+    try { clock.getDelta(); } catch (e) {}
+    if (wasPointerLockedBeforeModal) {
+      wasPointerLockedBeforeModal = false;
+      try {
+        const req = renderer.domElement.requestPointerLock();
+        if (req && typeof req.catch === 'function') req.catch(() => {});
+      } catch (e) {}
+    }
   }
 }
 
@@ -970,10 +2129,25 @@ const camState = {
 camera.fov = 58;
 camera.updateProjectionMatrix();
 
+const _enemyHitPosTmp = new THREE.Vector3();
+function getEnemyHitPos(en, refPos = player.pos, out = _enemyHitPosTmp) {
+  if (en && typeof en.getHitPoint === 'function') {
+    return en.getHitPoint(refPos, out);
+  }
+  return out.copy(en.group.position);
+}
+function getEnemyDist(en, refPos = player.pos) {
+  return refPos.distanceTo(getEnemyHitPos(en, refPos));
+}
+function getEnemyDist2D(en, refPos = player.pos) {
+  const hp = getEnemyHitPos(en, refPos);
+  return Math.hypot(refPos.x - hp.x, refPos.z - hp.z);
+}
+
 function cycleLockOnTarget() {
   const candidates = enemies
-    .filter(en => en.hp > 0 && !(en.dyingTimer > 0) && player.pos.distanceTo(en.group.position) <= 26)
-    .sort((a, b) => player.pos.distanceTo(a.group.position) - player.pos.distanceTo(b.group.position));
+    .filter(en => en.hp > 0 && !(en.dyingTimer > 0) && getEnemyDist(en, player.pos) <= 28)
+    .sort((a, b) => getEnemyDist(a, player.pos) - getEnemyDist(b, player.pos));
 
   if (candidates.length === 0) {
     player.lockedTarget = null;
@@ -1007,7 +2181,9 @@ function updateLockOnReticle() {
   }
 
   const target = player.lockedTarget;
-  const focusPos = target.group.position.clone().add(new THREE.Vector3(0, target.isBoss ? 2.8 : (target.isMidBoss ? 2.0 : 1.15), 0));
+  const focusPos = getEnemyHitPos(target, player.pos, new THREE.Vector3()).add(
+    new THREE.Vector3(0, target.kind === 'kiaraBoss' && target.phase === 'PHASE_2_GIANT' ? 2.4 : (target.isBoss ? 2.8 : (target.isMidBoss ? 2.0 : 1.15)), 0)
+  );
   const projected = focusPos.clone().project(camera);
 
   if (projected.z > 1) {
@@ -1070,6 +2246,8 @@ const btnCycleTheme = document.getElementById('btn-cycle-theme');
 if (btnCycleTheme) {
   btnCycleTheme.onclick = () => {
     const { theme } = cycleSceneTheme();
+    updateWorldChunks(player.pos.x, player.pos.z, null);
+    player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
     syncThemeButtonLabel();
     SoundFX.playSkillChime(580, 960);
     showBanner(theme.name, theme.sub, 2000, false);
@@ -1090,7 +2268,7 @@ function openDevFloorPanel() {
   if (!devPanelEl) {
     devPanelEl = document.createElement('div');
     devPanelEl.style.cssText = `
-      position: fixed; bottom: 64px; right: 5%; z-index: 150;
+      position: fixed; bottom: 165px; right: 48px; z-index: 150;
       background: rgba(12, 18, 42, 0.94); border: 2px solid #ff66c4;
       border-radius: 10px; padding: 14px 18px; color: #e6f4ff;
       box-shadow: 0 0 24px rgba(255, 102, 196, 0.55); font-size: 13px;
@@ -1108,11 +2286,164 @@ function openDevFloorPanel() {
           套用樓層
         </button>
       </div>
+      <div style="display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+        <button id="dev-spawn-chest"
+          style="flex:1; min-width:110px; padding:4px 8px; border-radius:4px; border:1px solid #7df9ff; background:#0e3a6e; color:#e0f7ff; font-weight:700; cursor:pointer; font-size:12px;">
+          📦 生成數據寶箱
+        </button>
+        <button id="dev-spawn-sakurabot"
+          style="flex:1; min-width:115px; padding:4px 8px; border-radius:4px; border:1px solid #f4a6c5; background:#6b184f; color:#fff0f7; font-weight:700; cursor:pointer; font-size:12px;">
+          🤖 生成 Sakura Bot
+        </button>
+        <button id="dev-spawn-sakurahand"
+          style="flex:1; min-width:120px; padding:4px 8px; border-radius:4px; border:1px solid #ffd1e3; background:#7a1c54; color:#ffe6f2; font-weight:700; cursor:pointer; font-size:12px;">
+          ✋ 生成 Sakura Hand
+        </button>
+      </div>
+      <div style="display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+        <button id="dev-spawn-kiara-p1"
+          style="flex:1; min-width:140px; padding:4px 8px; border-radius:4px; border:1px solid #fde047; background:linear-gradient(90deg,#6b1046,#a21caf); color:#fef08a; font-weight:800; cursor:pointer; font-size:12px;">
+          🪷 生成殺生院（Phase 1 人型）
+        </button>
+        <button id="dev-kiara-p2"
+          style="flex:1; min-width:155px; padding:4px 8px; border-radius:4px; border:1px solid #fbbf24; background:linear-gradient(90deg,#92400e,#d97706); color:#fffbeb; font-weight:800; cursor:pointer; font-size:12px;">
+          ✨ 切換殺生院 Phase 2 巨型演出
+        </button>
+        <button id="dev-kiara-p1-np"
+          style="flex:1; min-width:155px; padding:4px 8px; border-radius:4px; border:1px solid #f472b6; background:linear-gradient(90deg,#4c0519,#9d174d); color:#ffe4f5; font-weight:800; cursor:pointer; font-size:12px;">
+          🌸 播放殺生院寶具演出
+        </button>
+        <button id="dev-unlock-all-cg"
+          style="flex:1; min-width:140px; padding:4px 8px; border-radius:4px; border:1px solid #7df9ff; background:linear-gradient(90deg,#0c4a6e,#1d4ed8); color:#e0f7ff; font-weight:800; cursor:pointer; font-size:12px;">
+          🖼 一鍵解鎖全部 CG
+        </button>
+      </div>
+      <div style="display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+        <button id="dev-preview-epilogue"
+          style="flex:1; min-width:165px; padding:4px 8px; border-radius:4px; border:1px solid #f9a8d4; background:linear-gradient(90deg,#831843,#be185d); color:#fff1f2; font-weight:800; cursor:pointer; font-size:12px;">
+          🎬 預覽通關後日談輪播
+        </button>
+        <button id="dev-test-cg14-toast"
+          style="flex:1; min-width:165px; padding:4px 8px; border-radius:4px; border:1px solid #ff1e56; background:linear-gradient(90deg,#18020c,#7f1d1d); color:#ffe4e6; font-weight:800; cursor:pointer; font-size:12px;">
+          ⚡ 測試 CG14 故障解鎖彈窗
+        </button>
+      </div>
+      <div style="display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+        <button id="dev-toggle-seraph-lock"
+          style="flex:1; min-width:180px; padding:4px 8px; border-radius:4px; border:1px solid #f43f5e; background:linear-gradient(90deg,#3b0764,#881337); color:#ffe4e6; font-weight:800; cursor:pointer; font-size:12px;">
+          🔓 切換：解鎖 SE.RA.PH 難度
+        </button>
+      </div>
       <div style="font-size:11px; color:#94a3b8;">
         提示：套用後自動補發對應樓層數之靈基強化 3 選 1 次數，按 GAME START 立即測試
       </div>
     `;
     document.body.appendChild(devPanelEl);
+
+    document.getElementById('dev-spawn-chest').onclick = () => {
+      const spot = findLootChestSpot(player.pos.clone().add(new THREE.Vector3(Math.sin(player.yaw) * 4.0, 0, Math.cos(player.yaw) * 4.0)));
+      spawnDataChest(spot);
+      SoundFX.playSkillChime(660, 1320);
+      showBanner('DEV: SE.RA.PH 數據寶箱已投放', '靠近發光寶箱即可開啟並抽取記憶碎片', 2000, false);
+    };
+
+    document.getElementById('dev-spawn-sakurabot').onclick = () => {
+      const fwdX = Math.sin(player.yaw);
+      const fwdZ = Math.cos(player.yaw);
+      let sx = player.pos.x + fwdX * 7.5;
+      let sz = player.pos.z + fwdZ * 7.5;
+      if (!isWorldWalkable(sx, sz) || !isPositionClearOfObstacles(sx, sz, 1.3)) {
+        for (let a = 0; a < 12; a++) {
+          const ang = player.yaw + (a * Math.PI) / 6;
+          const tx = player.pos.x + Math.sin(ang) * 6.5;
+          const tz = player.pos.z + Math.cos(ang) * 6.5;
+          if (isWorldWalkable(tx, tz) && isPositionClearOfObstacles(tx, tz, 1.2)) {
+            sx = tx;
+            sz = tz;
+            break;
+          }
+        }
+      }
+      spawnEnemy(sx, sz, false, false, 'sakuraBot');
+      SoundFX.playSkillChime(523, 987);
+      showBanner('DEV: Sakura Bot (ID: 9939190) 已生成', '可實機測試重裝櫻水壺建模與 7 種動作狀態（IDLE/MOVE/BUFF/HIT/連射/重砲/跳砸）', 2400, false);
+    };
+
+    document.getElementById('dev-spawn-sakurahand').onclick = () => {
+      // 略向側前方偏移生成，方便與 Sakura Bot 同場測試補血連線與花瓣緩速結界
+      const spawnYaw = player.yaw + 0.34;
+      let sx = player.pos.x + Math.sin(spawnYaw) * 7.2;
+      let sz = player.pos.z + Math.cos(spawnYaw) * 7.2;
+      if (!isWorldWalkable(sx, sz) || !isPositionClearOfObstacles(sx, sz, 1.2)) {
+        for (let a = 0; a < 12; a++) {
+          const ang = player.yaw + (a * Math.PI) / 6;
+          const tx = player.pos.x + Math.sin(ang) * 6.2;
+          const tz = player.pos.z + Math.cos(ang) * 6.2;
+          if (isWorldWalkable(tx, tz) && isPositionClearOfObstacles(tx, tz, 1.1)) {
+            sx = tx;
+            sz = tz;
+            break;
+          }
+        }
+      }
+      spawnEnemy(sx, sz, false, false, 'sakuraHand');
+      SoundFX.playSkillChime(587, 1174);
+      showBanner('DEV: Sakura Hand (ID: 9939200) 已生成', '固定支援控場單位：可測試櫻脈補血連線、花瓣緩速結界、近身震波與近戰打斷', 2500, false);
+    };
+
+    document.getElementById('dev-spawn-kiara-p1').onclick = () => {
+      let sx = player.pos.x + Math.sin(player.yaw) * 9.0;
+      let sz = player.pos.z + Math.cos(player.yaw) * 9.0;
+      if (!isWorldWalkable(sx, sz)) {
+        sx = player.pos.x + Math.sin(player.yaw) * 5.5;
+        sz = player.pos.z + Math.cos(player.yaw) * 5.5;
+      }
+      spawnKiaraBoss(sx, sz, player.pos);
+    };
+
+    document.getElementById('dev-kiara-p2').onclick = () => {
+      triggerActiveKiaraPhase2(player.pos, (s) => { camState.shake = s; });
+    };
+
+    document.getElementById('dev-kiara-p1-np').onclick = () => {
+      if (player.pos.y > 25) {
+        const safePos = getCurrentPlatformSpawnPos();
+        player.pos.copy(safePos);
+        melt.root.position.copy(safePos);
+      }
+      triggerKiaraPhase1NP(player.pos, (s) => { camState.shake = s; });
+    };
+
+    document.getElementById('dev-unlock-all-cg').onclick = () => {
+      unlockAllCGs();
+      const prog = getGalleryProgress();
+      SoundFX.playSkillChime(660, 1568);
+      showBanner('DEV: 記憶相簿全解鎖完成', `已解鎖全部 ${prog.unlocked} / ${prog.total} 張記憶 CG（按 [G] 或開啟相簿即可鑑賞）`, 2600, false);
+    };
+
+    document.getElementById('dev-preview-epilogue').onclick = () => {
+      startEpilogueCarousel({ previewAll: true, returnToGallery: false });
+    };
+
+    document.getElementById('dev-test-cg14-toast').onclick = () => {
+      const cg09 = GALLERY_CGS.find(c => c.id === 'cg_09');
+      const cg14 = GALLERY_CGS.find(c => c.id === 'cg_14');
+      if (cg09) showMemoryUnlockToast(cg09, 'EPILOGUE 01 // 櫻粉金掃光解鎖彈窗預覽');
+      if (cg14) showMemoryUnlockToast(cg14, 'SECRET // ALTER 反轉故障與斜切速度線特效預覽');
+    };
+
+    document.getElementById('dev-toggle-seraph-lock').onclick = () => {
+      const nextState = !isSeraphDifficultyUnlocked();
+      setSeraphDifficultyUnlocked(nextState);
+      SoundFX.playSkillChime(nextState ? 784 : 330, nextState ? 1568 : 220);
+      showBanner(
+        nextState ? 'DEV: 已解鎖 SE.RA.PH 難度' : 'DEV: 已重設鎖定 SE.RA.PH 難度',
+        nextState ? '現在可於標題畫面選擇 [SE.RA.PH // 櫻之深淵]' : '標題畫面已恢復為「需通關一次基本難度解鎖」鎖定狀態',
+        2200,
+        false
+      );
+    };
+    syncSeraphDifficultyLockUI();
 
     document.getElementById('dev-apply-floor').onclick = () => {
       const targetFloor = Math.max(1, parseInt(document.getElementById('dev-floor-input').value, 10) || 1);
@@ -1129,8 +2460,9 @@ function openDevFloorPanel() {
         2400,
         false
       );
-      if (isGameStarted && !isTalentModalOpen) {
-        openTalentSelectionModal();
+      if (isGameStarted) {
+        if (targetFloor === 7) startFloor7FinalBattle();
+        if (!isTalentModalOpen) openTalentSelectionModal();
       }
     };
   }
@@ -1150,6 +2482,23 @@ window.addEventListener('keydown', e => {
 });
 
 window.addEventListener('keydown', e => {
+  if (isGalleryOpen()) return;
+  if (e.key === 'Escape') {
+    if (document.pointerLockElement === renderer.domElement) return;
+    if (isAudioModalOpen) {
+      isAudioModalOpen = false;
+      document.getElementById('audio-modal').classList.remove('show');
+      return;
+    }
+    if (isPauseModalOpen) {
+      closePauseModal();
+      return;
+    }
+    if (isGameStarted && !isTalentModalOpen && !isReviveModalOpen && !isDefeatModalOpen && !isEndingSequenceOpen) {
+      openPauseModal();
+      return;
+    }
+  }
   if (isTalentModalOpen) {
     if (e.key === '1' || e.key === '2' || e.key === '3') {
       const pickIdx = parseInt(e.key, 10) - 1;
@@ -1160,7 +2509,7 @@ window.addEventListener('keydown', e => {
     }
     return;
   }
-  if (!isGameStarted || isAudioModalOpen || player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0) return;
+  if (!isGameStarted || isAnyOverlayModalOpen() || player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 || player.kiaraNpLockTimer > 0) return;
   if (e.code === 'Tab') {
     e.preventDefault();
     cycleLockOnTarget();
@@ -1179,12 +2528,13 @@ window.addEventListener('keydown', e => {
       }
     }
   }
-  if (k === 'q') triggerSkillQ();
+  if (k === 'q' && !e.repeat) triggerSkillQ();
   if (k === 'e') triggerSkillE();
   if (k === 'r') triggerSkillR();
   if (k === 'f') triggerSkillF();
   if (k === 'c') toggleInspectCamera();
   if (k === 'v') toggleFreeMouseLook();
+  if (k === 'g') { SoundFX.playSkillChime(580, 1080); openGalleryModal(); }
   if (e.code === 'Space') { e.preventDefault(); triggerNoblePhantasm(); }
   if (k === '1') switchAscension(1, true);
   if (k === '3') switchAscension(3, true);
@@ -1193,20 +2543,31 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => {
   const k = e.key.toLowerCase();
   keys[k] = false;
+  // 靈基 1 長按 [Q] 蓄力：放開 Q 立即收勢釋放「側踢 → 前翻下劈」兩段基礎斬擊
+  if (
+    k === 'q' && player.state === 'skillQ' && player.ascension === 1 &&
+    player.skillQ_data && player.skillQ_data.phase === 'stance'
+  ) {
+    const qd = player.skillQ_data;
+    qd.phase = 'attack';
+    qd.attackTimer = 0;
+    qd.attackDur = 1.50;
+    melt.tips.shieldAura.visible = (player.buffTimer > 0 && player.buffType === 'shield');
+  }
   if (k === 'shift' && shiftState.down) {
     const wasTap = shiftState.holdTime <= 0.18 && !shiftState.isSkating;
     shiftState.down = false;
     shiftState.holdTime = 0;
     shiftState.isSkating = false;
-    if (wasTap && isGameStarted && !isTalentModalOpen && !isAudioModalOpen) {
+    if (wasTap && isGameStarted && !isAnyOverlayModalOpen()) {
       startDash();
     }
   }
 });
 
 window.addEventListener('mousedown', e => {
-  if (!isGameStarted || isTalentModalOpen || isAudioModalOpen || player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0) return;
-  if (e.target.tagName === 'BUTTON' || e.target.closest('.talent-card') || e.target.closest('#audio-modal') || e.target.closest('#talent-summary-wrap')) return;
+  if (!isGameStarted || isAnyOverlayModalOpen() || player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 || player.kiaraNpLockTimer > 0) return;
+  if (e.target.tagName === 'BUTTON' || e.target.closest('.talent-card') || e.target.closest('#audio-modal') || e.target.closest('#talent-summary-wrap') || e.target.closest('#pause-modal') || e.target.closest('#gallery-modal') || e.target.closest('#cg-lightbox')) return;
   if (e.button === 0) {
     isLeftMouseDown = true;
     triggerNormalAttack();
@@ -1218,7 +2579,7 @@ window.addEventListener('mousedown', e => {
 });
 
 window.addEventListener('mousemove', e => {
-  if (!isGameStarted || isTalentModalOpen || isAudioModalOpen || player.state === 'npMeltout') return;
+  if (!isGameStarted || isAnyOverlayModalOpen() || player.state === 'npMeltout') return;
   if (document.pointerLockElement === renderer.domElement) {
     camState.yaw -= e.movementX * 0.0038;
     camState.pitch = Math.max(-CAM_MAX_UPWARD_PITCH, Math.min(1.12, camState.pitch + e.movementY * 0.0032));
@@ -1236,49 +2597,50 @@ window.addEventListener('mouseup', e => {
   if (e.button === 2) camState.isDragging = false;
 });
 window.addEventListener('blur', () => {
-  isLeftMouseDown = false;
-  camState.isDragging = false;
-  shiftState.down = false;
-  shiftState.holdTime = 0;
-  shiftState.isSkating = false;
-  shiftState.earlyDodgeTimer = 0;
+  resetHeldInputs();
 });
 window.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('wheel', e => {
-  if (!isGameStarted || isTalentModalOpen || isAudioModalOpen || player.state === 'npMeltout') return;
+  if (!isGameStarted || isAnyOverlayModalOpen() || player.state === 'npMeltout') return;
   camState.distance = Math.max(1.5, Math.min(24.0, camState.distance + e.deltaY * 0.008));
 });
 
 // 支援「動作取消（Action Cancel）」：allowCancelAttack = true 時可中斷普攻直接施放技能
 function isBusy(allowCancelAttack = false) {
-  if (player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0) return true;
+  if (player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 || player.kiaraNpLockTimer > 0) return true;
   if (
     player.state === 'npMeltout' || player.state === 'perfectDodge' ||
-    player.state === 'perfectCounter' || player.state === 'hurt' || player.state === 'ascSwitch'
+    player.state === 'perfectCounter' || player.state === 'hurt' || player.state === 'ascSwitch' ||
+    player.state === 'dodgeBackflip'
   ) return true;
   if (player.state.startsWith('skill') || player.state === 'dash') return true;
   if (!allowCancelAttack && player.state.startsWith('attack')) return true;
   return false;
 }
 
+function findNearestAliveEnemy(fromPos, maxRange = 18.0) {
+  let nearest = null;
+  let minDist = maxRange;
+  for (let i = 0; i < enemies.length; i++) {
+    const en = enemies[i];
+    if (en.hp <= 0 || en.dyingTimer > 0) continue;
+    const d = getEnemyDist(en, fromPos);
+    if (d < minDist) { minDist = d; nearest = en; }
+  }
+  return nearest;
+}
+
 function autoFaceTarget(maxRange = 7.0) {
   if (player.lockedTarget && player.lockedTarget.hp > 0 && !(player.lockedTarget.dyingTimer > 0)) {
-    player.yaw = Math.atan2(
-      player.lockedTarget.group.position.x - player.pos.x,
-      player.lockedTarget.group.position.z - player.pos.z
-    );
+    const hp = getEnemyHitPos(player.lockedTarget, player.pos);
+    player.yaw = Math.atan2(hp.x - player.pos.x, hp.z - player.pos.z);
     return;
   }
 
-  let nearest = null;
-  let minDist = maxRange;
-  for (const en of enemies) {
-    if (en.hp <= 0 || en.dyingTimer > 0) continue;
-    const d = player.pos.distanceTo(en.group.position);
-    if (d < minDist) { minDist = d; nearest = en; }
-  }
+  const nearest = findNearestAliveEnemy(player.pos, maxRange);
   if (nearest) {
-    player.yaw = Math.atan2(nearest.group.position.x - player.pos.x, nearest.group.position.z - player.pos.z);
+    const hp = getEnemyHitPos(nearest, player.pos);
+    player.yaw = Math.atan2(hp.x - player.pos.x, hp.z - player.pos.z);
   }
 }
 
@@ -1288,7 +2650,8 @@ function applyPlayerStun(duration = 1.35) {
     player.invulnTimer > 0 || player.state === 'ascSwitch' ||
     player.state === 'npMeltout' || player.state === 'dash' ||
     player.state === 'perfectDodge' || player.state === 'perfectCounter' ||
-    player.state === 'skillQ'
+    player.state === 'skillQ' || player.state === 'skillQ_follow' ||
+    player.state === 'skillR_follow' || player.state === 'dodgeBackflip'
   ) return;
   player.stunTimer = Math.max(player.stunTimer, duration);
   player.state = 'stunned';
@@ -1309,30 +2672,97 @@ function healPlayerFromFountain(hpAmt, mpAmt, fountainPos) {
   }
 }
 
-function takePlayerDamage(amount, sourcePos = null) {
-  // 完美閃避、完美反擊、寶具、技能Q、靈基變身與受擊短暫無敵幀全程無敵
-  // [靈基 1 魔劍吉賽爾] 舉起右膝架勢期間受擊 -> 觸發「魔劍反擊」並免傷增傷！
-  if (player.state === 'skillQ' && player.ascension === 1 && player.skillQ_data && player.stateTimer < 0.55) {
-    if (!player.skillQ_data.countered) {
-      player.skillQ_data.countered = true;
-      camState.shake = 0.28;
-      SoundFX.playSkillChime(880, 1760);
-      spawnCrossGlint(player.pos.clone().add(new THREE.Vector3(0, 1.15, 0)), 0xffd54f, 4.8, 0.45);
-      spawnShockwave(player.pos, 0xffd54f, 5.5, 0.35);
-      showBanner('魔劍反擊！', '防禦成功 // 後續吉賽爾劈擊傷害大幅提升 +60%', 1500, false);
+function takePlayerDamage(amount, sourcePos = null, options = null) {
+  const isDot = !!(options && options.isDot);
+  // [靈基 1 魔劍吉賽爾] 長按 Q 蓄力反擊架勢期間受擊 -> 立即格擋免傷、依蓄力倍率 (1.0x~1.8x) 施放「側踢 → 前翻下劈」，結束後開放 [Q] 追擊重劈派生！
+  if (
+    !isDot && player.state === 'skillQ' && player.ascension === 1 &&
+    player.skillQ_data && player.skillQ_data.phase === 'stance'
+  ) {
+    const qd = player.skillQ_data;
+    const ratio = Math.max(0, Math.min(1, qd.chargeRatio));
+    qd.phase = 'attack';
+    qd.countered = true;
+    qd.counterMult = 1.0 + 0.8 * ratio;
+    qd.perfectCounter = ratio >= 0.80;
+    qd.attackTimer = 0;
+    qd.attackDur = 1.50;
+    qd.sweepDone = false;
+    qd.slamDone = false;
+    melt.tips.shieldAura.visible = (player.buffTimer > 0 && player.buffType === 'shield');
+
+    if (sourcePos) {
+      const dx = sourcePos.x - player.pos.x;
+      const dz = sourcePos.z - player.pos.z;
+      if (dx * dx + dz * dz > 0.04) player.yaw = Math.atan2(dx, dz);
+    } else {
+      autoFaceTarget(12.0);
     }
+
+    if (qd.perfectCounter) {
+      player.hitStopTimer = 0.08;
+      camState.shake = 0.44;
+      SoundFX.playSkillChime(1046, 2093);
+      spawnCrossGlint(player.pos.clone().add(new THREE.Vector3(0, 1.25, 0)), 0xfde047, 6.4, 0.55);
+      spawnShockwave(player.pos, 0xfde047, 7.2, 0.42);
+      spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), 22, 0xfef08a, 8, 6);
+      spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 1.65, 0)), 'PERFECT COUNTER!', '#fde047', true);
+      const qSub = getTalentRank('skill_q_followup_evolve') > 0
+        ? `極限蓄力反擊（${qd.counterMult.toFixed(2)}x）// 結束後可按 [Q] 發動追擊下劈！`
+        : `極限蓄力反擊（${qd.counterMult.toFixed(2)}x）// 魔劍吉賽爾雙段重斬！`;
+      showBanner('PERFECT COUNTER!', qSub, 1750, false);
+    } else {
+      camState.shake = 0.30;
+      SoundFX.playSkillChime(880, 1760);
+      spawnCrossGlint(player.pos.clone().add(new THREE.Vector3(0, 1.15, 0)), 0x7df9ff, 5.0, 0.46);
+      spawnShockwave(player.pos, 0x7df9ff, 5.8, 0.36);
+      spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 1.50, 0)), `COUNTER ${qd.counterMult.toFixed(2)}x`, '#7df9ff', true);
+      const qSub = getTalentRank('skill_q_followup_evolve') > 0
+        ? `防禦成功（${qd.counterMult.toFixed(2)}x）// 結束後可按 [Q] 發動追擊下劈！`
+        : `防禦成功（${qd.counterMult.toFixed(2)}x）// 魔劍吉賽爾反擊！`;
+      showBanner('魔劍反擊！', qSub, 1500, false);
+    }
+    return;
+  }
+
+  // [靈基 3 黑天鵝旋轉] 貼敵旋轉期間受擊 -> 免疫傷害並自動取消中斷至後跳、賦予 0.6s 無敵幀（若已習得四連影踢強化則立即開放 1.8s 派生！）
+  if (
+    !isDot && player.state === 'skillR' && player.ascension === 3 &&
+    player.skillR_data && !player.skillR_data.autoEvaded &&
+    player.stateTimer < player.stateDuration * 0.80
+  ) {
+    const rd = player.skillR_data;
+    rd.autoEvaded = true;
+    rd.endingDone = true;
+    player.stateTimer = player.stateDuration * 0.80;
+    player.invulnTimer = Math.max(player.invulnTimer, 0.60);
+    if (getTalentRank('skill_r_derive_evolve') > 0) {
+      player.skillRComboTimer = 1.80;
+    }
+    camState.shake = 0.22;
+    SoundFX.playSkillChime(920, 1680);
+    melt.root.position.copy(player.pos);
+    melt.root.rotation.y = player.yaw;
+    melt.spawnAfterimage(scene, 0x7df9ff, 0.36);
+    spawnShockwave(player.pos, 0x7df9ff, 5.4, 0.35);
+    spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 14, 0xe0f7ff, 7, 5);
+    spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 1.50, 0)), 'AUTO EVADE', '#7df9ff', true);
     return;
   }
 
   if (
     player.dyingTimer > 0 || player.respawnHoldTimer > 0 ||
-    player.invulnTimer > 0 || player.state === 'ascSwitch' ||
+    (!isDot && player.invulnTimer > 0) || player.state === 'ascSwitch' ||
     player.state === 'npMeltout' || player.state === 'perfectDodge' ||
-    player.state === 'perfectCounter' || player.state === 'skillQ'
+    player.state === 'perfectCounter' || (!isDot && player.state === 'skillQ') ||
+    (!isDot && player.state === 'skillQ_follow') ||
+    (!isDot && player.state === 'skillR_follow') ||
+    (!isDot && player.state === 'dodgeBackflip' && player.stateTimer < 1.46)
   ) return;
 
-  // 在滑步、寬裕判定窗或點按 Shift 瞬間閃避攻擊 -> 觸發【完美閃避】
-  if (player.state === 'dash' || player.dodgeWindowTimer > 0 || shiftState.earlyDodgeTimer > 0) {
+  // 在滑步、寬裕判定窗或點按 Shift 瞬間閃避攻擊 -> 觸發【完美閃避】（持續地面侵蝕 DoT 不觸發）
+  if (player.state === 'dash' || (!isDot && (player.dodgeWindowTimer > 0 || shiftState.earlyDodgeTimer > 0))) {
+    if (isDot) return;
     if (player.perfectDodgeCooldown <= 0) {
       player.dodgeWindowTimer = 0;
       shiftState.earlyDodgeTimer = 0;
@@ -1370,14 +2800,24 @@ function takePlayerDamage(amount, sourcePos = null) {
   const skillEArmor = player.state.startsWith('skillE') ? 0.40 : 1.0;
   const finalDmg = Math.max(1, Math.round(amount * buffMult * skillEArmor * stats.dmgTakenMult));
   player.hp = Math.max(0, player.hp - finalDmg);
-  camState.shake = 0.24;
-  spawnDamageNumber(player.pos, `-${finalDmg}`, '#ff4d6d', false);
+  if (!isDot) camState.shake = 0.24;
+  spawnDamageNumber(player.pos, `-${finalDmg}`, isDot ? '#f472b6' : '#ff4d6d', false);
 
-  if (player.hp > 0) {
+  if (player.hp > 0 && !isDot) {
     VoiceFX.play('hurt', false);
     // 短暫受擊無敵幀與閃爍回饋
     player.invulnTimer = 0.55;
     player.hurtFlashTimer = 0.55;
+
+    // 附帶暈眩效果之攻擊（如「獸的權能」未以 Shift 閃避時附加 1.5 秒暈眩與紫金星環提示）
+    if (options && options.stunDuration > 0) {
+      player.stunTimer = Math.max(player.stunTimer, options.stunDuration);
+      player.state = 'stunned';
+      player.stateTimer = 0;
+      isLeftMouseDown = false;
+      melt.tips.stunAura.visible = true;
+      spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 0.65, 0)), 'STUNNED!', '#e879f9', true);
+    }
 
     // 非霸體大招期間觸發 0.25s 受擊後退與硬直（Hitstun & Knockback）
     const hasSuperArmor = player.stunTimer > 0 || player.state.startsWith('skillE') || player.state === 'skillR';
@@ -1425,12 +2865,27 @@ function takePlayerDamage(amount, sourcePos = null) {
     isLeftMouseDown = false;
     SoundFX.playServantDissolve(false);
     VoiceFX.play('defeat', true);
+    if (enemies.some(e => e.kind === 'kiaraBoss' && e.hp > 0)) {
+      playKiaraVoice('kill_player');
+    }
     showBanner('英靈退去', 'SAINT GRAPH COLLAPSE // 靈基解體中...', 2800, true);
   }
 }
 
-function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false, npGain = 5) {
+function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false, npGain = 5, isMelee = true) {
   if (en.hp <= 0 || en.dyingTimer > 0) return;
+
+  // 殺生院 70% 鎖血詠唱無敵 或 Break 轉場瞬間無敵防護
+  if (en.kind === 'kiaraBoss' && (en.npHpLocked || en.breakInvulnTimer > 0)) {
+    const now = performance.now();
+    if (!en._lastInvulnToastMs || now - en._lastInvulnToastMs > 550) {
+      en._lastInvulnToastMs = now;
+      const pPos = getEnemyHitPos(en, player.pos, new THREE.Vector3()).add(new THREE.Vector3(0, 2.0, 0));
+      spawnDamageNumber(pPos, en.npHpLocked ? '鎖血詠唱中!' : 'INVULNERABLE', '#7df9ff', true);
+    }
+    return;
+  }
+
   const stats = getComputedStats();
   const isCrit = forceCrit || Math.random() < stats.critChance;
   const critFactor = isCrit && !forceCrit ? stats.critDamageMult : (forceCrit ? 1 + (stats.critDamageMult - 1.65) : 1.0);
@@ -1439,16 +2894,36 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
     ? (1 + player.sadisticStacks * 0.04)
     : 1.0;
   const npOverdriveMult = (player.state === 'npMeltout' && stats.npOverdrive) ? 1.35 : 1.0;
-  const dmg = Math.round(baseDmg * player.atkMult * stats.atkBoostMult * stanceAtkMult * sadisticMult * npOverdriveMult * critFactor);
+  const sakuraDefMult = (en.kind === 'sakuraBot' && en.buffTimer > 0) ? 0.70 : 1.0;
+  const supportShieldMult = (en.supportBuffTimer > 0) ? 0.75 : 1.0;
+  const kiaraBreakMult = (en.kind === 'kiaraBoss' && en.staggerTimer > 0) ? 1.50 : 1.0;
+  const kiaraDefMult = (en.kind === 'kiaraBoss' && en.defBuffTimer > 0) ? 0.70 : 1.0;
+  const dmg = Math.max(1, Math.round(baseDmg * player.atkMult * stats.atkBoostMult * stanceAtkMult * sadisticMult * npOverdriveMult * critFactor * sakuraDefMult * supportShieldMult * kiaraBreakMult * kiaraDefMult));
 
   // 靈基 3 開啟「嗜虐體質」時，每次攻擊命中疊加攻擊力（上限 10 層 = +40%）
   if (player.buffTimer > 0 && player.buffType === 'sadistic' && player.sadisticStacks < 10) {
     player.sadisticStacks++;
   }
 
-  en.hp = Math.max(0, en.hp - dmg);
-  en.hitFlash = 0.14;
-  if (pushVec && !en.isBoss && !en.isMidBoss) en.knockback.copy(pushVec);
+  // 殺生院 Phase 1 70% 鎖血強制開寶具（防高火力瞬間秒殺跳過寶具演出）
+  if (
+    en.kind === 'kiaraBoss' && en.phase === 'PHASE_1_HUMAN' &&
+    !en.npUsedOnce && (en.hp - dmg) <= en.np70ThresholdHp
+  ) {
+    en.hp = en.np70ThresholdHp;
+    en.npHpLocked = true;
+    en.pendingForcedNp = true;
+    const lockPos = getEnemyHitPos(en, player.pos, new THREE.Vector3()).add(new THREE.Vector3(0, 2.2, 0));
+    spawnDamageNumber(lockPos, '70% 鎖血・寶具啟動!', '#fde047', true);
+  } else {
+    en.hp = Math.max(0, en.hp - dmg);
+  }
+  if (typeof en.onHit === 'function') {
+    en.onHit(pushVec, isMelee);
+  } else {
+    en.hitFlash = 0.14;
+    if (pushVec && !en.isBoss && !en.isMidBoss) en.knockback.copy(pushVec);
+  }
 
   player.comboCount++;
   player.comboResetTimer = 2.8;
@@ -1462,7 +2937,7 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
   if (isCrit) player.hitStopTimer = Math.max(player.hitStopTimer, 0.032);
   else player.hitStopTimer = Math.max(player.hitStopTimer, 0.018);
 
-  const hitPos = en.group.position.clone().add(new THREE.Vector3(0, en.isBoss ? 1.8 : 1.0, 0));
+  const hitPos = getEnemyHitPos(en, player.pos, new THREE.Vector3()).add(new THREE.Vector3(0, en.isBoss ? 1.8 : 1.0, 0));
   spawnSparks(hitPos, isCrit ? 12 : 6, isCrit ? 0xff66c4 : 0x5ce1e6);
   spawnDamageNumber(hitPos, isCrit ? `${dmg}!` : dmg, isCrit ? '#ffeb3b' : color, isCrit);
   SoundFX.playHit(isCrit);
@@ -1470,6 +2945,11 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
   if (en.isBoss || en.isMidBoss) updateBossHUD(en);
 
   if (en.hp <= 0) {
+    // SE.RA.PH 難度殺生院多血條 Break 檢查：打空前 3 條血時觸發 BREAK! 碎裂補血而不直接死亡
+    if (en.kind === 'kiaraBoss' && typeof en.handleZeroHp === 'function') {
+      const survivedByBreak = en.handleZeroHp(player.pos, (s) => { camState.shake = s; });
+      if (survivedByBreak) return;
+    }
     if (en.isBoss) {
       VoiceFX.play('victory', true);
       triggerBossDyingSequence(en, (s) => { camState.shake = s; });
@@ -1492,6 +2972,7 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
       if (en.isMidBoss) {
         VoiceFX.play('victory', true);
         player.midBossKills++;
+        lastMidBossDefeatPos = en.group.position.clone();
         pendingMidBossRewardTimer = 0.55;
         if (player.midBossKills === 1 && !player.unlockedSkills.e) {
           forceUnlockEOnNextModal = true;
@@ -1519,7 +3000,7 @@ function triggerSkillEFollow() {
       let minD = 13.0;
       for (const en of enemies) {
         if (en.hp <= 0 || en.dyingTimer > 0) continue;
-        const d = player.pos.distanceTo(en.group.position);
+        const d = getEnemyDist(en, player.pos);
         if (d < minD) { minD = d; target = en; }
       }
     }
@@ -1534,7 +3015,7 @@ function triggerSkillEFollow() {
     player.skillEFollowAsc1Data = {
       target,
       startPos: player.pos.clone(),
-      targetPos: target ? target.group.position.clone() : fallbackPos,
+      targetPos: target ? getEnemyHitPos(target, player.pos, new THREE.Vector3()) : fallbackPos,
       stomps: [false, false, false, false],
       finalSlam: false
     };
@@ -1551,13 +3032,138 @@ function triggerSkillEFollow() {
   }
 }
 
+function triggerSkillRFollow() {
+  player.skillRComboTimer = 0;
+  player.skillR_data = null;
+  player.state = 'skillR_follow';
+  player.stateTimer = 0;
+  player.stateDuration = 1.44; // 4 × 0.30s 高速穿梭踢 + 0.24s 優雅站定收勢
+  player.comboStep = 0;
+  autoFaceTarget(16.0);
+  VoiceFX.play('skillRDerive');
+  SoundFX.playSkillChime(820, 1520);
+
+  const initTarget = (player.lockedTarget && player.lockedTarget.hp > 0 && !(player.lockedTarget.dyingTimer > 0))
+    ? player.lockedTarget
+    : findNearestAliveEnemy(player.pos, 18.0);
+
+  player.skillRFollowData = {
+    currentStep: -1,
+    stepStartPos: player.pos.clone(),
+    stepStopPos: player.pos.clone(),
+    stepTargetPos: player.pos.clone(),
+    stepTargetEnemy: initTarget,
+    stepHitDone: false,
+    stepAfterimageDone: false,
+    baseYaw: player.yaw
+  };
+  showBanner('黑天鵝・四連流影踢', '靈基 3 派生 // 前低 → 後高 → 左橫 → 右斜劈！', 1450, false);
+}
+
+function triggerSkillQFollow() {
+  const mult = player.skillQFollowMult || 1.3;
+  const perfect = !!player.skillQFollowPerfect;
+  player.skillQFollowTimer = 0;
+  player.state = 'skillQ_follow';
+  player.stateTimer = 0;
+  player.stateDuration = 1.15;
+  player.comboStep = 0;
+  VoiceFX.play('skillQFollow');
+  SoundFX.playSlash(960, 0.16);
+
+  const lockEn = (player.lockedTarget && player.lockedTarget.hp > 0 && !(player.lockedTarget.dyingTimer > 0))
+    ? player.lockedTarget
+    : findNearestAliveEnemy(player.pos, 20.0);
+
+  const startPos = player.pos.clone();
+  let tx, tz;
+  if (lockEn) {
+    const thp = getEnemyHitPos(lockEn, startPos);
+    const dx = thp.x - startPos.x;
+    const dz = thp.z - startPos.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 0.1) player.yaw = Math.atan2(dx, dz);
+    const dirX = d > 0.01 ? dx / d : Math.sin(player.yaw);
+    const dirZ = d > 0.01 ? dz / d : Math.cos(player.yaw);
+    const jumpDist = Math.min(13.5, Math.max(1.2, d - 1.35));
+    tx = startPos.x + dirX * jumpDist;
+    tz = startPos.z + dirZ * jumpDist;
+  } else {
+    tx = startPos.x + Math.sin(player.yaw) * 7.5;
+    tz = startPos.z + Math.cos(player.yaw) * 7.5;
+  }
+
+  let safeX = startPos.x, safeZ = startPos.z;
+  for (let step = 1.0; step >= 0.0; step -= 0.12) {
+    const cx = THREE.MathUtils.lerp(startPos.x, tx, step);
+    const cz = THREE.MathUtils.lerp(startPos.z, tz, step);
+    if (isWorldWalkable(cx, cz)) { safeX = cx; safeZ = cz; break; }
+  }
+  const targetPos = new THREE.Vector3(safeX, getGroundHeightAt(safeX, safeZ), safeZ);
+
+  player.skillQFollowData = {
+    startPos,
+    targetPos,
+    targetEnemy: lockEn,
+    mult,
+    perfect,
+    afterimages: 0,
+    slamDone: false
+  };
+
+  melt.root.position.copy(player.pos);
+  melt.root.rotation.y = player.yaw;
+  melt.spawnAfterimage(scene, perfect ? 0xfde047 : 0x7df9ff, 0.36);
+  spawnShockwave(startPos, perfect ? 0xfde047 : 0x38bdf8, 4.4, 0.35);
+  showBanner('魔劍追擊・天裂重劈', `靈基 1 反擊追擊（${mult.toFixed(2)}x）// 高速跳躍垂直下劈！`, 1500, false);
+}
+
+function triggerDodgeBackflipCombo(isPerfectDodge = false) {
+  if (getTalentRank('dodge_swallow_evolve') <= 0 || player.swallowCooldown > 0) return;
+  player.swallowCooldown = 7.0;
+  player.dodgeFollowTimer = 0;
+  player.perfectCounterFollowTimer = 0;
+  shiftState.isSkating = false;
+  player.state = 'dodgeBackflip';
+  player.stateTimer = 0;
+  player.stateDuration = 1.80; // 0~0.96 3連後空翻 | 0.96~1.21 0.25s空中聚氣 | 1.21~1.46 飛踢突進 | 1.46~1.80 緩衝落地
+  player.comboStep = 0;
+  autoFaceTarget(16.0);
+  VoiceFX.play('swallow');
+  if (isPerfectDodge) {
+    SoundFX.playSkillChime(880, 1760);
+    spawnShockwave(player.pos, 0xfde047, 5.5, 0.38);
+  } else {
+    SoundFX.playSlash(840, 0.14);
+  }
+  player.dodgeBackflipData = {
+    isPerfectDodge,
+    dmgMult: isPerfectDodge ? 1.25 : 1.0,
+    flipsHitDone: [false, false, false],
+    chargeFxDone: false,
+    diveInit: false,
+    diveStartPos: player.pos.clone(),
+    diveTargetPos: player.pos.clone(),
+    diveTargetEnemy: null,
+    diveAfterimages: 0,
+    diveHitDone: false
+  };
+  showBanner(
+    isPerfectDodge ? '反擊派生 // 旋空連舞・飛燕蹴' : '旋空連舞・飛燕蹴',
+    isPerfectDodge ? '反擊側踢銜接派生（1.25x）// 3 連後空翻 → 空中聚氣飛踢！' : '閃避派生 // 3 連後空翻踢擊 → 空中聚氣飛踢！',
+    1450,
+    false
+  );
+}
+
 function triggerNormalAttack() {
   if (player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0) return;
 
-  // 子彈時間內按下滑鼠左鍵 -> 立即發動【完美反擊】
+  // 1. PERFECT DODGE! 極限迴避成功後按下滑鼠左鍵 -> 恢復原本帥氣的「反擊側踢（perfectCounter）」！
   if (player.canCounter && (player.state === 'perfectDodge' || player.bulletTimeTimer > 0)) {
     player.canCounter = false;
     player.bulletTimeTimer = 0;
+    player.perfectCounterFollowTimer = 0;
     player.state = 'perfectCounter';
     player.stateTimer = 0;
     player.stateDuration = 1.65;
@@ -1568,10 +3174,43 @@ function triggerNormalAttack() {
     return;
   }
 
-  // E 技能二段派生窗口內按滑鼠左鍵 -> 直接銜接二段派生技
+  // 2. 靈基 3 [R] 黑天鵝派生窗口內按下左鍵（須於強化池習得「R 技能進化：黑天鵝・四連影踢」）-> 銜接高速 4 連穿梭踢擊！
+  if (
+    player.ascension === 3 && player.skillRComboTimer > 0 &&
+    getTalentRank('skill_r_derive_evolve') > 0 &&
+    (player.state === 'skillR' || !isBusy(true))
+  ) {
+    triggerSkillRFollow();
+    return;
+  }
+
+  // 3. E 技能二段派生窗口內按滑鼠左鍵 -> 直接銜接二段派生技
   if (player.skillEComboTimer > 0 && getTalentRank('skill_e_evolve') > 0 && !isBusy(true)) {
     triggerSkillEFollow();
     return;
+  }
+
+  // 4. 旋空連舞・飛燕蹴（須習得「閃避進化：旋空連舞・飛燕蹴」且 7.0s CD 就緒）：
+  //    A) 反擊側踢命中／結束後 1.2s 窗口內再按左鍵追擊
+  //    B) 長按 Shift 滑行移動的任何時刻按左鍵
+  //    C) 短按 Shift 滑步後 0.6s 內按左鍵
+  if (getTalentRank('dodge_swallow_evolve') > 0 && player.swallowCooldown <= 0) {
+    const inPerfectCounterFollow =
+      (player.perfectCounterFollowTimer > 0 && (player.state === 'idle' || player.state === 'run' || player.state === 'skate')) ||
+      (player.state === 'perfectCounter' && player.stateTimer >= player.stateDuration * 0.42);
+    if (inPerfectCounterFollow) {
+      triggerDodgeBackflipCombo(true);
+      return;
+    }
+    const inSkateTrigger = (shiftState.isSkating || player.state === 'skate') && !isBusy(true);
+    const inDashFollowTrigger = player.dodgeFollowTimer > 0 && (
+      player.state === 'idle' || player.state === 'run' || player.state === 'skate' ||
+      (player.state === 'dash' && player.stateTimer >= player.stateDuration * 0.42)
+    );
+    if (inSkateTrigger || inDashFollowTrigger) {
+      triggerDodgeBackflipCombo(false);
+      return;
+    }
   }
 
   if (player.state.startsWith('attack')) {
@@ -1595,6 +3234,7 @@ function startAttackStep(step) {
   player.slashSpawnedThisSwing = false;
   player.hitEnemiesThisSwing.clear();
   autoFaceTarget(7.0);
+  VoiceFX.play('atk');
   SoundFX.playSlash(520 + step * 110, 0.14);
 }
 
@@ -1609,6 +3249,7 @@ function startDash() {
   player.stateDuration = CONFIG.DASH_DURATION;
   player.dashCooldown = CONFIG.DASH_COOLDOWN;
   player.dodgeWindowTimer = 0.42;
+  player.dodgeFollowTimer = CONFIG.DASH_DURATION + 0.60;
   player.dashAfterimageCount = 1;
   player.comboStep = 0;
   melt.spawnAfterimage(scene, 0x6366f1, 0.36);
@@ -1617,6 +3258,11 @@ function startDash() {
 }
 
 function triggerSkillQ() {
+  // 靈基 1 反擊成功後的 1.5s 追擊派生窗口內再次按下 [Q]（須習得「Q 技能進化：魔劍反擊・追擊下劈」）-> 高速跳躍追擊重擊下劈！
+  if (player.ascension === 1 && player.skillQFollowTimer > 0 && getTalentRank('skill_q_followup_evolve') > 0 && !isBusy(true)) {
+    triggerSkillQFollow();
+    return;
+  }
   const stats = getComputedStats();
   if (isBusy(true) || player.cooldowns.q > 0 || player.mp < 35) return;
   VoiceFX.play('skillQ');
@@ -1624,12 +3270,33 @@ function triggerSkillQ() {
   player.cooldowns.q = 5.0 * stats.cdrMult;
   player.state = 'skillQ';
   player.stateTimer = 0;
-  player.stateDuration = player.ascension === 3 ? 1.70 : 2.05;
-  player.skillQ_data = {
-    countered: false,
-    sweepDone: false,
-    slamDone: false
-  };
+  if (player.ascension === 1) {
+    player.stateDuration = 2.50;
+    player.skillQ_data = {
+      phase: 'stance',
+      stanceTime: 0,
+      maxStance: 2.50,
+      chargeRatio: 0,
+      countered: false,
+      perfectCounter: false,
+      counterMult: 1.0,
+      attackTimer: 0,
+      attackDur: 1.50,
+      auraTimer: 0,
+      sweepDone: false,
+      slamDone: false
+    };
+    melt.tips.shieldAura.visible = true;
+    spawnShockwave(player.pos, 0x38bdf8, 4.2, 0.35);
+  } else {
+    player.stateDuration = 1.70;
+    player.skillQ_data = {
+      phase: 'asc3',
+      countered: false,
+      sweepDone: false,
+      slamDone: false
+    };
+  }
   autoFaceTarget(10.0);
   SoundFX.playSkillChime(620, 1080);
 }
@@ -1662,6 +3329,15 @@ function triggerSkillR() {
     showBanner('尚未習得此技能', '透過靈基強化 3 選 1 取得「習得技能：R 黑天鵝迴旋」', 1500, false);
     return;
   }
+  // 靈基 3 派生窗口內再次按下 R（須習得「R 技能進化：黑天鵝・四連影踢」）-> 高速 4 連穿梭踢擊！
+  if (
+    player.ascension === 3 && player.skillRComboTimer > 0 &&
+    getTalentRank('skill_r_derive_evolve') > 0 &&
+    (player.state === 'skillR' || !isBusy(true))
+  ) {
+    triggerSkillRFollow();
+    return;
+  }
   const stats = getComputedStats();
   if (isBusy(true) || player.cooldowns.r > 0 || player.mp < 65) return;
   VoiceFX.play('skillR');
@@ -1671,9 +3347,11 @@ function triggerSkillR() {
   player.stateTimer = 0;
   player.stateDuration = player.ascension === 1 ? 1.85 : 2.35;
   player.tickTimer = 0;
+  player.skillRComboTimer = 0;
   player.skillR_data = {
     hitsDone: 0,
     endingDone: false,
+    followWindowOpened: false,
     capturedTarget: null,
     orbitAngle: player.yaw + Math.PI
   };
@@ -1688,7 +3366,7 @@ function triggerSkillF() {
   }
   const stats = getComputedStats();
   if (isBusy(true) || player.cooldowns.f > 0 || player.mp < 40) return;
-  VoiceFX.play('skillF');
+  VoiceFX.play(player.ascension === 3 ? 'skillF_asc3' : 'skillF_asc1');
   player.mp -= 40;
   player.cooldowns.f = 12.0 * stats.cdrMult;
   player.buffTimer = stats.skillFEvolved ? 13.0 : 8.0;
@@ -1719,56 +3397,117 @@ function triggerSkillF() {
   }
 }
 
+// 預載入 Meltryllis 靈基 1 / 3 專屬寶具全畫面 Cut-in 插圖（確保按下 SPACE 瞬間零延遲零卡頓）
+const NP_CUTIN_SRCS = {
+  1: './assets/cg/np_cutin_asc1.jpg',
+  3: './assets/cg/np_cutin_asc3.jpg'
+};
+const _npCutinPreloadCache = [...Object.values(NP_CUTIN_SRCS), './assets/cg/cg_ending_farewell.jpg'].map((src) => {
+  const img = new Image();
+  img.src = src;
+  return img;
+});
+let meltNpCutinTimer = null;
+
+function playMeltNpCutin(ascension = 1, onComplete = null) {
+  const overlay = document.getElementById('melt-np-cutin');
+  const imgEl = document.getElementById('melt-np-cutin-img');
+  if (!overlay || !imgEl) {
+    if (typeof onComplete === 'function') onComplete();
+    return;
+  }
+  const isAsc3 = ascension === 3;
+  imgEl.src = isAsc3 ? NP_CUTIN_SRCS[3] : NP_CUTIN_SRCS[1];
+  overlay.classList.remove('active', 'asc1', 'asc3');
+  overlay.classList.add(isAsc3 ? 'asc3' : 'asc1');
+  void overlay.offsetWidth; // 強制回流，讓 1.50s 高速衝入 → 緩慢推進 → 白閃劃出完整重播
+  overlay.classList.add('active');
+  if (meltNpCutinTimer) clearTimeout(meltNpCutinTimer);
+  meltNpCutinTimer = setTimeout(() => {
+    overlay.classList.remove('active');
+    meltNpCutinTimer = null;
+    if (typeof onComplete === 'function') onComplete();
+  }, 1500);
+}
+
+// 寶具瞬步穿背動態索敵工具：每次衝刺前即時搜尋距離最近且仍存活的敵人，並計算落點於目標背後 1.85 單位處
+const _npTmpTarget = new THREE.Vector3();
+function resolveNpDashTarget(fromPos, fallbackYaw) {
+  let chosen = null;
+  let minD = 24.0;
+  for (let i = 0; i < enemies.length; i++) {
+    const en = enemies[i];
+    if (en.hp <= 0 || en.dyingTimer > 0) continue;
+    const d = getEnemyDist(en, fromPos);
+    if (d < minD) { minD = d; chosen = en; }
+  }
+
+  let targetPos;
+  const dir = new THREE.Vector3();
+  if (chosen) {
+    targetPos = getEnemyHitPos(chosen, fromPos, new THREE.Vector3());
+    dir.copy(targetPos).sub(fromPos).setY(0);
+    if (dir.lengthSq() < 0.04) {
+      dir.set(Math.sin(fallbackYaw), 0, Math.cos(fallbackYaw));
+    } else {
+      dir.normalize();
+    }
+    // 穿越目標並停在敵人背後約 1.85 單位處急停煞車（若邊界不可通行則逐步內縮）
+    const behindSteps = [1.85, 1.50, 1.05, 0.55, 0.0];
+    let stopPos = targetPos.clone();
+    for (let s = 0; s < behindSteps.length; s++) {
+      const cx = targetPos.x + dir.x * behindSteps[s];
+      const cz = targetPos.z + dir.z * behindSteps[s];
+      if (isWorldWalkable(cx, cz)) {
+        stopPos.set(cx, getGroundHeightAt(cx, cz), cz);
+        break;
+      }
+    }
+    const yaw = Math.atan2(dir.x, dir.z);
+    return { enemy: chosen, targetPos, stopPos, dir, yaw };
+  }
+
+  // 場上已無其他活著的敵人：改為朝當前正前方高速瞬步突進
+  dir.set(Math.sin(fallbackYaw), 0, Math.cos(fallbackYaw)).normalize();
+  const fwdSteps = [6.2, 4.8, 3.4, 2.0, 0.0];
+  let stopPos = fromPos.clone();
+  for (let s = 0; s < fwdSteps.length; s++) {
+    const cx = fromPos.x + dir.x * fwdSteps[s];
+    const cz = fromPos.z + dir.z * fwdSteps[s];
+    if (isWorldWalkable(cx, cz)) {
+      stopPos.set(cx, getGroundHeightAt(cx, cz), cz);
+      break;
+    }
+  }
+  const tx = fromPos.x + dir.x * 4.2;
+  const tz = fromPos.z + dir.z * 4.2;
+  targetPos = new THREE.Vector3(tx, getGroundHeightAt(tx, tz), tz);
+  return { enemy: null, targetPos, stopPos, dir, yaw: fallbackYaw };
+}
+
 function triggerNoblePhantasm() {
   if (
     player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 ||
     player.state === 'npMeltout' || player.state === 'ascSwitch' || player.state === 'hurt' ||
     player.np < 100
   ) return;
-  VoiceFX.play('np', true);
   player.np = 0;
   player.state = 'npMeltout';
   player.stateTimer = 0;
   player.stateDuration = 18.5;
-  player.npFreezeTimer = 0;
+  // 1.50 秒專屬全畫面 Cut-in Hitstop：待白閃切回 3D 畫面回呼時才正式觸發寶具語音，與 3D 演出節奏完美同步
+  player.npCutinFreezeTimer = 1.50;
+  player.npFreezeTimer = 1.50;
   player.tickTimer = 0;
   autoFaceTarget(14.0);
 
-  let targetEnemy = null;
-  if (player.lockedTarget && player.lockedTarget.hp > 0 && !(player.lockedTarget.dyingTimer > 0)) {
-    targetEnemy = player.lockedTarget;
-  } else {
-    let minD = 18;
-    for (const en of enemies) {
-      if (en.hp <= 0 || en.dyingTimer > 0) continue;
-      const d = player.pos.distanceTo(en.group.position);
-      if (d < minD) { minD = d; targetEnemy = en; }
-    }
-  }
-
   const startPos = player.pos.clone();
-  let targetCenter;
-  if (targetEnemy) {
-    targetCenter = targetEnemy.group.position.clone();
-  } else {
-    const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
-    const tx = startPos.x + fwd.x * 5.5;
-    const tz = startPos.z + fwd.z * 5.5;
-    targetCenter = new THREE.Vector3(tx, getGroundHeightAt(tx, tz), tz);
-  }
+  const initialLock = resolveNpDashTarget(startPos, player.yaw);
+  const targetCenter = initialLock.targetPos.clone();
+  const dirVec = initialLock.dir.clone();
+  const baseYaw = initialLock.yaw;
 
-  const dirVec = targetCenter.clone().sub(startPos).setY(0);
-  if (dirVec.lengthSq() < 0.01) dirVec.set(Math.sin(player.yaw), 0, Math.cos(player.yaw));
-  dirVec.normalize();
-  const baseYaw = Math.atan2(dirVec.x, dirVec.z);
-
-  const behindPos1 = targetCenter.clone().addScaledVector(dirVec, 3.0);
-  behindPos1.y = getGroundHeightAt(behindPos1.x, behindPos1.z);
-
-  const behindPos2 = targetCenter.clone().addScaledVector(dirVec, -3.0);
-  behindPos2.y = getGroundHeightAt(behindPos2.x, behindPos2.z);
-
-  const exitPos = isWorldWalkable(behindPos2.x, behindPos2.z) ? behindPos2.clone() : startPos.clone();
+  const exitPos = startPos.clone();
 
   player.npCenter.copy(targetCenter);
   player.npData = {
@@ -1776,25 +3515,55 @@ function triggerNoblePhantasm() {
     targetCenter,
     dirVec,
     baseYaw,
-    behindPos1,
-    behindPos2,
     exitPos,
+    voicePlayed: false,
     rippleTimer: 0,
+    afterimageTimer: 0,
+    dash1Init: false,
+    dash1Start: startPos.clone(),
+    dash1Stop: initialLock.stopPos.clone(),
+    dash1Target: targetCenter.clone(),
+    dash1Dir: dirVec.clone(),
+    dash1Yaw: baseYaw,
+    dash1Enemy: initialLock.enemy,
+    dash2Init: false,
+    dash2Start: initialLock.stopPos.clone(),
+    dash2Stop: startPos.clone(),
+    dash2Target: targetCenter.clone(),
+    dash2Dir: dirVec.clone().negate(),
+    dash2Yaw: baseYaw + Math.PI,
+    dash2Enemy: null,
+    stage1RippleInit: false,
     stage2HitDone: false,
     stage3HitDone: false,
     stage4Started: false,
+    vortexErupted: false,
+    apexJumpInit: false,
+    apexStartPos: new THREE.Vector3(),
+    stage4Landed: false,
     stage5GlintDone: false,
+    stage5RippleTimer: 0,
+    stage6SpinFxDone: false,
+    stage6SpinAfterimageCount: 0,
     stage6KickDone: false
   };
 
+  playMeltNpCutin(player.ascension, () => {
+    if (player.state === 'npMeltout' && player.npData && !player.npData.voicePlayed) {
+      player.npData.voicePlayed = true;
+      VoiceFX.play('np', true);
+    }
+  });
+
   npTornado.setVisible(false);
-  showBanner('弁財天五弦琵琶', 'SARASWATI MELTOUT // NOBLE PHANTASM', 2800, false);
+  showBanner('弁財天五弦琵琶', 'SARASWATI MELTOUT // NOBLE PHANTASM', 3200, false);
   SoundFX.playNoblePhantasm();
-  spawnShockwave(startPos, 0x5ce1e6, 5.5, 0.65);
+  spawnNpWaterMirrorRipple(startPos, 5.2, 1.05);
   spawnSparks(startPos.clone().add(new THREE.Vector3(0, 0.5, 0)), 22, 0x80f4ff, 6, 6);
 }
 
 function initFloorStageState() {
+  player.revivesRemaining = 1;
   floorState.shardsCollected = 0;
   floorState.stageKills = 0;
   floorState.killsNeededForShard = 3;
@@ -1812,14 +3581,63 @@ function initFloorStageState() {
   floorState.exitPortalPos = null;
   exitPortalGroup.visible = false;
   clearSakuraShards();
+  clearDataChests();
   resetDynamicStageWorld();
   updateWorldChunks(0, 0, spawnEnemiesInChunk);
 }
 
+// 第 7 層（最終決戰層）：直接切換「金色之海」主題、不刷一般小怪，立刻召喚殺生院祈荒（Phase 1 人類惡變生 -> Phase 2 巨型手掌決戰）
+function startFloor7FinalBattle() {
+  floorState.floor = 7;
+  clearBossWarnings(true);
+  clearBlackHoles();
+  clearSakuraShards();
+  clearDataChests();
+  resetDynamicStageWorld();
+  updateWorldChunks(0, 0, null);
+
+  for (const en of enemies) scene.remove(en.group);
+  enemies.length = 0;
+  updateBossHUD(null);
+
+  applyFloorTheme(7);
+  syncThemeButtonLabel();
+
+  floorState.shardsCollected = floorState.targetShards;
+  floorState.stageEnemiesUnlocked = false;
+  floorState.awaitingMidBossDefeat = false;
+  floorState.awaitingBridgeTraversal = false;
+  floorState.bossSpawned = true;
+  floorState.bossDefeated = false;
+  floorState.exitPortalPos = null;
+  exitPortalGroup.visible = false;
+  floorBossRewardGranted = false;
+
+  const startGy = getGroundHeightAt(0, 4.5);
+  player.pos.set(0, startGy, 4.5);
+  melt.root.position.copy(player.pos);
+  player.yaw = Math.PI;
+  camState.yaw = Math.PI;
+  player.lockedTarget = null;
+  player.hp = player.maxHp;
+  player.mp = player.maxMp;
+  player.np = Math.max(player.np, 50);
+  player.revivesRemaining = 1;
+
+  document.getElementById('floor-title').textContent = 'FLOOR - 07 // FINAL';
+  document.getElementById('lv-text').textContent = `LV.${player.level}`;
+
+  SoundFX.playNoblePhantasm();
+  spawnShockwave(player.pos, 0xfde047, 9.5, 0.65);
+  saveGameProgress();
+
+  // 直接觸發殺生院祈荒 Phase 1（自動播放「人類惡 變生」過場與專屬 BGM，血量 50% 自動轉入 Phase 2 巨型手掌決戰）
+  spawnKiaraBoss(0, -4.5, player.pos);
+  showBanner('FINAL FLOOR // 金色蓮花天國', '魔性菩薩・殺生院祈荒 降臨！決戰 SE.RA.PH 最深處！', 2800, true);
+}
+
 function advanceToNextFloor() {
-  LocalBGM.playMode('normal', true);
-  floorState.floor++;
-  clearBossWarnings();
+  clearBossWarnings(true);
   clearBlackHoles();
   setBossMusicMode(false);
 
@@ -1832,6 +3650,14 @@ function advanceToNextFloor() {
   player.mp = player.maxMp;
   player.np = Math.min(100, player.np + 50);
 
+  // 正式關卡共 7 層：擊敗第 6 層強化魔神柱進入第 7 層直接開啟「金色之海・殺生院祈荒最終戰」
+  floorState.floor = Math.min(7, floorState.floor + 1);
+  if (floorState.floor >= 7) {
+    startFloor7FinalBattle();
+    return;
+  }
+
+  LocalBGM.playMode('normal', true);
   const prevThemeIdx = getCurrentThemeInfo().index;
   const newTheme = applyFloorTheme(floorState.floor);
   syncThemeButtonLabel();
@@ -1908,10 +3734,31 @@ function updateMinimap() {
     const sx = cx + (en.group.position.x - player.pos.x) * scale;
     const sy = cy + (en.group.position.z - player.pos.z) * scale;
     if (sx < 4 || sx > w - 4 || sy < 4 || sy > h - 4) continue;
-    mCtx.fillStyle = (en.isBoss || en.isMidBoss) ? '#ff2a6d' : (en.kind === 'demonScale' ? '#fbbf24' : (en.kind === 'eater' ? '#ff9e00' : '#c084fc'));
+    mCtx.fillStyle = (en.isBoss || en.isMidBoss)
+      ? '#ff2a6d'
+      : (en.kind === 'demonScale'
+          ? '#fbbf24'
+          : (en.kind === 'sakuraHand'
+              ? '#ff66b2'
+              : (en.kind === 'sakuraBot' ? '#f4a6c5' : (en.kind === 'eater' ? '#ff9e00' : '#c084fc'))));
     mCtx.beginPath();
-    mCtx.arc(sx, sy, (en.isBoss || en.isMidBoss) ? 6.2 : 3.4, 0, Math.PI * 2);
+    mCtx.arc(sx, sy, (en.isBoss || en.isMidBoss) ? 6.2 : ((en.kind === 'sakuraBot' || en.kind === 'sakuraHand') ? 4.4 : 3.4), 0, Math.PI * 2);
     mCtx.fill();
+  }
+
+  for (const ch of dataChests) {
+    if (ch.opened) continue;
+    const sx = Math.max(7, Math.min(w - 7, cx + (ch.pos.x - player.pos.x) * scale));
+    const sy = Math.max(7, Math.min(h - 7, cy + (ch.pos.z - player.pos.z) * scale));
+    mCtx.save();
+    mCtx.translate(sx, sy);
+    mCtx.rotate(Math.PI / 4);
+    mCtx.fillStyle = '#7df9ff';
+    mCtx.strokeStyle = '#fde047';
+    mCtx.lineWidth = 1.5;
+    mCtx.fillRect(-4, -4, 8, 8);
+    mCtx.strokeRect(-4, -4, 8, 8);
+    mCtx.restore();
   }
 
   if (floorState.exitPortalPos) {
@@ -1943,6 +3790,34 @@ function updateHUD() {
   const nameF = document.getElementById('name-f');
   if (nameF) {
     nameF.textContent = player.ascension === 3 ? '嗜虐體質' : '完全流體';
+  }
+
+  // 更新飛燕蹴（[Shift] 正左側）習得鎖定、7.0s 冷卻與就緒／派生亮框顯示
+  const slotSwallow = document.getElementById('slot-swallow');
+  const cdSwallow = document.getElementById('cd-swallow');
+  const badgeSwallow = document.getElementById('badge-swallow-combo');
+  const swallowUnlocked = getTalentRank('dodge_swallow_evolve') > 0;
+  if (cdSwallow) {
+    if (swallowUnlocked && player.swallowCooldown > 0) {
+      cdSwallow.style.opacity = '1';
+      cdSwallow.textContent = player.swallowCooldown.toFixed(1);
+    } else {
+      cdSwallow.style.opacity = '0';
+    }
+  }
+  if (slotSwallow) {
+    slotSwallow.classList.toggle('locked', !swallowUnlocked);
+    const swReady = swallowUnlocked && player.swallowCooldown <= 0;
+    const swWindowTime = Math.max(player.perfectCounterFollowTimer, player.dodgeFollowTimer);
+    const swActiveWindow = swReady && (
+      swWindowTime > 0 || shiftState.isSkating || player.state === 'skate' ||
+      (player.state === 'perfectCounter' && player.stateTimer >= player.stateDuration * 0.42)
+    );
+    slotSwallow.classList.toggle('swallow-ready', swReady && !swActiveWindow);
+    slotSwallow.classList.toggle('combo-ready-cyan', swActiveWindow);
+    if (badgeSwallow && swActiveWindow) {
+      badgeSwallow.textContent = swWindowTime > 0 ? `派生 ${swWindowTime.toFixed(1)}s` : '派生!';
+    }
   }
 
   // 更新 Q 左側閃避 (Shift) 冷卻顯示
@@ -1977,6 +3852,9 @@ function updateHUD() {
   } else if (player.respawnHoldTimer > 0) {
     objEl.textContent = '靈基重構中...';
     objEl.style.color = '#80f4ff';
+  } else if (floorState.floor >= 7) {
+    objEl.textContent = '最終決戰：討伐魔性菩薩・殺生院祈荒！';
+    objEl.style.color = '#fde047';
   } else if (floorState.bossDefeated) {
     objEl.textContent = '傳送門已開啟（走入光門）';
     objEl.style.color = '#80f4ff';
@@ -2023,6 +3901,40 @@ function updateHUD() {
   if (slotE) slotE.classList.toggle('combo-ready', eComboReady);
   if (badgeE && eComboReady) {
     badgeE.textContent = `派生 ${player.skillEComboTimer.toFixed(1)}s`;
+  }
+  // 靈基 1 [Q] 反擊成功後 1.5s 追擊派生提示（須習得 Q 進化卡）
+  const slotQ = document.getElementById('slot-q');
+  const badgeQ = document.getElementById('badge-q-combo');
+  const qFollowReady = player.ascension === 1 && player.skillQFollowTimer > 0 && getTalentRank('skill_q_followup_evolve') > 0;
+  if (slotQ) slotQ.classList.toggle('combo-ready', qFollowReady);
+  if (badgeQ && qFollowReady) {
+    badgeQ.textContent = `追擊 ${player.skillQFollowTimer.toFixed(1)}s`;
+  }
+  // 靈基 3 [R] 派生青藍呼吸邊框提示（須習得 R 四連影踢進化卡）
+  const slotR = document.getElementById('slot-r');
+  const badgeR = document.getElementById('badge-r-combo');
+  const rComboReady = player.unlockedSkills.r && player.ascension === 3 && player.skillRComboTimer > 0 && getTalentRank('skill_r_derive_evolve') > 0;
+  if (slotR) slotR.classList.toggle('combo-ready-cyan', rComboReady);
+  if (badgeR && rComboReady) {
+    badgeR.textContent = `4連 ${player.skillRComboTimer.toFixed(1)}s`;
+  }
+  // 靈基 1 [Q] 魔劍反擊蓄力計時條（長按 Q 維持架勢期間顯示）
+  const qBarWrap = document.getElementById('q-counter-bar-wrap');
+  const qBarFill = document.getElementById('q-counter-bar-fill');
+  const qBarMult = document.getElementById('q-counter-bar-mult');
+  const qBarLabel = document.getElementById('q-counter-bar-label');
+  const showQBar = player.state === 'skillQ' && player.ascension === 1 && player.skillQ_data && player.skillQ_data.phase === 'stance';
+  if (qBarWrap) {
+    qBarWrap.classList.toggle('active', !!showQBar);
+    if (showQBar) {
+      const ratio = Math.max(0, Math.min(1, player.skillQ_data.chargeRatio || 0));
+      const mult = 1.0 + 0.8 * ratio;
+      const inPerfect = ratio >= 0.80;
+      qBarWrap.classList.toggle('perfect-zone', inPerfect);
+      if (qBarFill) qBarFill.style.width = `${(ratio * 100).toFixed(1)}%`;
+      if (qBarMult) qBarMult.textContent = `${mult.toFixed(2)}x`;
+      if (qBarLabel) qBarLabel.textContent = inPerfect ? 'PERFECT COUNTER READY!' : 'HOLD [Q] // 魔劍反擊蓄力';
+    }
   }
   document.getElementById('slot-f').classList.toggle('active-buff', player.buffTimer > 0);
 
@@ -2084,13 +3996,460 @@ function switchAscension(stage, shouldSave = true) {
 document.getElementById('btn-asc1').onclick = () => switchAscension(1, true);
 document.getElementById('btn-asc3').onclick = () => switchAscension(3, true);
 
+// 各樓層魔神柱 BOSS 登場過場動畫共用函式（2.2 秒空間裂隙＋紅光文字衝擊＋快門右拉揭幕）
+let demonPillarIntroTimer = null;
+export function playDemonPillarIntro(pillarName = '魔神柱', floorSubTitle = '') {
+  const overlay = document.getElementById('demon-pillar-intro');
+  if (!overlay) return;
+  const titleEl = document.getElementById('dp-intro-title');
+  const subEl = document.getElementById('dp-intro-sub');
+  const cleanName = String(pillarName || '魔神柱').trim();
+  if (titleEl) {
+    titleEl.textContent = /(出現|攻略)$/.test(cleanName) ? cleanName : `${cleanName} 出現`;
+  }
+  if (subEl) {
+    subEl.textContent = floorSubTitle || `DEMON GOD PILLAR // FLOOR ${String(floorState.floor).padStart(2, '0')}`;
+  }
+  overlay.classList.remove('active');
+  void overlay.offsetWidth; // 強制回流，確保跨樓層重複觸發時完整重播
+  overlay.classList.add('active');
+  if (demonPillarIntroTimer) clearTimeout(demonPillarIntroTimer);
+  demonPillarIntroTimer = setTimeout(() => {
+    overlay.classList.remove('active');
+    demonPillarIntroTimer = null;
+  }, 2250);
+
+  SoundFX.playBeamLaser();
+  VoiceFX.play('bossIntro', true);
+  camState.shake = Math.max(camState.shake, 0.38);
+  player.invulnTimer = Math.max(player.invulnTimer, 2.3);
+}
+window.playDemonPillarIntro = playDemonPillarIntro;
+
+// 殺生院祈荒 Phase 1 寶具「快楽天・胎蔵曼荼羅（Heaven's Hole）」：先 2.8s 黑洞引力逃生 -> 再 3.8s 完整宇宙過場
+let kiaraNpOverlayTimer = null;
+window.__onKiaraPhase1NPPullStart = (kiaraBoss, riftPos, radius, pullDur) => {
+  // Stage 1.5 引力掙扎階段：不鎖定玩家操作！讓玩家自由跑動並以 [Shift] 衝刺逃離黑洞裂縫
+  player.kiaraNpLockTimer = 0;
+  player._npWasInvincible = false;
+  player._npEvaded = false;
+
+  const overlay = document.getElementById('kiara-np-overlay');
+  if (overlay) {
+    overlay.classList.remove('active');
+    overlay.classList.add('pull-phase');
+  }
+  if (kiaraNpOverlayTimer) {
+    clearTimeout(kiaraNpOverlayTimer);
+    kiaraNpOverlayTimer = null;
+  }
+  SoundFX.playChargeUp(1.35);
+  showBanner('「快楽天・胎蔵曼荼羅」引力展開！', '黑洞裂縫吸力啟動！2.8 秒內以跑動與 [Shift] 衝刺逃出紫紅警示圈！', 2600, true);
+};
+
+window.__onKiaraPhase1NPRiftResolve = (kiaraBoss, escapedRift) => {
+  // 判定當下是否成功逃離黑洞裂縫，或已處於寶具／完美閃避無敵狀態
+  const invulnNow =
+    player.state === 'npMeltout' ||
+    player.state === 'perfectDodge' ||
+    player.state === 'perfectCounter' ||
+    player.state === 'ascSwitch';
+  player._npEvaded = !!escapedRift;
+  player._npWasInvincible = !!escapedRift || invulnNow;
+
+  if (escapedRift) {
+    SoundFX.playSkillChime(880, 1760);
+    spawnShockwave(player.pos, 0x38bdf8, 8.2, 0.55);
+    spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), 18, 0x7df9ff, 8.5, 6.0);
+    spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 1.35, 0)), 'EVADE // 迴避成功!', '#38bdf8', true);
+    showBanner('EVADE // 迴避成功！', '成功逃出黑洞裂縫 — 獲得寶具免疫（INVINCIBLE），安心欣賞宇宙過場', 1800, false);
+  } else {
+    SoundFX.playBeamLaser();
+    spawnShockwave(player.pos, 0xff1e56, 7.5, 0.50);
+    showBanner('黑洞裂縫吞噬！', '未能逃離引力範圍 — 承受「快楽天・胎蔵曼荼羅」多段穿刺！', 1600, true);
+  }
+
+  // 無論是否成功迴避，皆鎖定操作並無縫接續播放完整 Stage 2 → Stage 3 → Stage 4（3.8 秒）過場！
+  player.kiaraNpLockTimer = 3.85;
+  isLeftMouseDown = false;
+  shiftState.down = false;
+  shiftState.isSkating = false;
+
+  const overlay = document.getElementById('kiara-np-overlay');
+  if (overlay) {
+    overlay.classList.remove('pull-phase');
+    overlay.classList.remove('active');
+    void overlay.offsetWidth;
+    overlay.classList.add('active');
+    if (kiaraNpOverlayTimer) clearTimeout(kiaraNpOverlayTimer);
+    kiaraNpOverlayTimer = setTimeout(() => {
+      overlay.classList.remove('active');
+      overlay.classList.remove('pull-phase');
+      kiaraNpOverlayTimer = null;
+    }, 3900);
+  }
+};
+
+window.__onKiaraNpPierceHit = (hitIdx, hitDmg) => {
+  if (player.dyingTimer > 0 || player.respawnHoldTimer > 0) return;
+  const isImmune =
+    player._npEvaded ||
+    player._npWasInvincible ||
+    player.state === 'npMeltout' ||
+    player.state === 'perfectDodge' ||
+    player.state === 'perfectCounter' ||
+    player.state === 'ascSwitch';
+  if (isImmune) {
+    SoundFX.playSkillChime(880, 1320);
+    const label = player._npEvaded ? 'EVADE / IMMUNE' : 'INVINCIBLE';
+    spawnDamageNumber(
+      player.pos.clone().add(new THREE.Vector3((hitIdx - 2) * 0.25, 1.1 + hitIdx * 0.14, 0)),
+      label,
+      '#38bdf8',
+      true
+    );
+    return;
+  }
+  const stats = getComputedStats();
+  let buffMult = 1.0;
+  if (player.buffTimer > 0) {
+    buffMult = player.buffType === 'sadistic' ? 1.25 : 0.45;
+  }
+  const finalDmg = Math.max(1, Math.round(hitDmg * buffMult * stats.dmgTakenMult));
+  player.hp = Math.max(0, player.hp - finalDmg);
+  player.hurtFlashTimer = 0.28;
+  spawnDamageNumber(
+    player.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.9 + hitIdx * 0.12, 0)),
+    `-${finalDmg}`,
+    '#ff4fa3',
+    hitIdx === 4
+  );
+  if (player.hp <= 0) {
+    player.dyingTimer = 3.0;
+    player.stunTimer = 0;
+    player.kiaraNpLockTimer = 0;
+    player.invulnTimer = 0;
+    player.hurtFlashTimer = 0;
+    melt.setHitFlash(0);
+    melt.tips.stunAura.visible = false;
+    isLeftMouseDown = false;
+    SoundFX.playServantDissolve(false);
+    VoiceFX.play('defeat', true);
+    playKiaraVoice('kill_player');
+    showBanner('英靈退去', 'SAINT GRAPH COLLAPSE // 靈基解體中...', 2800, true);
+  }
+};
+
+window.__onKiaraPhase1NPEnd = () => {
+  player.kiaraNpLockTimer = 0;
+  player._npWasInvincible = false;
+  player._npEvaded = false;
+  player.invulnTimer = Math.max(player.invulnTimer, 0.85);
+  const overlay = document.getElementById('kiara-np-overlay');
+  if (overlay) {
+    overlay.classList.remove('active');
+    overlay.classList.remove('pull-phase');
+  }
+  if (kiaraNpOverlayTimer) {
+    clearTimeout(kiaraNpOverlayTimer);
+    kiaraNpOverlayTimer = null;
+  }
+};
+
+// 殺生院祈荒「人類惡 變生」2.5 秒登場過場演出 ＋ 專屬戰鬥 BGM 平滑切換回呼
+let kiaraCutsceneTimer = null;
+window.__onKiaraEntranceCutscene = (kiaraBoss, skipCutscene = false) => {
+  // 平滑淡出原 BGM 並循環播放殺生院專屬曲目 assets/bgm/bgm_boss_kiara.mp3
+  if (LocalBGM.mode !== 'kiara') {
+    LocalBGM.fadeToMode('kiara', false, 380);
+  }
+  if (skipCutscene) return;
+
+  const overlay = document.getElementById('kiara-cutscene-overlay');
+  if (overlay) {
+    overlay.classList.remove('active');
+    void overlay.offsetWidth; // 強制回流，確保重複召喚時動畫從頭完整重播
+    overlay.classList.add('active');
+    if (kiaraCutsceneTimer) clearTimeout(kiaraCutsceneTimer);
+    kiaraCutsceneTimer = setTimeout(() => {
+      overlay.classList.remove('active');
+      kiaraCutsceneTimer = null;
+    }, 4350);
+  }
+  // 配合 4.3 秒莊嚴登場過場與無敵保護，並隨機播放殺生院入場語音
+  playKiaraVoice('intro');
+  SoundFX.playBeamLaser();
+  camState.shake = Math.max(camState.shake, 0.45);
+  player.invulnTimer = Math.max(player.invulnTimer, 4.4);
+};
+
+// 殺生院 Phase 2 真實女性手掌平台傳送回呼：對齊抬升後的掌心平面、仰視 38 倍巨型菩薩並切換 Phase 2 專屬 BGM
+window.__onEnterKiaraPalmArena = (arena) => {
+  player.pos.set(arena.centerX, arena.floorY, arena.centerZ + 3.0);
+  melt.root.position.copy(player.pos);
+  player.yaw = Math.PI; // 面朝 -Z 正對巨型殺生院
+  camState.yaw = Math.PI;
+  camState.pitch = -0.24; // 仰視黃金比例：完整呈現浮於金色海面之手掌，正上方映出 38 倍殺生院胸部以上、頭紗、微笑與巨角
+  camState.distance = 13.6;
+  player.state = 'idle';
+  player.stateTimer = 0;
+  player.invulnTimer = Math.max(player.invulnTimer, 1.8);
+  // 平滑淡出 Phase 1 曲目並自動循環播放 Phase 2 專屬曲目 assets/bgm/bgm_boss_kiara_p2.mp3
+  if (LocalBGM.mode !== 'kiaraP2') {
+    LocalBGM.fadeToMode('kiaraP2', false, 440);
+  }
+};
+
+// =========================================================================
+// [SE.RA.PH 終章三段式謝幕流程]
+// Stage 1: 金色之海光點道別 (4.5s) -> Stage 2: 靈子轉移返回迦勒底 (2.5s) -> Stage 3: 後日談輪播 -> 返回主畫面
+// =========================================================================
+let endingStageTimers = [];
+function clearEndingStageTimers() {
+  for (let i = 0; i < endingStageTimers.length; i++) {
+    clearTimeout(endingStageTimers[i]);
+  }
+  endingStageTimers.length = 0;
+}
+
+function playSeraphEndingSequence(onComplete) {
+  const overlay = document.getElementById('seraph-ending-overlay');
+  const stageFarewell = document.getElementById('ending-stage-farewell');
+  const stageRayshift = document.getElementById('ending-stage-rayshift');
+  const sub1 = document.getElementById('ending-sub-1');
+  const sub2 = document.getElementById('ending-sub-2');
+  const rayEn = document.getElementById('rayshift-status-en');
+  const rayZh = document.getElementById('rayshift-status-zh');
+  const btnSkip = document.getElementById('btn-ending-skip');
+
+  if (!overlay || !stageFarewell || !stageRayshift) {
+    if (typeof onComplete === 'function') onComplete();
+    return;
+  }
+
+  clearEndingStageTimers();
+  isEndingSequenceOpen = true;
+  resetHeldInputs(true);
+  if (document.pointerLockElement === renderer.domElement) {
+    document.exitPointerLock();
+  }
+
+  // 重置所有演出節點狀態
+  stageFarewell.classList.remove('show');
+  stageRayshift.classList.remove('show');
+  if (sub1) sub1.classList.remove('visible');
+  if (sub2) sub2.classList.remove('visible');
+  if (rayEn) rayEn.textContent = 'RAYSHIFT IN PROGRESS...';
+  if (rayZh) {
+    rayZh.classList.remove('done');
+    rayZh.textContent = '靈子轉移進行中 // 脫離深海電腦樂土 SE.RA.PH';
+  }
+
+  overlay.classList.add('active');
+  void overlay.offsetWidth;
+
+  let finished = false;
+  const finishEnding = () => {
+    if (finished) return;
+    finished = true;
+    clearEndingStageTimers();
+    overlay.classList.remove('active');
+    stageFarewell.classList.remove('show');
+    stageRayshift.classList.remove('show');
+    isEndingSequenceOpen = false;
+    if (typeof onComplete === 'function') onComplete();
+  };
+
+  if (btnSkip) {
+    btnSkip.onclick = () => {
+      SoundFX.playSlash(680, 0.08);
+      finishEnding();
+    };
+  }
+
+  // Stage 1（0.0s ~ 10.0s）：金色之海光點道別（cg_ending_farewell.jpg + 緩慢 Ken Burns + 溫柔逐句淡入）
+  stageFarewell.classList.add('show');
+  endingStageTimers.push(setTimeout(() => {
+    if (sub1) sub1.classList.add('visible');
+  }, 1500));
+  endingStageTimers.push(setTimeout(() => {
+    if (sub2) sub2.classList.add('visible');
+  }, 4800));
+
+  // Stage 2（10.0s ~ 14.8s，共 4.8s）：靈子轉移返回迦勒底（青白色垂直光柱 + 掃描線）
+  endingStageTimers.push(setTimeout(() => {
+    stageFarewell.classList.remove('show');
+    stageRayshift.classList.add('show');
+    SoundFX.playSkillChime(660, 1320);
+  }, 10000));
+
+  endingStageTimers.push(setTimeout(() => {
+    if (rayEn) rayEn.textContent = 'RAYSHIFT COMPLETE // CHALDEA';
+    if (rayZh) {
+      rayZh.textContent = '靈子轉移完成：歡迎回到迦勒底';
+      rayZh.classList.add('done');
+    }
+    SoundFX.playSkillChime(880, 1760);
+  }, 12400));
+
+  // Stage 3（14.8s）：淡出轉場並無縫銜接後日談輪播
+  endingStageTimers.push(setTimeout(() => {
+    finishEnding();
+  }, 14800));
+}
+
+// 殺生院祈荒擊敗回呼：先淡出戰鬥 BGM 並等待擊敗語音完全播畢 -> 切入謝幕曲 bgm_ending_farewell.mp3 ＋ 金色之海道別 -> 靈子轉移 -> 後日談輪播 -> 直達記憶相簿
+window.__onKiaraBossDefeated = () => {
+  try {
+    if (player.pos.y > 25) {
+      const safePos = getCurrentPlatformSpawnPos();
+      player.pos.copy(safePos);
+      melt.root.position.copy(safePos);
+    }
+
+    // 首次通關永久解鎖 SE.RA.PH 最高難度
+    const wasSeraphLocked = !isSeraphDifficultyUnlocked();
+    if (wasSeraphLocked) {
+      setSeraphDifficultyUnlocked(true);
+      pendingSeraphUnlockNotice = true;
+    }
+
+    // 先柔和淡出戰鬥 BGM，靜待殺生院 defeat 語音完整播畢後才啟動謝幕 BGM 與金色之海道別 CG
+    LocalBGM.fadeOut(1500);
+    updateBossHUD(null);
+    showBanner('魔性菩薩・殺生院祈荒 討伐完成！', 'SE.RA.PH 終章通關 // 金色之海即將化作光點消散...', 3200, false);
+
+    const finalizeUnlockAndEpilogue = () => {
+      try {
+        const diffId = (getDifficultyConfig && getDifficultyConfig().id) || 'standard';
+        const newlyUnlockedList = [];
+        const tryUnlock = (id) => {
+          const r = unlockCG(id);
+          if (r && r.newlyUnlocked && r.cg) newlyUnlockedList.push(r.cg);
+          return r;
+        };
+
+        // 任意難度通關：金色之海道別 cg_ending_farewell ＋ 終章主視覺 cg_title_2 ＋ 後日談 cg_09
+        tryUnlock('cg_ending_farewell');
+        const finaleRes = tryUnlock('cg_title_2');
+        tryUnlock('cg_09');
+
+        // STANDARD 以上難度通關：後日談 cg_10〈純白之翼的休憩〉＋ cg_12〈月光下的永恆誓約〉
+        if (diffId === 'standard' || diffId === 'seraph') {
+          tryUnlock('cg_10');
+          tryUnlock('cg_12');
+        }
+
+        // SE.RA.PH 最高難度通關：後日談 cg_13〈晴空庭園的捧花〉＋ 隱藏彩蛋 cg_14〈深紅裂隙：Alter 反轉〉
+        if (diffId === 'seraph') {
+          tryUnlock('cg_13');
+          tryUnlock('cg_14');
+        }
+
+        // 通關一次且相簿已解鎖達 10 張：自動解鎖 cg_11〈失落之室的圓舞曲〉
+        if (getGalleryProgress().unlocked >= 10) {
+          tryUnlock('cg_11');
+        }
+
+        refreshGalleryBadges();
+        saveGameProgress();
+
+        if (newlyUnlockedList.length > 0) {
+          newlyUnlockedList.forEach(cg => showMemoryUnlockToast(cg));
+        } else if (finaleRes && finaleRes.cg) {
+          showMemoryUnlockToast(finaleRes.cg, '魔性菩薩討伐達成 // 終章與後日談 CG 已典藏於相簿');
+        }
+
+        // 無縫呼叫後日談輪播，播放完畢後直接開啟記憶相簿（關閉相簿即返回主畫面並保留通關與難度解鎖進度）
+        returnToTitleAfterEpilogue = true;
+        if (!isEpilogueOpen()) {
+          startEpilogueCarousel({ returnToGallery: true });
+        }
+      } catch (err) {
+        console.error('[KiaraDefeat] 解鎖相簿 CG 發生異常：', err);
+      }
+    };
+
+    // 單次觸發防護 ＋ 6 秒逾時防呆（確保即使靜音或語音檔遺失也不會卡關）
+    let farewellStarted = false;
+    let voiceFallbackTimer = null;
+    const beginFarewellAndEndingBgm = () => {
+      if (farewellStarted) return;
+      farewellStarted = true;
+      if (voiceFallbackTimer) {
+        clearTimeout(voiceFallbackTimer);
+        voiceFallbackTimer = null;
+      }
+      LocalBGM.fadeToMode('ending', false, 1200);
+      playSeraphEndingSequence(finalizeUnlockAndEpilogue);
+    };
+
+    voiceFallbackTimer = setTimeout(beginFarewellAndEndingBgm, 6000);
+    const voicePlayed = playKiaraVoice('defeat', () => {
+      // 語音自然播畢後留 0.45 秒餘韻空白，再溫柔切入謝幕曲與道別 CG
+      setTimeout(beginFarewellAndEndingBgm, 450);
+    });
+    if (!voicePlayed) {
+      // 若玩家靜音或無法播放語音，停留 1.4 秒崩壞光效後直接切入謝幕演出
+      if (voiceFallbackTimer) {
+        clearTimeout(voiceFallbackTimer);
+        voiceFallbackTimer = null;
+      }
+      setTimeout(beginFarewellAndEndingBgm, 1400);
+    }
+  } catch (err) {
+    console.error('[KiaraDefeat] 啟動終章謝幕演出異常：', err);
+  }
+};
+
 loadGameProgress();
 initFloorStageState();
 
 const clock = new THREE.Clock();
 
+// 模組級暫存向量與輕量級 1Hz FPS 計數器（避免 animateFrame 每幀 GC 與頻繁寫入 DOM）
+const _prevPlayerPos = new THREE.Vector3();
+const _pTip = new THREE.Vector3();
+const _camOffset = new THREE.Vector3();
+const _desiredCamPos = new THREE.Vector3();
+const _midLook = new THREE.Vector3();
+const _goldPos = new THREE.Vector3();
+const _spreadPos = new THREE.Vector3();
+const _waveHitPos = new THREE.Vector3();
+const _respawnSparkPos = new THREE.Vector3();
+
+let dyingVfxAccum = 0;
+let fpsFrameCount = 0;
+let fpsLastUpdateMs = performance.now();
+const fpsCounterEl = document.getElementById('fps-counter');
+
+function updateFpsCounter() {
+  fpsFrameCount++;
+  const now = performance.now();
+  const elapsed = now - fpsLastUpdateMs;
+  if (elapsed >= 1000) {
+    const fps = Math.round((fpsFrameCount * 1000) / elapsed);
+    fpsFrameCount = 0;
+    fpsLastUpdateMs = now;
+    if (fpsCounterEl) {
+      fpsCounterEl.textContent = `FPS: ${fps}`;
+      fpsCounterEl.style.color = fps >= 50 ? '#4ade80' : (fps >= 30 ? '#fbbf24' : '#f87171');
+    }
+  }
+}
+
 function animate() {
   requestAnimationFrame(animate);
+  updateFpsCounter();
+  try {
+    animateFrame();
+  } catch (err) {
+    console.error('[animate] 主迴圈防呆捕獲異常：', err);
+    try { composer.render(); } catch (e) {}
+  }
+}
+
+function animateFrame() {
   const rawDt = Math.min(clock.getDelta(), 0.05);
 
   if (!isGameStarted) {
@@ -2098,11 +4457,11 @@ function animate() {
     return;
   }
 
-  if (isTalentModalOpen || isAudioModalOpen) {
-  updateHUD();
-  composer.render();
-  return;
-}
+  if (isAnyOverlayModalOpen()) {
+    updateHUD();
+    composer.render();
+    return;
+  }
 
   if (player.hitStopTimer > 0) {
     player.hitStopTimer -= rawDt;
@@ -2112,7 +4471,7 @@ function animate() {
 
   const dt = rawDt;
   const stats = getComputedStats();
-  const prevPlayerPos = player.pos.clone();
+  _prevPlayerPos.copy(player.pos);
 
   if (player.perfectDodgeCooldown > 0) player.perfectDodgeCooldown -= dt;
   if (player.dodgeWindowTimer > 0) player.dodgeWindowTimer -= dt;
@@ -2123,41 +4482,40 @@ function animate() {
       player.canCounter = false;
     }
   }
-  const worldDt = player.bulletTimeTimer > 0 ? dt * 0.22 : dt;
+  if (player.npCutinFreezeTimer > 0) {
+    player.npCutinFreezeTimer = Math.max(0, player.npCutinFreezeTimer - dt);
+  }
+  const worldDt = player.npCutinFreezeTimer > 0 ? 0 : (player.bulletTimeTimer > 0 ? dt * 0.22 : dt);
 
-  // --- 1. 角色 3 秒「英靈退去」金色霧氣與白光靈基解體演出 ---
+  // --- 1. 角色 3 秒「英靈退去」金色霧氣與白光靈基解體演出（節流防 Overdraw 卡頓） ---
   if (player.dyingTimer > 0) {
     player.dyingTimer -= dt;
     const dissolveRatio = Math.min(1, 1 - Math.max(0, player.dyingTimer / 3.0));
     melt.setDissolveEffect(dissolveRatio);
 
-    if (Math.random() < 0.72) {
-      spawnDenseMistCloud(player.pos, Math.random() < 0.5 ? 0xfbbf24 : 0xfef08a, 3, 0.95, 2.25, 0.62);
-    }
-
-    for (let g = 0; g < 2; g++) {
+    dyingVfxAccum += dt;
+    if (dyingVfxAccum >= 0.12) {
+      dyingVfxAccum = 0;
+      spawnDenseMistCloud(player.pos, Math.random() < 0.5 ? 0xfbbf24 : 0xfef08a, 2, 0.95, 2.0, 0.62);
       const ang = Math.random() * Math.PI * 2;
       const rad = 0.3 + Math.random() * 1.4;
-      const goldPos = new THREE.Vector3(
+      _goldPos.set(
         player.pos.x + Math.cos(ang) * rad,
         player.pos.y + 0.3 + Math.random() * 1.6,
         player.pos.z + Math.sin(ang) * rad
       );
-      spawnSparks(goldPos, 2, g % 2 === 0 ? 0xfbbf24 : 0xfef08a, 4.2, 4.5);
+      spawnSparks(_goldPos, 2, 0xfbbf24, 4.2, 4.5);
     }
 
     if (player.dyingTimer <= 0) {
       player.dyingTimer = 0;
-      const safeSpawn = getCurrentPlatformSpawnPos();
-      player.pos.copy(safeSpawn);
-      player.hp = player.maxHp;
-      player.mp = player.maxMp;
-      player.respawnHoldTimer = 3.0;
       player.state = 'idle';
       melt.setDissolveEffect(1.0);
-      SoundFX.playServantDissolve(true);
-      spawnShockwave(player.pos, 0xfbbf24, 6.5, 0.65);
-      showBanner('靈基重構', 'SAINT GRAPH REBUILD // 於當前區域平台重塑靈基中...', 2800, false);
+      if (player.revivesRemaining > 0) {
+        openReviveModal();
+      } else {
+        openDefeatModal();
+      }
     }
 
     melt.root.position.copy(player.pos);
@@ -2178,8 +4536,9 @@ function animate() {
     melt.setDissolveEffect(holdRatio);
     player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
 
-    if (Math.random() < 0.45) {
-      spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 1, 0x80f4ff, 3.5, 3.5);
+    if (Math.random() < 0.28) {
+      _respawnSparkPos.set(player.pos.x, player.pos.y + 1.0, player.pos.z);
+      spawnSparks(_respawnSparkPos, 1, 0x80f4ff, 3.5, 3.5);
     }
     if (player.respawnHoldTimer <= 0) {
       player.respawnHoldTimer = 0;
@@ -2212,17 +4571,58 @@ function animate() {
   if (player.ascSwitchCooldown > 0) player.ascSwitchCooldown = Math.max(0, player.ascSwitchCooldown - dt);
   if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
   if (player.skillEComboTimer > 0) player.skillEComboTimer = Math.max(0, player.skillEComboTimer - dt);
+  if (player.skillQFollowTimer > 0) player.skillQFollowTimer = Math.max(0, player.skillQFollowTimer - dt);
+  if (player.skillRComboTimer > 0) player.skillRComboTimer = Math.max(0, player.skillRComboTimer - dt);
+  if (player.dodgeFollowTimer > 0) player.dodgeFollowTimer = Math.max(0, player.dodgeFollowTimer - dt);
+  if (player.swallowCooldown > 0) player.swallowCooldown = Math.max(0, player.swallowCooldown - dt);
+  if (player.perfectCounterFollowTimer > 0) player.perfectCounterFollowTimer = Math.max(0, player.perfectCounterFollowTimer - dt);
   if (shiftState.earlyDodgeTimer > 0) shiftState.earlyDodgeTimer = Math.max(0, shiftState.earlyDodgeTimer - dt);
   if (pendingMidBossRewardTimer > 0) {
     pendingMidBossRewardTimer -= dt;
     if (pendingMidBossRewardTimer <= 0) {
       pendingMidBossRewardTimer = 0;
+      // 擊敗中級 BOSS 時於距玩家 3.5~4.5 單位安全位置生成 SE.RA.PH 數據寶箱（防重疊瞬觸）
+      try {
+        const midChestSpot = findLootChestSpot(lastMidBossDefeatPos, 3.6);
+        spawnDataChest(midChestSpot);
+      } catch (err) {
+        console.error('[midBossChest] 生成失敗：', err);
+      }
+      lastMidBossDefeatPos = null;
       queueTalentPick(1, forceUnlockEOnNextModal);
+      if (isTalentModalOpen) {
+        updateHUD();
+        composer.render();
+        return;
+      }
     }
   }
   if (floorState.bossDefeated && !floorBossRewardGranted) {
     floorBossRewardGranted = true;
+    // 擊敗關卡 BOSS 時於場地戰利品處生成 SE.RA.PH 數據寶箱（避開玩家與傳送門）
+    try {
+      let bossChestPreferred = player.pos.clone().add(new THREE.Vector3(Math.sin(player.yaw) * 4.0, 0, Math.cos(player.yaw) * 4.0));
+      if (floorState.exitPortalPos && bossChestPreferred.distanceTo(floorState.exitPortalPos) < 3.6) {
+        bossChestPreferred = player.pos.clone().add(new THREE.Vector3(-Math.sin(player.yaw) * 3.8, 0, -Math.cos(player.yaw) * 3.8));
+      }
+      spawnDataChest(findLootChestSpot(bossChestPreferred, 3.6));
+
+      // 通關最終章（Floor 7+ 魔性菩薩・金色蓮花天國）自動解鎖紀念主視覺〈純白誓約的謝幕〉
+      if (floorState.floor >= 7) {
+        const finaleRes = unlockCG('cg_title_2');
+        if (finaleRes.newlyUnlocked && finaleRes.cg) {
+          showMemoryUnlockToast(finaleRes.cg, '終章魔性菩薩討伐紀念 // 已收錄至記憶相簿');
+        }
+      }
+    } catch (err) {
+      console.error('[bossChest] 生成或解鎖異常：', err);
+    }
     queueTalentPick(1, false);
+    if (isTalentModalOpen) {
+      updateHUD();
+      composer.render();
+      return;
+    }
   }
   if (player.hurtFlashTimer > 0) {
     player.hurtFlashTimer = Math.max(0, player.hurtFlashTimer - dt);
@@ -2248,8 +4648,11 @@ function animate() {
     player.mp = Math.min(player.maxMp, player.mp + dt * stats.mpRegen);
   }
 
+  if (player.kiaraNpLockTimer > 0) {
+    player.kiaraNpLockTimer = Math.max(0, player.kiaraNpLockTimer - dt);
+  }
   let inX = 0, inZ = 0;
-  if (player.respawnHoldTimer <= 0 && player.stunTimer <= 0) {
+  if (player.respawnHoldTimer <= 0 && player.stunTimer <= 0 && player.kiaraNpLockTimer <= 0) {
     if (keys['w']) inZ += 1;
     if (keys['s']) inZ -= 1;
     if (keys['a']) inX += 1;
@@ -2323,8 +4726,9 @@ function animate() {
         spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 26, newStage === 3 ? 0xe0f2fe : 0x60a5fa, 10, 7);
         for (const en of [...enemies]) {
           if (en.dyingTimer > 0) continue;
-          if (player.pos.distanceTo(en.group.position) < 7.2 * stats.reachMult) {
-            const toEn = en.group.position.clone().sub(player.pos).setY(0);
+          if (getEnemyDist(en, player.pos) < 7.2 * stats.reachMult) {
+            const hp = getEnemyHitPos(en, player.pos);
+            const toEn = hp.clone().sub(player.pos).setY(0);
             const pushDir = toEn.lengthSq() > 0.01 ? toEn.normalize() : new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
             damageEnemy(en, 280, pushDir.multiplyScalar(16.0), '#7dd3fc', true, 10);
           }
@@ -2362,6 +4766,148 @@ function animate() {
     }
     if (player.stateTimer >= player.stateDuration) player.state = hasMoveInput ? 'run' : 'idle';
 
+  } else if (player.state === 'dodgeBackflip') {
+    // [通用閃避派生：3 連後空翻踢擊 (0~0.96s) -> 空中蓄力 0.25s (0.96~1.21s) -> 高速斜向飛踢突進 (1.21~1.46s) -> 安全落地 (1.46~1.80s)]
+    player.stateTimer += dt;
+    const t = player.stateTimer;
+    const db = player.dodgeBackflipData;
+    const fwdX = Math.sin(player.yaw);
+    const fwdZ = Math.cos(player.yaw);
+
+    if (t < 0.96) {
+      // 連續 3 次後空翻踢擊（每次 0.32s）：前兩下縮減後退距離約減半，第 3 下改為原地高仰後空翻並放大前向水刃判定確保穩定命中！
+      const flipIdx = Math.min(2, Math.floor(t / 0.32));
+      const flipT = (t - flipIdx * 0.32) / 0.32;
+      const backSpd = flipIdx === 0 ? 3.1 : (flipIdx === 1 ? 2.8 : 0.55);
+      moveEntitySafely(player.pos, -fwdX * backSpd * dt, -fwdZ * backSpd * dt);
+      const gy = getGroundHeightAt(player.pos.x, player.pos.z);
+      const peakH = flipIdx === 0 ? 1.45 : (flipIdx === 1 ? 1.75 : 2.20);
+      // 第 3 次後空翻後半段停留在空中最高點銜接滯空蓄力
+      const hArc = (flipIdx === 2 && flipT > 0.5)
+        ? (peakH * (0.92 + 0.08 * Math.sin(flipT * Math.PI)))
+        : Math.sin(flipT * Math.PI) * peakH;
+      player.pos.y = gy + hArc;
+
+      if (!db.flipsHitDone[flipIdx] && flipT >= 0.40) {
+        db.flipsHitDone[flipIdx] = true;
+        const isThird = flipIdx === 2;
+        const dmgMult = db.dmgMult || 1.0;
+        SoundFX.playSlash(760 + flipIdx * 115, isThird ? 0.15 : 0.12);
+        melt.root.position.copy(player.pos);
+        melt.root.rotation.y = player.yaw;
+        melt.spawnAfterimage(scene, db.isPerfectDodge ? 0xfde047 : (flipIdx % 2 === 0 ? 0x7df9ff : 0x818cf8), 0.32);
+        const arcPos = player.pos.clone().add(new THREE.Vector3(fwdX * (isThird ? 1.95 : 1.25), 0.85, fwdZ * (isThird ? 1.95 : 1.25)));
+        spawnDiagonalSlashTrail(arcPos, player.yaw, flipIdx % 2 === 0 ? 0.55 : -0.55, flipIdx % 2 === 0 ? 1.15 : -1.15, isThird ? 0x7df9ff : 0xbae6fd, isThird ? 1.42 : 1.10);
+        if (isThird) {
+          // 第 3 下附帶向前延伸的青藍水刃扇形斬擊波，徹底杜絕空揮
+          spawnSlashWave(player.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), player.yaw, 0.04, 0x7df9ff, 2.30 * stats.reachMult);
+        }
+        spawnSparks(arcPos, isThird ? 16 : 10, 0x7df9ff, 7, 5);
+        const hitCenter = isThird ? arcPos : player.pos;
+        const hitRad = (isThird ? 6.0 : 4.8) * stats.reachMult;
+        for (const en of [...enemies]) {
+          if (en.hp <= 0 || en.dyingTimer > 0) continue;
+          const dCenter = getEnemyDist(en, hitCenter);
+          const dSelf = getEnemyDist(en, player.pos);
+          if (dCenter < (en.isBoss ? hitRad + 0.8 : hitRad) || dSelf < 4.6 * stats.reachMult) {
+            const hp = getEnemyHitPos(en, player.pos);
+            const push = hp.clone().sub(player.pos).setY(0).normalize().multiplyScalar(isThird ? 5.5 : 4.5);
+            damageEnemy(en, Math.round((isThird ? 150 : 125) * dmgMult), push, db.isPerfectDodge ? '#fde047' : '#7df9ff', isThird, 6);
+          }
+        }
+      }
+    } else if (t < 1.21) {
+      // 空中短暫 0.25s 蓄力停頓（自動鎖定目標並聚氣發光）
+      const gy = getGroundHeightAt(player.pos.x, player.pos.z);
+      player.pos.y = gy + 2.18;
+      if (!db.chargeFxDone) {
+        db.chargeFxDone = true;
+        autoFaceTarget(18.0);
+        const lockEn = (player.lockedTarget && player.lockedTarget.hp > 0 && !(player.lockedTarget.dyingTimer > 0))
+          ? player.lockedTarget
+          : findNearestAliveEnemy(player.pos, 18.0);
+        db.diveTargetEnemy = lockEn;
+        SoundFX.playChargeUp(0.32);
+        spawnCrossGlint(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 0x7df9ff, 4.4, 0.34);
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.8, 0)), 16, 0xbae6fd, 5, 5);
+      }
+    } else if (t < 1.46) {
+      // 高速斜向下飛踢突進（Ease-Out Expo）
+      if (!db.diveInit) {
+        db.diveInit = true;
+        db.diveStartPos.copy(player.pos);
+        const targetEn = (db.diveTargetEnemy && db.diveTargetEnemy.hp > 0 && !(db.diveTargetEnemy.dyingTimer > 0))
+          ? db.diveTargetEnemy
+          : findNearestAliveEnemy(player.pos, 18.0);
+        let tx, tz;
+        if (targetEn) {
+          const thp = getEnemyHitPos(targetEn, player.pos);
+          const dx = thp.x - player.pos.x;
+          const dz = thp.z - player.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 0.1) player.yaw = Math.atan2(dx, dz);
+          const stopDist = Math.max(0.8, d - 1.15);
+          const dirX = d > 0.01 ? dx / d : Math.sin(player.yaw);
+          const dirZ = d > 0.01 ? dz / d : Math.cos(player.yaw);
+          tx = player.pos.x + dirX * Math.min(11.5, stopDist);
+          tz = player.pos.z + dirZ * Math.min(11.5, stopDist);
+        } else {
+          tx = player.pos.x + Math.sin(player.yaw) * 6.8;
+          tz = player.pos.z + Math.cos(player.yaw) * 6.8;
+        }
+        // 尋找可通行安全落點
+        let safeX = db.diveStartPos.x, safeZ = db.diveStartPos.z;
+        for (let step = 1.0; step >= 0.0; step -= 0.15) {
+          const cx = THREE.MathUtils.lerp(db.diveStartPos.x, tx, step);
+          const cz = THREE.MathUtils.lerp(db.diveStartPos.z, tz, step);
+          if (isWorldWalkable(cx, cz)) { safeX = cx; safeZ = cz; break; }
+        }
+        db.diveTargetPos.set(safeX, getGroundHeightAt(safeX, safeZ), safeZ);
+        SoundFX.playSlash(1080, 0.16);
+      }
+
+      const diveP = Math.min(1, (t - 1.21) / 0.25);
+      const expo = diveP >= 1 ? 1 : (1 - Math.pow(2, -9 * diveP));
+      player.pos.lerpVectors(db.diveStartPos, db.diveTargetPos, expo);
+
+      if (db.diveAfterimages < 2 && diveP >= (db.diveAfterimages === 0 ? 0.15 : 0.45)) {
+        db.diveAfterimages++;
+        melt.root.position.copy(player.pos);
+        melt.root.rotation.y = player.yaw;
+        melt.spawnAfterimage(scene, 0x38bdf8, 0.34);
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.8, 0)), 8, 0x7df9ff, 6, 4);
+      }
+
+      if (!db.diveHitDone && diveP >= 0.86) {
+        db.diveHitDone = true;
+        player.hitStopTimer = 0.06;
+        camState.shake = 0.44;
+        SoundFX.playHit(true);
+        spawnGroundCrackVFX(db.diveTargetPos, 0x38bdf8, 0x7c3aed, 0.95);
+        spawnShockwave(db.diveTargetPos, 0x7df9ff, 6.8 * stats.reachMult, 0.44);
+        spawnCrossGlint(db.diveTargetPos.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xe0f7ff, 5.4, 0.50);
+        spawnSparks(db.diveTargetPos.clone().add(new THREE.Vector3(0, 0.5, 0)), 22, 0xbae6fd, 9, 7);
+        for (const en of [...enemies]) {
+          if (en.hp <= 0 || en.dyingTimer > 0) continue;
+          if (getEnemyDist(en, db.diveTargetPos) < (en.isBoss ? 5.8 : 5.2) * stats.reachMult) {
+            const hp = getEnemyHitPos(en, db.diveTargetPos);
+            const toEn = hp.clone().sub(db.diveTargetPos).setY(0);
+            const push = (toEn.lengthSq() > 0.01 ? toEn.normalize() : new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw))).multiplyScalar(15.5);
+            damageEnemy(en, Math.round(310 * (db.dmgMult || 1.0)), push, db.isPerfectDodge ? '#fde047' : '#7df9ff', true, 16);
+          }
+        }
+      }
+    } else {
+      // 緩衝安全著地
+      player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
+    }
+
+    if (player.stateTimer >= player.stateDuration) {
+      player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
+      player.dodgeBackflipData = null;
+      player.state = hasMoveInput ? 'run' : 'idle';
+    }
+
   } else if (player.state === 'perfectDodge') {
     player.stateTimer += dt;
     moveEntitySafely(player.pos, -Math.sin(player.yaw) * 4.2 * dt, -Math.cos(player.yaw) * 4.2 * dt);
@@ -2387,11 +4933,12 @@ function animate() {
 
       for (const en of [...enemies]) {
         if (en.dyingTimer > 0) continue;
-        const distFromStrike = en.group.position.distanceTo(strikePos);
-        const distFromPlayer = en.group.position.distanceTo(player.pos);
+        const hp = getEnemyHitPos(en, strikePos);
+        const distFromStrike = hp.distanceTo(strikePos);
+        const distFromPlayer = getEnemyDist(en, player.pos);
         const hitRange = (en.isBoss ? 8.2 : 7.6) * stats.reachMult;
         if (distFromStrike < hitRange || distFromPlayer < 4.5 * stats.reachMult) {
-          const toEn = en.group.position.clone().sub(player.pos).setY(0);
+          const toEn = hp.clone().sub(player.pos).setY(0);
           const pushDir = toEn.lengthSq() > 0.01 ? toEn.normalize() : fwd;
           const pushForce = pushDir.clone().multiplyScalar(18.0);
           if (en.isMidBoss) {
@@ -2400,74 +4947,183 @@ function animate() {
           damageEnemy(en, 360, pushForce, '#ffeb3b', true, 22);
         }
       }
+      if (getTalentRank('dodge_swallow_evolve') > 0 && player.swallowCooldown <= 0) {
+        player.perfectCounterFollowTimer = 1.20;
+      }
     }
     if (player.stateTimer >= player.stateDuration) {
+      // 反擊側踢結束後（若已習得飛燕蹴進化且未冷卻）開放完整 1.2 秒派生窗口
+      if (getTalentRank('dodge_swallow_evolve') > 0 && player.swallowCooldown <= 0) {
+        player.perfectCounterFollowTimer = 1.20;
+        SoundFX.playSkillChime(880, 1320);
+      }
       player.state = hasMoveInput ? 'run' : 'idle';
     }
 
   } else if (player.state === 'skillQ') {
-    player.stateTimer += dt;
-    const pTime = player.stateTimer;
-    const qd = player.skillQ_data || { countered: false, sweepDone: false, slamDone: false };
+    const qd = player.skillQ_data || { phase: 'asc3', countered: false, sweepDone: false, slamDone: false };
     const isAsc3 = player.ascension === 3;
-    const t1 = isAsc3 ? 0.20 : 0.55;
-    const t2 = t1 + 0.23;
-    const t3 = t2 + 0.27;
-    const t4 = t3 + 0.60;
-    const counterMult = qd.countered ? 1.6 : 1.0;
 
-    // 階段 02：左腳橫踢（靈基 3 發射橫向中距離藍色水波飛彈）
-    if (pTime >= t1 + 0.08 && !qd.sweepDone) {
-      qd.sweepDone = true;
-      SoundFX.playSlash(700, 0.14);
-      const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+    if (!isAsc3 && qd.phase === 'stance') {
+      // [靈基 1 Q 長按蓄力反擊架勢（最長 2.5s）] 放開 Q 或期滿即進入「側踢 → 前翻下劈」；期間受擊立即免傷反擊！
+      qd.stanceTime += dt;
+      player.stateTimer = qd.stanceTime;
+      qd.chargeRatio = Math.min(1, qd.stanceTime / qd.maxStance);
+      melt.tips.shieldAura.visible = true;
+      autoFaceTarget(10.0);
 
-      if (isAsc3) {
-        spawnWaterWaveProjectile(player.pos, player.yaw, false, 185, stats.reachMult);
-        spawnShockwave(player.pos, 0x00f0ff, 4.2 * stats.reachMult, 0.30);
+      qd.auraTimer += dt;
+      if (qd.auraTimer >= 0.52) {
+        qd.auraTimer = 0;
+        const ringColor = qd.chargeRatio >= 0.80 ? 0xfde047 : 0x38bdf8;
+        spawnShockwave(player.pos, ringColor, 3.6 + qd.chargeRatio * 1.4, 0.36);
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 6, ringColor, 4, 4);
+      }
+
+      if (qd.stanceTime >= qd.maxStance || (!keys['q'] && qd.stanceTime >= 0.08)) {
+        qd.phase = 'attack';
+        qd.attackTimer = 0;
+        qd.attackDur = 1.50;
+        melt.tips.shieldAura.visible = (player.buffTimer > 0 && player.buffType === 'shield');
+      }
+
+    } else {
+      // [統一基礎連段：側踢 → 前翻下劈]（靈基 3 1.70s / 靈基 1 放開或反擊皆執行此俐落 2 段；反擊成功結束後點亮 [Q] 1.5s 追擊派生！）
+      if (!isAsc3) {
+        qd.attackTimer += dt;
       } else {
-        // 靈基 1：近距離強力橫掃
-        spawnSlashWave(player.pos, player.yaw, 0.05, qd.countered ? 0xffd54f : 0x60a5fa, 1.8 * stats.reachMult);
-        for (const en of [...enemies]) {
-          if (en.dyingTimer > 0) continue;
-          const d = Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z);
-          if (d < 4.5 * stats.reachMult) {
-            damageEnemy(en, Math.round(145 * counterMult), null, qd.countered ? '#ffeb3b' : '#93c5fd', qd.countered, 8);
+        player.stateTimer += dt;
+      }
+      const pTime = isAsc3 ? player.stateTimer : (0.55 + qd.attackTimer);
+      const t1 = isAsc3 ? 0.20 : 0.55;
+      const t2 = t1 + 0.23;
+      const t3 = t2 + 0.27;
+      const t4 = t3 + 0.60;
+      const mult = (!isAsc3 && qd.countered) ? (qd.counterMult || 1.3) : 1.0;
+      const fxColHex = (!isAsc3 && qd.countered) ? (qd.perfectCounter ? 0xfde047 : 0x7df9ff) : 0x60a5fa;
+      const fxTextCol = (!isAsc3 && qd.countered) ? (qd.perfectCounter ? '#fde047' : '#7df9ff') : '#93c5fd';
+
+      if (pTime >= t1 + 0.08 && !qd.sweepDone) {
+        qd.sweepDone = true;
+        SoundFX.playSlash(qd.countered ? 820 : 700, 0.14);
+        if (isAsc3) {
+          spawnWaterWaveProjectile(player.pos, player.yaw, false, 185, stats.reachMult);
+          spawnShockwave(player.pos, 0x00f0ff, 4.2 * stats.reachMult, 0.30);
+        } else {
+          spawnSlashWave(player.pos, player.yaw, 0.05, fxColHex, (qd.countered ? 2.05 : 1.8) * stats.reachMult);
+          for (const en of [...enemies]) {
+            if (en.hp <= 0 || en.dyingTimer > 0) continue;
+            const d = getEnemyDist2D(en, player.pos);
+            if (d < (en.isBoss ? 5.4 : 4.7) * stats.reachMult) {
+              damageEnemy(en, Math.round(145 * mult), null, fxTextCol, !!qd.countered, 8);
+            }
           }
         }
       }
+
+      if (pTime >= t4 - 0.14 && !qd.slamDone) {
+        qd.slamDone = true;
+        camState.shake = qd.countered ? (qd.perfectCounter ? 0.54 : 0.44) : 0.34;
+        player.hitStopTimer = qd.perfectCounter ? 0.07 : 0.05;
+        SoundFX.playHit(true);
+        const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+        if (isAsc3) {
+          spawnWaterWaveProjectile(player.pos, player.yaw, true, 245, stats.reachMult);
+          spawnCrossGlint(player.pos.clone().add(new THREE.Vector3(0, 1.15, 0)), 0x38bdf8, 4.8, 0.42);
+        } else {
+          const slamPos = player.pos.clone().addScaledVector(fwd, 2.4);
+          spawnCrossGlint(slamPos.clone().add(new THREE.Vector3(0, 1.0, 0)), qd.countered ? fxColHex : 0xe0f7ff, qd.countered ? 6.4 : 6.0, 0.52);
+          spawnShockwave(slamPos, fxColHex, (qd.countered ? 7.8 : 7.2) * stats.reachMult, 0.45);
+          if (qd.countered) {
+            spawnGroundCrackVFX(slamPos, fxColHex, 0x7c3aed, 1.0);
+          }
+          for (const en of [...enemies]) {
+            if (en.hp <= 0 || en.dyingTimer > 0) continue;
+            const hp = getEnemyHitPos(en, slamPos);
+            const d = Math.hypot(slamPos.x - hp.x, slamPos.z - hp.z);
+            if (d < (en.isBoss ? 6.0 : 5.0) * stats.reachMult) {
+              const toEn = hp.clone().sub(player.pos).setY(0);
+              const dir = toEn.lengthSq() > 0.01 ? toEn.normalize() : fwd;
+              damageEnemy(en, Math.round(310 * mult), dir.multiplyScalar(qd.countered ? 19.0 : 17.5), qd.countered ? fxTextCol : '#e0f7ff', true, 14);
+            }
+          }
+        }
+      }
+
+      const done = isAsc3 ? (player.stateTimer >= player.stateDuration) : (qd.attackTimer >= qd.attackDur);
+      if (done) {
+        melt.tips.shieldAura.visible = (player.buffTimer > 0 && player.buffType === 'shield');
+        // 靈基 1 反擊成功結束後（若已習得「Q 技能進化：魔劍反擊・追擊下劈」）-> 點亮 [Q] 1.5s 追擊派生提示！
+        if (!isAsc3 && qd.countered && getTalentRank('skill_q_followup_evolve') > 0) {
+          player.skillQFollowTimer = 1.50;
+          player.skillQFollowMult = qd.counterMult || 1.3;
+          player.skillQFollowPerfect = !!qd.perfectCounter;
+          SoundFX.playSkillChime(880, 1480);
+        }
+        player.skillQ_data = null;
+        player.state = hasMoveInput ? 'run' : 'idle';
+      }
     }
 
-    // 階段 04：前空翻劈下（靈基 1 重劈擊退 / 靈基 3 發射垂直中距離藍色水波飛彈）
-    if (pTime >= t4 - 0.14 && !qd.slamDone) {
-      qd.slamDone = true;
-      camState.shake = qd.countered ? 0.48 : 0.34;
-      player.hitStopTimer = 0.05;
-      SoundFX.playHit(true);
-      const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+  } else if (player.state === 'skillQ_follow') {
+    // [靈基 1 Q 反擊追擊派生：鎖定目標高速跳躍 360° 前空翻 ＋ 高爆發垂直追擊重擊下劈（1.15s）]
+    player.stateTimer += dt;
+    const t = player.stateTimer;
+    const qf = player.skillQFollowData;
+    const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
 
-      if (isAsc3) {
-        spawnWaterWaveProjectile(player.pos, player.yaw, true, 245, stats.reachMult);
-        spawnCrossGlint(player.pos.clone().add(new THREE.Vector3(0, 1.15, 0)), 0x38bdf8, 4.8, 0.42);
-      } else {
-        // 靈基 1：重裝劈下＋擊退敵人
-        const slamPos = player.pos.clone().addScaledVector(fwd, 2.4);
-        spawnCrossGlint(slamPos.clone().add(new THREE.Vector3(0, 1.0, 0)), qd.countered ? 0xffeb3b : 0xe0f7ff, 6.0, 0.52);
-        spawnShockwave(slamPos, qd.countered ? 0xffd54f : 0x60a5fa, 7.2 * stats.reachMult, 0.45);
+    if (t < 0.58) {
+      const leapT = Math.min(1, t / 0.58);
+      const horizEase = 1 - Math.pow(1 - leapT, 2.2);
+      const lx = THREE.MathUtils.lerp(qf.startPos.x, qf.targetPos.x, horizEase);
+      const lz = THREE.MathUtils.lerp(qf.startPos.z, qf.targetPos.z, horizEase);
+      const baseY = THREE.MathUtils.lerp(qf.startPos.y, qf.targetPos.y, leapT);
+      const arcY = Math.sin(leapT * Math.PI) * 3.15;
+      player.pos.set(lx, baseY + arcY, lz);
+
+      if (qf.afterimages < 2 && leapT >= (qf.afterimages === 0 ? 0.25 : 0.62)) {
+        qf.afterimages++;
+        melt.root.position.copy(player.pos);
+        melt.root.rotation.y = player.yaw;
+        melt.spawnAfterimage(scene, qf.perfect ? 0xfde047 : 0x818cf8, 0.34);
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 8, qf.perfect ? 0xfef08a : 0x7df9ff, 6, 5);
+      }
+    } else {
+      player.pos.copy(qf.targetPos);
+      player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
+
+      if (!qf.slamDone) {
+        qf.slamDone = true;
+        const mult = qf.mult || 1.3;
+        const primaryHex = qf.perfect ? 0xfde047 : 0x38bdf8;
+        const textCol = qf.perfect ? '#fde047' : '#7df9ff';
+        camState.shake = qf.perfect ? 0.66 : 0.52;
+        player.hitStopTimer = qf.perfect ? 0.08 : 0.06;
+        SoundFX.playHit(true);
+
+        const slamPos = player.pos.clone().addScaledVector(fwd, 1.8);
+        spawnGroundCrackVFX(slamPos, primaryHex, 0x7c3aed, 1.35);
+        spawnShockwave(slamPos, primaryHex, 8.8 * stats.reachMult, 0.50);
+        spawnShockwave(slamPos, 0x7c3aed, 6.6 * stats.reachMult, 0.40);
+        spawnCrossGlint(slamPos.clone().add(new THREE.Vector3(0, 1.15, 0)), primaryHex, 7.2, 0.58);
+        spawnSparks(slamPos.clone().add(new THREE.Vector3(0, 0.5, 0)), 32, qf.perfect ? 0xfef08a : 0x80f4ff, 11, 9);
+
         for (const en of [...enemies]) {
-          if (en.dyingTimer > 0) continue;
-          const d = Math.hypot(slamPos.x - en.group.position.x, slamPos.z - en.group.position.z);
-          if (d < (en.isBoss ? 5.6 : 4.8) * stats.reachMult) {
-            const toEn = en.group.position.clone().sub(player.pos).setY(0);
+          if (en.hp <= 0 || en.dyingTimer > 0) continue;
+          const hp = getEnemyHitPos(en, slamPos);
+          const d = Math.hypot(slamPos.x - hp.x, slamPos.z - hp.z);
+          if (en === qf.targetEnemy || d < (en.isBoss ? 6.8 : 6.0) * stats.reachMult) {
+            const toEn = hp.clone().sub(player.pos).setY(0);
             const dir = toEn.lengthSq() > 0.01 ? toEn.normalize() : fwd;
-            damageEnemy(en, Math.round(310 * counterMult), dir.multiplyScalar(17.5), qd.countered ? '#ffeb3b' : '#e0f7ff', true, 14);
+            damageEnemy(en, Math.round(420 * mult), dir.multiplyScalar(22.0), textCol, true, 20);
           }
         }
       }
     }
 
     if (player.stateTimer >= player.stateDuration) {
-      player.skillQ_data = null;
+      player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
+      player.skillQFollowData = null;
       player.state = hasMoveInput ? 'run' : 'idle';
     }
 
@@ -2485,15 +5141,16 @@ function animate() {
       if (!player.skillImpactDone && p >= 0.36) {
         for (const en of [...enemies]) {
           if (en.dyingTimer > 0) continue;
-          const dist = player.pos.distanceTo(en.group.position);
-          if (dist < (en.isBoss ? 4.4 : 3.2) * stats.reachMult) {
+          const dist = getEnemyDist(en, player.pos);
+          if (dist < (en.isBoss ? 4.8 : 3.2) * stats.reachMult) {
             player.skillImpactDone = true;
             camState.shake = 0.34;
             player.hitStopTimer = 0.048;
             SoundFX.playHit(true);
-            const hitSpot = en.group.position.clone().add(new THREE.Vector3(0, 1.15, 0));
+            const hp = getEnemyHitPos(en, player.pos);
+            const hitSpot = hp.clone().add(new THREE.Vector3(0, 1.15, 0));
             spawnCrossGlint(hitSpot, 0xff4d4d, 4.8, 0.55);
-            spawnShockwave(en.group.position, 0xff2a2a, 6.2 * stats.reachMult, 0.42);
+            spawnShockwave(hp, 0xff2a2a, 6.2 * stats.reachMult, 0.42);
             const push = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw)).multiplyScalar(8.5);
             damageEnemy(en, 240, push, '#ff6b6b', true, 12);
             break;
@@ -2531,7 +5188,7 @@ function animate() {
         spawnSkillEFollowVFX(player.pos, player.yaw, 'spin', stats.reachMult);
         for (const en of [...enemies]) {
           if (en.dyingTimer > 0) continue;
-          if (Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z) < (en.isBoss ? 6.0 : 5.0) * stats.reachMult) {
+          if (getEnemyDist2D(en, player.pos) < (en.isBoss ? 6.2 : 5.0) * stats.reachMult) {
             damageEnemy(en, 165, null, '#7dd3fc', false, 6);
           }
         }
@@ -2543,7 +5200,7 @@ function animate() {
         spawnSkillEFollowVFX(player.pos, player.yaw + Math.PI * 0.5, 'spin', stats.reachMult);
         for (const en of [...enemies]) {
           if (en.dyingTimer > 0) continue;
-          if (Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z) < (en.isBoss ? 6.2 : 5.2) * stats.reachMult) {
+          if (getEnemyDist2D(en, player.pos) < (en.isBoss ? 6.4 : 5.2) * stats.reachMult) {
             damageEnemy(en, 185, null, '#bae6fd', true, 7);
           }
         }
@@ -2562,9 +5219,10 @@ function animate() {
         const slamCenter = player.pos.clone().addScaledVector(fwd, 1.4);
         for (const en of [...enemies]) {
           if (en.dyingTimer > 0) continue;
-          const d = Math.hypot(slamCenter.x - en.group.position.x, slamCenter.z - en.group.position.z);
-          if (d < (en.isBoss ? 7.2 : 6.4) * stats.reachMult) {
-            const toEn = en.group.position.clone().sub(player.pos).setY(0);
+          const hp = getEnemyHitPos(en, slamCenter);
+          const d = Math.hypot(slamCenter.x - hp.x, slamCenter.z - hp.z);
+          if (d < (en.isBoss ? 7.4 : 6.4) * stats.reachMult) {
+            const toEn = hp.clone().sub(player.pos).setY(0);
             const pushDir = toEn.lengthSq() > 0.01 ? toEn.normalize() : fwd;
             damageEnemy(en, 370, pushDir.multiplyScalar(17.5), '#38bdf8', true, 16);
           }
@@ -2589,7 +5247,7 @@ function animate() {
     if (d1) {
       const aliveTarget = d1.target && d1.target.hp > 0 && !(d1.target.dyingTimer > 0) && enemies.includes(d1.target);
       if (aliveTarget) {
-        d1.targetPos.copy(d1.target.group.position);
+        getEnemyHitPos(d1.target, player.pos, d1.targetPos);
       }
 
       if (pTime < 0.24) {
@@ -2641,8 +5299,8 @@ function animate() {
             }
             for (const en of [...enemies]) {
               if (en.dyingTimer > 0 || en === d1.target) continue;
-              const d = Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z);
-              if (d < (en.isBoss ? 3.8 : 2.9) * stats.reachMult) {
+              const d = getEnemyDist2D(en, player.pos);
+              if (d < (en.isBoss ? 4.2 : 2.9) * stats.reachMult) {
                 damageEnemy(en, aliveTarget ? 115 : 185, null, hitColor, !aliveTarget, 4);
               }
             }
@@ -2665,9 +5323,10 @@ function animate() {
           spawnSkillEFollowAsc1VFX(player.pos, 'slam', 4);
           for (const en of [...enemies]) {
             if (en.dyingTimer > 0) continue;
-            const d = Math.hypot(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z);
-            if (d < (en.isBoss ? 6.0 : 4.9) * stats.reachMult) {
-              const toEn = en.group.position.clone().sub(player.pos).setY(0);
+            const hp = getEnemyHitPos(en, player.pos);
+            const d = Math.hypot(player.pos.x - hp.x, player.pos.z - hp.z);
+            if (d < (en.isBoss ? 6.2 : 4.9) * stats.reachMult) {
+              const toEn = hp.clone().sub(player.pos).setY(0);
               const pushDir = toEn.lengthSq() > 0.01 ? toEn.normalize() : new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
               const isPrimary = (en === d1.target);
               damageEnemy(en, isPrimary ? 460 : 340, pushDir.multiplyScalar(16.5), '#c084fc', true, 18);
@@ -2708,7 +5367,7 @@ function animate() {
 
         for (const en of [...enemies]) {
           if (en.dyingTimer > 0) continue;
-          if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.2 : 4.2) * stats.reachMult) {
+          if (getEnemyDist(en, player.pos) < (en.isBoss ? 5.5 : 4.2) * stats.reachMult) {
             damageEnemy(en, 95, null, '#e0f7ff', false, 5);
           }
         }
@@ -2733,8 +5392,9 @@ function animate() {
 
       for (const en of [...enemies]) {
         if (en.dyingTimer > 0) continue;
-        if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.6 : 4.8) * stats.reachMult) {
-          const toEn = en.group.position.clone().sub(player.pos).setY(0);
+        if (getEnemyDist(en, player.pos) < (en.isBoss ? 5.8 : 4.8) * stats.reachMult) {
+          const hp = getEnemyHitPos(en, player.pos);
+          const toEn = hp.clone().sub(player.pos).setY(0);
           const dir = toEn.lengthSq() > 0.01 ? toEn.normalize() : new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
           damageEnemy(en, 320, dir.multiplyScalar(18.0), '#e0f7ff', true, 16);
         }
@@ -2774,7 +5434,7 @@ function animate() {
       }
       for (const en of [...enemies]) {
         if (en.dyingTimer > 0 || player.skillE_hitFlags.flip1HitSet.has(en)) continue;
-        if (dist2D(player.pos, en.group.position) < (en.isBoss ? 5.4 : 4.5) * stats.reachMult) {
+        if (getEnemyDist2D(en, player.pos) < (en.isBoss ? 5.6 : 4.5) * stats.reachMult) {
           player.skillE_hitFlags.flip1HitSet.add(en);
           damageEnemy(en, 120, null, '#80f4ff', false, 5);
         }
@@ -2791,7 +5451,7 @@ function animate() {
       }
       for (const en of [...enemies]) {
         if (en.dyingTimer > 0 || player.skillE_hitFlags.flip2HitSet.has(en)) continue;
-        if (dist2D(player.pos, en.group.position) < (en.isBoss ? 5.4 : 4.5) * stats.reachMult) {
+        if (getEnemyDist2D(en, player.pos) < (en.isBoss ? 5.6 : 4.5) * stats.reachMult) {
           player.skillE_hitFlags.flip2HitSet.add(en);
           damageEnemy(en, 140, null, '#80f4ff', false, 5);
         }
@@ -2808,7 +5468,7 @@ function animate() {
       }
       for (const en of [...enemies]) {
         if (en.dyingTimer > 0 || player.skillE_hitFlags.flip3HitSet.has(en)) continue;
-        if (dist2D(player.pos, en.group.position) < (en.isBoss ? 5.6 : 4.6) * stats.reachMult) {
+        if (getEnemyDist2D(en, player.pos) < (en.isBoss ? 5.8 : 4.6) * stats.reachMult) {
           player.skillE_hitFlags.flip3HitSet.add(en);
           damageEnemy(en, 160, null, '#00f0ff', true, 6);
         }
@@ -2832,12 +5492,13 @@ function animate() {
 
       for (const en of [...enemies]) {
         if (en.dyingTimer > 0 || player.skillE_hitFlags.kickHitSet.has(en)) continue;
-        const dPlayer = dist2D(player.pos, en.group.position);
-        const dStrike = dist2D(strikeCenter, en.group.position);
-        if (Math.min(dPlayer, dStrike) < (en.isBoss ? 5.8 : 4.8) * stats.reachMult) {
+        const dPlayer = getEnemyDist2D(en, player.pos);
+        const dStrike = getEnemyDist2D(en, strikeCenter);
+        if (Math.min(dPlayer, dStrike) < (en.isBoss ? 6.0 : 4.8) * stats.reachMult) {
           player.skillE_hitFlags.kickHitSet.add(en);
           hitAnyThisFrame = true;
-          const toEn = en.group.position.clone().sub(player.pos).setY(0);
+          const hp = getEnemyHitPos(en, player.pos);
+          const toEn = hp.clone().sub(player.pos).setY(0);
           const dir = toEn.lengthSq() > 0.01 ? toEn.normalize() : fwd;
           damageEnemy(en, 380, dir.multiplyScalar(18.5), '#00f0ff', true, 16);
         }
@@ -2904,7 +5565,7 @@ function animate() {
           spawnShockwave(player.pos, 0x38bdf8, 4.6 * stats.reachMult * (stats.skillREvolved ? 1.25 : 1.0), 0.28);
           for (const en of [...enemies]) {
             if (en.dyingTimer > 0) continue;
-            if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.0 : 4.0) * stats.reachMult * (stats.skillREvolved ? 1.22 : 1.0)) {
+            if (getEnemyDist(en, player.pos) < (en.isBoss ? 5.4 : 4.0) * stats.reachMult * (stats.skillREvolved ? 1.22 : 1.0)) {
               damageEnemy(en, Math.round(78 * rDmgMult), null, '#93c5fd', false, 4);
             }
           }
@@ -2922,8 +5583,9 @@ function animate() {
 
         for (const en of [...enemies]) {
           if (en.dyingTimer > 0) continue;
-          if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.6 : 4.8) * stats.reachMult * (stats.skillREvolved ? 1.22 : 1.0)) {
-            const toEn = en.group.position.clone().sub(player.pos).setY(0);
+          if (getEnemyDist(en, player.pos) < (en.isBoss ? 6.0 : 4.8) * stats.reachMult * (stats.skillREvolved ? 1.22 : 1.0)) {
+            const hp = getEnemyHitPos(en, player.pos);
+            const toEn = hp.clone().sub(player.pos).setY(0);
             const dir = toEn.lengthSq() > 0.01 ? toEn.normalize() : new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
             damageEnemy(en, Math.round(240 * rDmgMult), dir.multiplyScalar(17.5), '#e0f7ff', true, 12);
           }
@@ -2948,25 +5610,27 @@ function animate() {
         moveEntitySafely(player.pos, Math.sin(player.yaw) * 18.5 * dt, Math.cos(player.yaw) * 18.5 * dt);
         for (const en of enemies) {
           if (en.hp <= 0 || en.dyingTimer > 0) continue;
-          if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 4.2 : 3.0) * (stats.skillREvolved ? 1.25 : 1.0)) {
+          if (getEnemyDist(en, player.pos) < (en.isBoss ? 4.8 : 3.0) * (stats.skillREvolved ? 1.25 : 1.0)) {
             rd.capturedTarget = en;
-            rd.orbitAngle = Math.atan2(player.pos.x - en.group.position.x, player.pos.z - en.group.position.z);
+            const hp = getEnemyHitPos(en, player.pos);
+            rd.orbitAngle = Math.atan2(player.pos.x - hp.x, player.pos.z - hp.z);
             break;
           }
         }
       } else if (rd.capturedTarget && p < 0.80 && rd.capturedTarget.hp > 0 && !(rd.capturedTarget.dyingTimer > 0)) {
         // 沿著捕捉到的敵人繞圈旋轉
         const target = rd.capturedTarget;
+        const thp = getEnemyHitPos(target, player.pos);
         const orbitR = target.isBoss ? 2.6 : 1.8;
         rd.orbitAngle += dt * 11.5;
-        const tx = target.group.position.x + Math.sin(rd.orbitAngle) * orbitR;
-        const tz = target.group.position.z + Math.cos(rd.orbitAngle) * orbitR;
+        const tx = thp.x + Math.sin(rd.orbitAngle) * orbitR;
+        const tz = thp.z + Math.cos(rd.orbitAngle) * orbitR;
         if (isWorldWalkable(tx, tz)) {
           player.pos.x = tx;
           player.pos.z = tz;
           player.pos.y = getGroundHeightAt(tx, tz);
         }
-        player.yaw = Math.atan2(target.group.position.x - player.pos.x, target.group.position.z - player.pos.z);
+        player.yaw = Math.atan2(thp.x - player.pos.x, thp.z - player.pos.z);
       }
 
       if (p < 0.80) {
@@ -2979,7 +5643,7 @@ function animate() {
           spawnShockwave(player.pos, 0x38bdf8, 4.0 * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0), 0.24);
           for (const en of [...enemies]) {
             if (en.dyingTimer > 0) continue;
-            if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 4.8 : 3.8) * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0)) {
+            if (getEnemyDist(en, player.pos) < (en.isBoss ? 5.2 : 3.8) * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0)) {
               damageEnemy(en, Math.round(68 * rDmgMult), null, '#80f4ff', false, 3);
             }
           }
@@ -2994,7 +5658,7 @@ function animate() {
           spawnShockwave(player.pos, 0x38bdf8, 6.2 * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0), 0.42);
           for (const en of [...enemies]) {
             if (en.dyingTimer > 0) continue;
-            if (player.pos.distanceTo(en.group.position) < (en.isBoss ? 5.2 : 4.2) * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0)) {
+            if (getEnemyDist(en, player.pos) < (en.isBoss ? 5.6 : 4.2) * stats.reachMult * (stats.skillREvolved ? 1.2 : 1.0)) {
               damageEnemy(en, Math.round(260 * rDmgMult), null, '#e0f7ff', true, 12);
             }
           }
@@ -3005,7 +5669,139 @@ function animate() {
     }
 
     if (player.stateTimer >= totalDur) {
+      // 靈基 3 黑天鵝後跳完成瞬間（若已習得「R 技能進化：黑天鵝・四連影踢」）-> 正式開始倒數 1.8 秒派生窗口！
+      if (player.ascension === 3 && getTalentRank('skill_r_derive_evolve') > 0) {
+        const wasAlreadyOpen = player.skillRComboTimer > 0;
+        player.skillRComboTimer = 1.80;
+        if (!wasAlreadyOpen) SoundFX.playSkillChime(880, 1320);
+      }
       player.skillR_data = null;
+      player.state = hasMoveInput ? 'run' : 'idle';
+    }
+
+  } else if (player.state === 'skillR_follow') {
+    // [靈基 3 R 派生：敵人前後側快速 4 連穿梭踢擊] 4 × 0.30s（前低 → 後高 → 左側橫 → 右斜劈）＋ 0.24s 站定收勢
+    player.stateTimer += dt;
+    const t = player.stateTimer;
+    const rfd = player.skillRFollowData;
+    const stepDur = 0.30;
+
+    if (t < 1.20) {
+      const stepIdx = Math.min(3, Math.floor(t / stepDur));
+      const stepT = (t - stepIdx * stepDur) / stepDur;
+
+      if (rfd.currentStep !== stepIdx) {
+        rfd.currentStep = stepIdx;
+        rfd.stepHitDone = false;
+        rfd.stepAfterimageDone = false;
+        rfd.stepStartPos.copy(player.pos);
+
+        // 每擊前即時檢查目標是否存活；若死亡自動切換鎖定場上最近且存活的敵人
+        if (!rfd.stepTargetEnemy || rfd.stepTargetEnemy.hp <= 0 || rfd.stepTargetEnemy.dyingTimer > 0) {
+          rfd.stepTargetEnemy = findNearestAliveEnemy(player.pos, 18.0);
+        }
+
+        const dirOffsets = [
+          { ang: Math.PI, dist: 1.85, yOff: 0.00 },  // 0: 前低
+          { ang: 0.0,     dist: 1.85, yOff: 1.45 },  // 1: 後高
+          { ang: -Math.PI * 0.5, dist: 1.95, yOff: 0.72 }, // 2: 左側橫
+          { ang: Math.PI * 0.5,  dist: 1.95, yOff: 0.95 }  // 3: 右斜劈
+        ];
+        const cfg = dirOffsets[stepIdx];
+
+        if (rfd.stepTargetEnemy) {
+          const thp = getEnemyHitPos(rfd.stepTargetEnemy, player.pos);
+          rfd.stepTargetPos.copy(thp);
+          const ang = rfd.baseYaw + cfg.ang;
+          let sx = thp.x + Math.sin(ang) * cfg.dist;
+          let sz = thp.z + Math.cos(ang) * cfg.dist;
+          if (!isWorldWalkable(sx, sz)) {
+            sx = thp.x;
+            sz = thp.z;
+          }
+          rfd.stepStopPos.set(sx, getGroundHeightAt(sx, sz) + cfg.yOff, sz);
+        } else {
+          // 場上無存活敵人：朝正前方高速穿梭四連擊
+          const fx = Math.sin(rfd.baseYaw);
+          const fz = Math.cos(rfd.baseYaw);
+          const sx = player.pos.x + fx * 2.8;
+          const sz = player.pos.z + fz * 2.8;
+          const safeX = isWorldWalkable(sx, sz) ? sx : player.pos.x;
+          const safeZ = isWorldWalkable(sx, sz) ? sz : player.pos.z;
+          rfd.stepStopPos.set(safeX, getGroundHeightAt(safeX, safeZ) + cfg.yOff, safeZ);
+          rfd.stepTargetPos.set(safeX + fx * 1.4, getGroundHeightAt(safeX, safeZ) + 0.9, safeZ + fz * 1.4);
+        }
+
+        melt.root.position.copy(player.pos);
+        melt.root.rotation.y = player.yaw;
+        melt.spawnAfterimage(scene, stepIdx % 2 === 0 ? 0xe0f2fe : 0x7df9ff, 0.30);
+        SoundFX.playSlash(820 + stepIdx * 130, 0.11);
+      }
+
+      // 沿用寶具前段的高爆發 Ease-Out Expo 瞬步曲線（前 0.10s 完成 85%+ 穿梭）
+      const moveRatio = Math.min(1, stepT / 0.38);
+      const expo = moveRatio >= 1 ? 1 : (1 - Math.pow(2, -10 * moveRatio));
+      player.pos.lerpVectors(rfd.stepStartPos, rfd.stepStopPos, expo);
+      // 第 4 擊後半段優雅落回地面
+      if (stepIdx === 3 && stepT > 0.55) {
+        const dropT = (stepT - 0.55) / 0.45;
+        const gy = getGroundHeightAt(player.pos.x, player.pos.z);
+        player.pos.y = THREE.MathUtils.lerp(rfd.stepStopPos.y, gy, dropT * dropT);
+      }
+      // 面向鎖定目標
+      const dx = rfd.stepTargetPos.x - player.pos.x;
+      const dz = rfd.stepTargetPos.z - player.pos.z;
+      if (dx * dx + dz * dz > 0.04) player.yaw = Math.atan2(dx, dz);
+
+      if (!rfd.stepAfterimageDone && stepT >= 0.14) {
+        rfd.stepAfterimageDone = true;
+        melt.root.position.copy(player.pos);
+        melt.root.rotation.y = player.yaw;
+        melt.spawnAfterimage(scene, 0xbae6fd, 0.28);
+      }
+
+      if (!rfd.stepHitDone && stepT >= 0.42) {
+        rfd.stepHitDone = true;
+        const dmgs = [145, 160, 175, 265];
+        const rolls = [0.35, -0.52, 0.06, -0.82];
+        const pitches = [-0.25, 0.38, 0.0, 0.48];
+        const isLast = stepIdx === 3;
+        if (isLast) {
+          camState.shake = 0.42;
+          player.hitStopTimer = 0.055;
+          SoundFX.playHit(true);
+        } else {
+          camState.shake = 0.20;
+          SoundFX.playHit(false);
+        }
+
+        const slashPos = rfd.stepTargetPos.clone().add(new THREE.Vector3(0, stepIdx === 1 ? 1.45 : (stepIdx === 0 ? 0.45 : 1.0), 0));
+        spawnDiagonalSlashTrail(slashPos, player.yaw, pitches[stepIdx], rolls[stepIdx], isLast ? 0xffffff : 0xbae6fd, isLast ? 1.45 : 1.15);
+        spawnCrossGlint(slashPos, isLast ? 0xffffff : 0x7df9ff, isLast ? 5.6 : 3.6, 0.40);
+        spawnSparks(slashPos, isLast ? 20 : 10, 0xe0f7ff, 8, 6);
+        if (isLast) {
+          spawnShockwave(rfd.stepTargetPos, 0x7df9ff, 6.4 * stats.reachMult, 0.42);
+        }
+
+        const rDmgMult = stats.skillREvolved ? 1.25 : 1.0;
+        for (const en of [...enemies]) {
+          if (en.hp <= 0 || en.dyingTimer > 0) continue;
+          if (en === rfd.stepTargetEnemy || getEnemyDist(en, rfd.stepTargetPos) < (en.isBoss ? 5.6 : 4.6) * stats.reachMult) {
+            const push = isLast
+              ? getEnemyHitPos(en, player.pos).sub(player.pos).setY(0).normalize().multiplyScalar(14.5)
+              : null;
+            damageEnemy(en, Math.round(dmgs[stepIdx] * rDmgMult), push, isLast ? '#ffffff' : '#bae6fd', isLast, isLast ? 12 : 5);
+          }
+        }
+      }
+    } else {
+      // 最後 0.24s 優雅落地站定收勢
+      player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
+    }
+
+    if (player.stateTimer >= player.stateDuration) {
+      player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
+      player.skillRFollowData = null;
       player.state = hasMoveInput ? 'run' : 'idle';
     }
 
@@ -3026,13 +5822,22 @@ function animate() {
     const rightVec = new THREE.Vector3(Math.cos(nd.baseYaw), 0, -Math.sin(nd.baseYaw));
 
     if (p < 0.14) {
+      // Stage 1：準備起手階段 — 腳下持續擴散同心圓發光青藍水波紋（Cut-in 結束後同步觸發寶具語音防漏保底）
+      if (player.npCutinFreezeTimer <= 0 && !nd.voicePlayed) {
+        nd.voicePlayed = true;
+        VoiceFX.play('np', true);
+      }
       player.pos.copy(nd.startPos);
       player.yaw = nd.baseYaw;
+      if (!nd.stage1RippleInit) {
+        nd.stage1RippleInit = true;
+        spawnNpWaterMirrorRipple(player.pos, 4.8, 1.0);
+      }
       nd.rippleTimer += dt;
-      if (nd.rippleTimer >= 0.48) {
+      if (nd.rippleTimer >= 0.44) {
         nd.rippleTimer = 0;
-        spawnShockwave(player.pos, 0x5ce1e6, 3.6, 0.65);
-        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.3, 0)), 8, 0x80f4ff, 4, 4);
+        spawnNpWaterMirrorRipple(player.pos, 4.6, 0.95);
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.25, 0)), 8, 0x80f4ff, 3.5, 5.5);
       }
       cinematicCamPos = player.pos.clone()
         .addScaledVector(nd.dirVec, 2.55)
@@ -3041,138 +5846,324 @@ function animate() {
       cinematicLookAt = player.pos.clone().add(new THREE.Vector3(0, 0.85, 0));
 
     } else if (p < 0.30) {
+      // Stage 2：第一下瞬步穿背踢擊（動態即時鎖定存活敵人 ＋ Ease-Out Expo 瞬間爆發位移 ＋ 背後 1.85 急停延遲爆閃）
       const subP = (p - 0.14) / 0.16;
-      const moveRatio = Math.min(1, subP / 0.42);
-      player.pos.lerpVectors(nd.startPos, nd.behindPos1, moveRatio);
+      if (!nd.dash1Init) {
+        nd.dash1Init = true;
+        const lock1 = resolveNpDashTarget(player.pos, nd.baseYaw);
+        nd.dash1Start.copy(player.pos);
+        nd.dash1Stop.copy(lock1.stopPos);
+        nd.dash1Target.copy(lock1.targetPos);
+        nd.dash1Dir.copy(lock1.dir);
+        nd.dash1Yaw = lock1.yaw;
+        nd.dash1Enemy = lock1.enemy;
+        nd.dirVec.copy(lock1.dir);
+        nd.baseYaw = lock1.yaw;
+        nd.targetCenter.copy(lock1.targetPos);
+        nd.afterimageTimer = 0;
+        melt.spawnAfterimage(scene, player.ascension === 3 ? 0x7df9ff : 0x6366f1, 0.36);
+        spawnShockwave(player.pos, 0x7df9ff, 3.4, 0.40);
+      }
+
+      const d1Right = new THREE.Vector3(Math.cos(nd.dash1Yaw), 0, -Math.sin(nd.dash1Yaw));
+      const moveRatio = Math.min(1, subP / 0.14);
+      // Ease-Out Expo：前 ~0.08 秒即完成 80% 以上位移，呈現瞬步穿背而非等速滑行
+      const expo = moveRatio >= 1 ? 1 : (1 - Math.pow(2, -11 * moveRatio));
+      player.pos.lerpVectors(nd.dash1Start, nd.dash1Stop, expo);
       player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
 
       if (moveRatio < 1) {
-        player.yaw = nd.baseYaw;
-        nd.rippleTimer += dt;
-        if (nd.rippleTimer >= 0.14) {
-          nd.rippleTimer = 0;
-          spawnShockwave(player.pos, 0x80f4ff, 2.8, 0.45);
-          spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.3, 0)), 6, 0x5ce1e6, 5, 4);
+        player.yaw = nd.dash1Yaw;
+        nd.afterimageTimer += dt;
+        if (nd.afterimageTimer >= 0.032) {
+          nd.afterimageTimer = 0;
+          melt.spawnAfterimage(scene, player.ascension === 3 ? 0xbae6fd : 0x818cf8, 0.34);
+          spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.85, 0)), 5, 0x7df9ff, 6, 4);
         }
       } else {
-        player.yaw = nd.baseYaw + Math.PI;
+        player.yaw = nd.dash1Yaw + Math.PI;
         if (!nd.stage2HitDone) {
           nd.stage2HitDone = true;
-          player.npFreezeTimer = 0.42;
-          camState.shake = 0.32;
-          SoundFX.playSlash(880, 0.18);
-          spawnCrossGlint(nd.targetCenter.clone().add(new THREE.Vector3(0, 1.2, 0)), 0x80f4ff, 4.5, 0.75);
-          spawnSlashWave(player.pos, player.yaw, 0.08, 0x80f4ff, 1.55);
+          player.npFreezeTimer = 0.28;
+          camState.shake = 0.34;
+          SoundFX.playSlash(920, 0.18);
+          spawnShockwave(player.pos, 0x7df9ff, 3.2, 0.42);
+          spawnCrossGlint(nd.dash1Target.clone().add(new THREE.Vector3(0, 1.2, 0)), 0x80f4ff, 4.8, 0.72);
+          spawnSlashWave(nd.dash1Target.clone().add(new THREE.Vector3(0, 0.4, 0)), nd.dash1Yaw, 0.08, 0x80f4ff, 1.75);
+          spawnSparks(nd.dash1Target.clone().add(new THREE.Vector3(0, 1.0, 0)), 18, 0xbae6fd, 8, 6);
           for (const en of [...enemies]) {
-            if (en.dyingTimer > 0) continue;
-            if (nd.targetCenter.distanceTo(en.group.position) < 6.5) {
-              damageEnemy(en, 320, null, '#80f4ff', true, 0);
+            if (en.hp <= 0 || en.dyingTimer > 0) continue;
+            if (en === nd.dash1Enemy || getEnemyDist(en, nd.dash1Target) < 6.8) {
+              damageEnemy(en, 340, null, '#80f4ff', true, 0);
             }
           }
         }
       }
       cinematicCamPos = player.pos.clone()
-        .addScaledVector(nd.dirVec, 2.2)
-        .addScaledVector(rightVec, -2.35)
+        .addScaledVector(nd.dash1Dir, 2.2)
+        .addScaledVector(d1Right, -2.35)
         .add(new THREE.Vector3(0, 1.05, 0));
-      cinematicLookAt = nd.targetCenter.clone().lerp(player.pos, 0.45).add(new THREE.Vector3(0, 1.15, 0));
+      cinematicLookAt = nd.dash1Target.clone().lerp(player.pos, 0.45).add(new THREE.Vector3(0, 1.15, 0));
 
     } else if (p < 0.46) {
+      // Stage 3：第二下瞬步穿背踢擊（重新搜尋最近存活目標！若第一下已擊殺原目標則自動轉火下一個目標）
       const subP = (p - 0.30) / 0.16;
-      const moveRatio = Math.min(1, subP / 0.42);
-      player.pos.lerpVectors(nd.behindPos1, nd.behindPos2, moveRatio);
+      if (!nd.dash2Init) {
+        nd.dash2Init = true;
+        const lock2 = resolveNpDashTarget(player.pos, nd.dash1Yaw + Math.PI);
+        nd.dash2Start.copy(player.pos);
+        nd.dash2Stop.copy(lock2.stopPos);
+        nd.dash2Target.copy(lock2.targetPos);
+        nd.dash2Dir.copy(lock2.dir);
+        nd.dash2Yaw = lock2.yaw;
+        nd.dash2Enemy = lock2.enemy;
+        nd.dirVec.copy(lock2.dir);
+        nd.baseYaw = lock2.yaw;
+        nd.targetCenter.copy(lock2.targetPos);
+        nd.afterimageTimer = 0;
+        melt.spawnAfterimage(scene, player.ascension === 3 ? 0xe0f2fe : 0xa855f7, 0.36);
+        spawnShockwave(player.pos, 0x5ce1e6, 3.4, 0.40);
+      }
+
+      const d2Right = new THREE.Vector3(Math.cos(nd.dash2Yaw), 0, -Math.sin(nd.dash2Yaw));
+      const moveRatio = Math.min(1, subP / 0.14);
+      const expo = moveRatio >= 1 ? 1 : (1 - Math.pow(2, -11 * moveRatio));
+      player.pos.lerpVectors(nd.dash2Start, nd.dash2Stop, expo);
       player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
 
       if (moveRatio < 1) {
-        player.yaw = nd.baseYaw + Math.PI;
-        nd.rippleTimer += dt;
-        if (nd.rippleTimer >= 0.14) {
-          nd.rippleTimer = 0;
-          spawnShockwave(player.pos, 0x5ce1e6, 2.8, 0.45);
+        player.yaw = nd.dash2Yaw;
+        nd.afterimageTimer += dt;
+        if (nd.afterimageTimer >= 0.032) {
+          nd.afterimageTimer = 0;
+          melt.spawnAfterimage(scene, player.ascension === 3 ? 0x7df9ff : 0xc084fc, 0.34);
+          spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 5, 0xff66c4, 6, 4);
         }
       } else {
-        player.yaw = nd.baseYaw;
+        player.yaw = nd.dash2Yaw + Math.PI;
         if (!nd.stage3HitDone) {
           nd.stage3HitDone = true;
-          player.npFreezeTimer = 0.42;
-          camState.shake = 0.36;
+          player.npFreezeTimer = 0.28;
+          camState.shake = 0.38;
           SoundFX.playHit(true);
           const kneeWorld = new THREE.Vector3();
           melt.bones.kneeR.getWorldPosition(kneeWorld);
-          spawnCrossGlint(kneeWorld, 0xff66c4, 4.6, 0.75);
-          spawnCrossGlint(nd.targetCenter.clone().add(new THREE.Vector3(0, 1.2, 0)), 0xffffff, 4.2, 0.75);
-          spawnSlashWave(player.pos, player.yaw, -0.35, 0xff66c4, 1.65);
+          spawnShockwave(player.pos, 0xff66c4, 3.4, 0.42);
+          spawnCrossGlint(kneeWorld, 0xff66c4, 4.8, 0.72);
+          spawnCrossGlint(nd.dash2Target.clone().add(new THREE.Vector3(0, 1.2, 0)), 0xffffff, 4.5, 0.72);
+          spawnSlashWave(nd.dash2Target.clone().add(new THREE.Vector3(0, 0.45, 0)), nd.dash2Yaw, -0.35, 0xff66c4, 1.75);
+          spawnSparks(nd.dash2Target.clone().add(new THREE.Vector3(0, 1.0, 0)), 20, 0xff99dd, 8, 6);
           for (const en of [...enemies]) {
-            if (en.dyingTimer > 0) continue;
-            if (nd.targetCenter.distanceTo(en.group.position) < 6.5) {
-              damageEnemy(en, 360, null, '#ff66c4', true, 0);
+            if (en.hp <= 0 || en.dyingTimer > 0) continue;
+            if (en === nd.dash2Enemy || getEnemyDist(en, nd.dash2Target) < 6.8) {
+              damageEnemy(en, 380, null, '#ff66c4', true, 0);
             }
           }
         }
       }
       cinematicCamPos = player.pos.clone()
-        .addScaledVector(nd.dirVec, -2.3)
-        .addScaledVector(rightVec, 2.35)
+        .addScaledVector(nd.dash2Dir, 2.3)
+        .addScaledVector(d2Right, 2.35)
         .add(new THREE.Vector3(0, 1.05, 0));
-      cinematicLookAt = nd.targetCenter.clone().lerp(player.pos, 0.45).add(new THREE.Vector3(0, 1.15, 0));
+      cinematicLookAt = nd.dash2Target.clone().lerp(player.pos, 0.45).add(new THREE.Vector3(0, 1.15, 0));
 
     } else if (p < 0.76) {
+      // Stage 4：兩階段漩渦（貼地迴旋踢 → 沿水龍捲螺旋上升至頂端 → 頂端躍出空中收勢旋轉 → 順暢下落著地激起水波）＋ 黑洞聚怪引力
       const subP = (p - 0.46) / 0.30;
       if (!nd.stage4Started) {
         nd.stage4Started = true;
+        // 若第二下目標已陣亡，自動把漩渦中心對齊至場上最近的活著敵人
+        if (!nd.dash2Enemy || nd.dash2Enemy.hp <= 0 || nd.dash2Enemy.dyingTimer > 0) {
+          const vortexLock = resolveNpDashTarget(nd.dash2Target, nd.baseYaw);
+          if (vortexLock.enemy) {
+            nd.targetCenter.copy(vortexLock.targetPos);
+            nd.dirVec.copy(vortexLock.dir);
+            nd.baseYaw = vortexLock.yaw;
+          }
+        } else {
+          getEnemyHitPos(nd.dash2Enemy, player.pos, nd.targetCenter);
+        }
+        // 預先計算終結技的優雅落地站位（退至漩渦前緣約 3.0 單位處）
+        const exitCandidates = [3.1, 2.4, 1.8, 1.2];
+        nd.exitPos.copy(nd.targetCenter);
+        for (let c = 0; c < exitCandidates.length; c++) {
+          const ex = nd.targetCenter.x - nd.dirVec.x * exitCandidates[c];
+          const ez = nd.targetCenter.z - nd.dirVec.z * exitCandidates[c];
+          if (isWorldWalkable(ex, ez)) {
+            nd.exitPos.set(ex, getGroundHeightAt(ex, ez), ez);
+            break;
+          }
+        }
         npTornado.setVisible(true);
         npTornado.setPosition(nd.targetCenter);
-        spawnWaterFountainVFX(nd.targetCenter);
-        SoundFX.playNoblePhantasm();
+        spawnNpWaterMirrorRipple(nd.targetCenter, 6.2, 1.15);
+        SoundFX.playSlash(820, 0.16);
       }
 
-      const tornadoScale = subP < 0.15
-        ? (subP / 0.15) * 1.15
-        : (subP > 0.85 ? 1.15 * (1 - (subP - 0.85) / 0.15) + 0.25 : 1.15);
-      npTornado.update(dt, tornadoScale);
+      const gyCenter = getGroundHeightAt(nd.targetCenter.x, nd.targetCenter.z);
 
-      const orbitAng = nd.baseYaw + Math.PI + subP * Math.PI * 10;
-      const orbitR = 1.85;
-      const ox = nd.targetCenter.x + Math.sin(orbitAng) * orbitR;
-      const oz = nd.targetCenter.z + Math.cos(orbitAng) * orbitR;
-      player.pos.set(ox, getGroundHeightAt(ox, oz), oz);
-      player.yaw = orbitAng + Math.PI / 2;
+      // 0.00~0.15：貼地水面波紋＋迴旋踢展示；0.15~0.78：半透明水柱螺旋爆發＋沿柱身盤旋上升；0.78~1.00：水柱消散並從頂端躍出落地
+      let columnRiseRatio = 0;
+      if (subP >= 0.15) {
+        if (!nd.vortexErupted) {
+          nd.vortexErupted = true;
+          spawnWaterFountainVFX(nd.targetCenter);
+          SoundFX.playNoblePhantasm();
+        }
+        if (subP < 0.37) {
+          columnRiseRatio = (subP - 0.15) / 0.22;
+        } else if (subP < 0.78) {
+          columnRiseRatio = 1.0;
+        } else {
+          columnRiseRatio = Math.max(0, 1 - (subP - 0.78) / 0.15);
+        }
+      }
+      const baseScale = subP < 0.15
+        ? (0.48 + (subP / 0.15) * 0.62)
+        : (subP > 0.78 ? Math.max(0.18, 1.12 * (1 - (subP - 0.78) / 0.22)) : 1.12);
+      npTornado.update(dt, baseScale, columnRiseRatio);
 
-      if (player.tickTimer >= 0.36) {
-        player.tickTimer = 0;
-        SoundFX.playSlash(740, 0.12);
-        spawnSparks(nd.targetCenter.clone().add(new THREE.Vector3(0, 1.5, 0)), 8, 0x80f4ff, 8, 10);
-        for (const en of [...enemies]) {
-          if (en.dyingTimer > 0) continue;
-          if (nd.targetCenter.distanceTo(en.group.position) < 7.5) {
-            damageEnemy(en, 110, null, '#80f4ff', false, 0);
+      // 黑洞級聚怪引力：漩渦持續期間（subP < 0.88）持續將半徑 7.8 內的小怪與菁英怪捲向漩渦中心
+      if (player.npFreezeTimer <= 0 && subP < 0.88) {
+        const pullRadius = 7.8;
+        const pullSpeed = 7.8;
+        for (let i = 0; i < enemies.length; i++) {
+          const en = enemies[i];
+          if (en.hp <= 0 || en.dyingTimer > 0) continue;
+          if (en.isBoss || en.kind === 'sakuraHand' || en.kind === 'kiaraPillar' || en.kind === 'kiaraBoss' || en.kind === 'demonScale') continue;
+          const dx = nd.targetCenter.x - en.group.position.x;
+          const dz = nd.targetCenter.z - en.group.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.85 && dist < pullRadius) {
+            const strength = 0.65 + 0.55 * (1 - dist / pullRadius);
+            const step = Math.min(dist - 0.6, pullSpeed * strength * dt);
+            moveEntitySafely(en.group.position, (dx / dist) * step, (dz / dist) * step, 0.55);
           }
         }
       }
 
-      const camOrbit = nd.baseYaw + subP * Math.PI * 1.6;
-      cinematicCamPos = nd.targetCenter.clone().add(new THREE.Vector3(
-        Math.sin(camOrbit) * 9.2,
-        3.4 + Math.sin(subP * Math.PI) * 1.4,
-        Math.cos(camOrbit) * 9.2
-      ));
-      cinematicLookAt = nd.targetCenter.clone().add(new THREE.Vector3(0, 2.8, 0));
+      if (subP < 0.78) {
+        // 貼地高速迴旋踢（subP < 0.15）→ 順著水龍捲螺旋盤旋上升至頂端（yOffset: 0 -> 8.6，約漩渦高度 90%）
+        const ascT = subP < 0.15 ? 0 : (subP - 0.15) / 0.63;
+        const smoothAsc = ascT * ascT * (3 - 2 * ascT);
+        const yOffset = (0.30 * ascT + 0.70 * smoothAsc) * 8.6;
+        const orbitAng = subP < 0.15
+          ? (nd.baseYaw + Math.PI - (subP / 0.15) * Math.PI * 5.0)
+          : (nd.baseYaw + Math.PI - Math.PI * 5.0 - ascT * Math.PI * 9.0);
+        const orbitR = subP < 0.15 ? 2.15 : (1.95 + smoothAsc * 1.15);
+        const ox = nd.targetCenter.x + Math.sin(orbitAng) * orbitR;
+        const oz = nd.targetCenter.z + Math.cos(orbitAng) * orbitR;
+        player.pos.set(ox, gyCenter + yOffset, oz);
+        player.yaw = orbitAng - Math.PI / 2;
+
+        if (player.tickTimer >= 0.34) {
+          player.tickTimer = 0;
+          SoundFX.playSlash(760 + smoothAsc * 180, 0.12);
+          spawnSparks(nd.targetCenter.clone().add(new THREE.Vector3(0, 1.4 + yOffset * 0.65, 0)), 8, 0x80f4ff, 8, 10);
+          if (subP < 0.15) {
+            spawnNpWaterMirrorRipple(nd.targetCenter, 5.4, 0.85);
+          }
+          for (const en of [...enemies]) {
+            if (en.hp <= 0 || en.dyingTimer > 0) continue;
+            if (getEnemyDist(en, nd.targetCenter) < 8.0) {
+              damageEnemy(en, 115, null, '#80f4ff', false, 0);
+            }
+          }
+        }
+
+        const camOrbit = nd.baseYaw + subP * Math.PI * 1.5;
+        const camDist = subP < 0.15 ? 7.8 : (9.2 + smoothAsc * 2.2);
+        cinematicCamPos = new THREE.Vector3(
+          nd.targetCenter.x + Math.sin(camOrbit) * camDist,
+          gyCenter + 2.6 + yOffset * 0.82,
+          nd.targetCenter.z + Math.cos(camOrbit) * camDist
+        );
+        cinematicLookAt = new THREE.Vector3(
+          nd.targetCenter.x,
+          gyCenter + 1.45 + yOffset * 0.88,
+          nd.targetCenter.z
+        );
+      } else {
+        // 漩渦頂端微躍跳出 → 空中收勢旋轉 → 順暢下落回到地面（y = exitGy）並激起小型水波紋
+        const landT = Math.min(1, (subP - 0.78) / 0.22);
+        if (!nd.apexJumpInit) {
+          nd.apexJumpInit = true;
+          nd.apexStartPos.copy(player.pos);
+          melt.root.position.copy(player.pos);
+          melt.root.rotation.y = player.yaw;
+          melt.spawnAfterimage(scene, player.ascension === 3 ? 0xe0f2fe : 0x7df9ff, 0.38);
+          spawnShockwave(player.pos, 0x7df9ff, 4.2, 0.48);
+          spawnSparks(player.pos, 14, 0xbae6fd, 7, 6);
+          SoundFX.playSlash(980, 0.14);
+        }
+
+        const exitGy = getGroundHeightAt(nd.exitPos.x, nd.exitPos.z);
+        const horizEase = 1 - Math.pow(1 - landT, 1.75);
+        const lx = THREE.MathUtils.lerp(nd.apexStartPos.x, nd.exitPos.x, horizEase);
+        const lz = THREE.MathUtils.lerp(nd.apexStartPos.z, nd.exitPos.z, horizEase);
+
+        let ly;
+        const hopPeakY = nd.apexStartPos.y + 1.45;
+        if (landT < 0.34) {
+          const hopT = landT / 0.34;
+          ly = nd.apexStartPos.y + Math.sin(hopT * Math.PI * 0.5) * 1.45;
+        } else {
+          const fallT = (landT - 0.34) / 0.66;
+          ly = exitGy + (hopPeakY - exitGy) * (1 - fallT * fallT);
+        }
+        player.pos.set(lx, ly, lz);
+        player.yaw = nd.baseYaw;
+
+        if (!nd.stage4Landed && landT >= 0.94) {
+          nd.stage4Landed = true;
+          spawnNpWaterMirrorRipple(nd.exitPos, 3.8, 0.80);
+          spawnSparks(new THREE.Vector3(nd.exitPos.x, exitGy + 0.18, nd.exitPos.z), 12, 0x80f4ff, 4.5, 5.0);
+          SoundFX.playSkillChime(660, 990);
+        }
+
+        const stage5Cam = nd.exitPos.clone()
+          .addScaledVector(nd.dirVec, 2.15)
+          .addScaledVector(rightVec, 1.25)
+          .add(new THREE.Vector3(0, 0.82, 0));
+        const apexCam = nd.targetCenter.clone().add(new THREE.Vector3(
+          Math.sin(nd.baseYaw + 0.78 * Math.PI * 1.5) * 11.2,
+          9.6,
+          Math.cos(nd.baseYaw + 0.78 * Math.PI * 1.5) * 11.2
+        ));
+        const camEase = landT * landT * (3 - 2 * landT);
+        cinematicCamPos = apexCam.lerp(stage5Cam, camEase);
+        cinematicLookAt = player.pos.clone().add(new THREE.Vector3(0, 1.05, 0));
+      }
 
     } else if (p < 0.87) {
+      // Stage 5：終結蓄力階段 — 著地激起水波後無縫銜接腳下發光青藍水面波紋 ＋ 向上匯聚的發光水珠粒子
       const subP = (p - 0.76) / 0.11;
       npTornado.setVisible(false);
       player.pos.copy(nd.exitPos);
       player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
       player.yaw = nd.baseYaw;
 
+      if (!nd.stage4Landed) {
+        nd.stage4Landed = true;
+        spawnNpWaterMirrorRipple(player.pos, 3.8, 0.80);
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.2, 0)), 12, 0x80f4ff, 4.5, 5.0);
+      }
+
       if (!nd.stage5GlintDone) {
         nd.stage5GlintDone = true;
-        spawnShockwave(nd.targetCenter, 0x80f4ff, 8.5, 0.55);
-        spawnShockwave(player.pos, 0x5ce1e6, 3.8, 0.5);
+        nd.stage5RippleTimer = 0;
+        spawnNpWaterMirrorRipple(nd.targetCenter, 7.6, 1.10);
+        spawnNpWaterMirrorRipple(player.pos, 5.2, 1.05);
         const tipPos = new THREE.Vector3();
         melt.tips.bladeTipR.getWorldPosition(tipPos);
-        spawnCrossGlint(tipPos, 0xffffff, 3.8, 1.2);
+        spawnCrossGlint(tipPos, 0xffffff, 3.8, 1.15);
         SoundFX.playChargeUp(1.4);
+      }
+      nd.stage5RippleTimer += dt;
+      if (nd.stage5RippleTimer >= 0.42) {
+        nd.stage5RippleTimer = 0;
+        spawnNpWaterMirrorRipple(player.pos, 4.8, 0.92);
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.2, 0)), 10, 0xbae6fd, 3.2, 7.5);
       }
 
       cinematicCamPos = player.pos.clone()
@@ -3182,45 +6173,82 @@ function animate() {
       cinematicLookAt = player.pos.clone().add(new THREE.Vector3(0, 0.88, 0));
 
     } else {
+      // Stage 6：終結技 — 順時針 360° 迴旋蓄勢（殘影順時針甩出）→ 左腳筆直高抬面向攝影機特寫定格 ＋ 橫向一文字光閃 ＋ 0.14s 頓幀
       const subP = (p - 0.87) / 0.13;
       player.pos.copy(nd.exitPos);
       player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
       player.yaw = nd.baseYaw;
 
-      if (!nd.stage6KickDone && subP >= 0.14) {
+      if (!nd.stage6SpinFxDone && subP >= 0.04) {
+        nd.stage6SpinFxDone = true;
+        SoundFX.playSlash(980, 0.14);
+        spawnNpWaterMirrorRipple(player.pos, 4.8, 0.80);
+      }
+
+      // 配合順時針 360° 旋轉連續甩出 3 道順時針殘影
+      if (subP < 0.28) {
+        const thresholds = [0.05, 0.13, 0.21];
+        if (nd.stage6SpinAfterimageCount < thresholds.length && subP >= thresholds[nd.stage6SpinAfterimageCount]) {
+          nd.stage6SpinAfterimageCount++;
+          melt.root.position.copy(player.pos);
+          melt.root.rotation.y = player.yaw;
+          melt.spawnAfterimage(scene, player.ascension === 3 ? 0xe0f2fe : 0x7df9ff, 0.34);
+        }
+      }
+
+      if (!nd.stage6KickDone && subP >= 0.28) {
         nd.stage6KickDone = true;
-        player.npFreezeTimer = 0.50;
-        camState.shake = 0.65;
+        // 瞬間 0.14 秒俐落頓幀（Hitstop）定格左腳高踢特寫與橫向一文字斬擊光閃
+        player.npFreezeTimer = 0.14;
+        camState.shake = 0.72;
         SoundFX.playHit(true);
 
-        const highKickPos = player.pos.clone()
-          .addScaledVector(nd.dirVec, 0.65)
-          .addScaledVector(rightVec, -1.55)
-          .add(new THREE.Vector3(0, 1.48, 0));
+        // 精準取得左腳刀尖（melt.tips.bladeTipR -> GLB foot_l 刀刃尖端）世界座標
+        const leftKickTipPos = new THREE.Vector3();
+        melt.tips.bladeTipR.getWorldPosition(leftKickTipPos);
+        if (leftKickTipPos.distanceToSquared(player.pos) < 0.04) {
+          leftKickTipPos.copy(player.pos)
+            .addScaledVector(nd.dirVec, 0.65)
+            .addScaledVector(rightVec, 1.15)
+            .add(new THREE.Vector3(0, 1.58, 0));
+        }
 
-        spawnCrossGlint(highKickPos, 0xffffff, 6.8, 0.9);
-        spawnSlashWave(player.pos.clone().add(new THREE.Vector3(0, 0.55, 0)), player.yaw, 0.28, 0x80f4ff, 2.45);
-        spawnSlashWave(player.pos.clone().add(new THREE.Vector3(0, 0.72, 0)), player.yaw, 0.12, 0xff66c4, 2.05);
+        // 橫向一文字斬擊光閃對齊攝影機視線垂直面，從畫面左到右俐落橫劈
+        const camLookYaw = Math.atan2(
+          nd.dirVec.x * 1.95 + rightVec.x * 3.10,
+          nd.dirVec.z * 1.95 + rightVec.z * 3.10
+        );
+        const crossFlashPos = leftKickTipPos.clone().lerp(nd.targetCenter, 0.28);
+        crossFlashPos.y = Math.max(player.pos.y + 1.48, leftKickTipPos.y);
+        spawnNpHorizontalCrossFlash(crossFlashPos, camLookYaw);
+
+        spawnCrossGlint(leftKickTipPos, 0xffffff, 7.2, 0.88);
+        spawnSlashWave(player.pos.clone().add(new THREE.Vector3(0, 0.62, 0)), player.yaw, 0.28, 0x80f4ff, 2.45);
+        spawnSlashWave(player.pos.clone().add(new THREE.Vector3(0, 0.78, 0)), player.yaw, 0.12, 0xff66c4, 2.05);
         spawnWaterFountainVFX(nd.targetCenter);
 
         for (const en of [...enemies]) {
-          if (en.dyingTimer > 0) continue;
-          const dist = nd.targetCenter.distanceTo(en.group.position);
-          if (dist < 9.5) {
-            const push = en.group.position.clone().sub(nd.targetCenter).setY(0).normalize().multiplyScalar(15.0);
-            damageEnemy(en, 1080, push, '#ffeb3b', true, 0);
+          if (en.hp <= 0 || en.dyingTimer > 0) continue;
+          const hp = getEnemyHitPos(en, nd.targetCenter);
+          const dist = nd.targetCenter.distanceTo(hp);
+          if (dist < 10.5) {
+            const push = hp.clone().sub(nd.targetCenter).setY(0).normalize().multiplyScalar(15.0);
+            damageEnemy(en, 1120, push, '#ffeb3b', true, 0);
           }
         }
       }
 
-      const heroAnchor = player.pos.clone().add(new THREE.Vector3(0, 1.48, 0));
+      // 攝影機特寫鏡頭：順滑推進至 Meltryllis 高抬左腳（+X / +Z 方向）正前方，左腳刀刃與清楚臉龐眼神同框定格！
+      const camPush = subP < 0.28 ? (subP / 0.28) : 1.0;
+      const camPushEase = 1 - Math.pow(1 - camPush, 2.2);
+      const heroAnchor = player.pos.clone().add(new THREE.Vector3(0, 1.38, 0));
       cinematicCamPos = player.pos.clone()
-        .addScaledVector(nd.dirVec, 3.45)
-        .addScaledVector(rightVec, 2.25)
-        .add(new THREE.Vector3(0, 1.45, 0));
+        .addScaledVector(nd.dirVec, THREE.MathUtils.lerp(2.45, 2.10, camPushEase))
+        .addScaledVector(rightVec, THREE.MathUtils.lerp(1.65, 3.05, camPushEase))
+        .add(new THREE.Vector3(0, THREE.MathUtils.lerp(1.12, 1.48, camPushEase), 0));
       cinematicLookAt = heroAnchor.clone()
-        .addScaledVector(nd.dirVec, 0.45)
-        .addScaledVector(rightVec, 0.15);
+        .addScaledVector(nd.dirVec, 0.14)
+        .addScaledVector(rightVec, 0.24);
     }
 
     if (player.stateTimer >= player.stateDuration && player.npFreezeTimer <= 0) {
@@ -3255,7 +6283,7 @@ function animate() {
         spawnSlashWave(wavePos, player.yaw, rolls[player.comboStep - 1], 0x38bdf8, 1.35 * stats.reachMult);
         for (const en of [...enemies]) {
           if (en.dyingTimer > 0 || player.hitEnemiesThisSwing.has(en)) continue;
-          if (wavePos.distanceTo(en.group.position) < 3.4 * stats.reachMult) {
+          if (getEnemyDist(en, wavePos) < (en.isBoss ? 4.4 : 3.4) * stats.reachMult) {
             player.hitEnemiesThisSwing.add(en);
             damageEnemy(en, Math.round(62 + player.comboStep * 14), null, '#38bdf8', false, 5);
           }
@@ -3272,7 +6300,7 @@ function animate() {
           spawnSlashWave(impactPos, player.yaw, 0.05, 0x38bdf8, 1.75 * stats.reachMult);
           for (const en of [...enemies]) {
             if (en.dyingTimer > 0) continue;
-            if (impactPos.distanceTo(en.group.position) < 4.5 * stats.reachMult) {
+            if (getEnemyDist(en, impactPos) < 5.0 * stats.reachMult) {
               damageEnemy(en, Math.round(110 * aquaRank), null, '#38bdf8', false, 3);
             }
           }
@@ -3285,10 +6313,11 @@ function animate() {
       const forward = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
       for (const en of [...enemies]) {
         if (en.dyingTimer > 0 || player.hitEnemiesThisSwing.has(en)) continue;
-        const toEnemy = new THREE.Vector3().subVectors(en.group.position, player.pos).setY(0);
+        const hp = getEnemyHitPos(en, player.pos);
+        const toEnemy = new THREE.Vector3().subVectors(hp, player.pos).setY(0);
         const dist = toEnemy.length();
-        const reach = ((en.isBoss || en.isMidBoss) ? 4.4 : 3.1) * stats.reachMult;
-        if (dist > reach || Math.abs(en.group.position.y - player.pos.y) > 2.2) continue;
+        const reach = ((en.isBoss || en.isMidBoss) ? 4.8 : 3.1) * stats.reachMult;
+        if (dist > reach || Math.abs(hp.y - player.pos.y) > 2.5) continue;
         if (dist > 0.1 && forward.dot(toEnemy.clone().normalize()) < 0.2) continue;
 
         player.hitEnemiesThisSwing.add(en);
@@ -3311,12 +6340,13 @@ function animate() {
       while (diff < -Math.PI) diff += Math.PI * 2;
       while (diff > Math.PI) diff -= Math.PI * 2;
       const stanceMoveMult = player.ascension === 3 ? 1.15 : 1.0;
+      const debuffSlowMult = isPlayerInDebuffZone() ? 0.60 : 1.0;
 
       if (shiftState.isSkating) {
         // [長按 Shift 花式滑冰奔跑] 1.75 倍高速滑行 + 持續冰痕軌跡與冰晶粒子（不消耗閃避冷卻）
         player.state = 'skate';
         player.yaw += diff * Math.min(1, dt * 11);
-        const spd = CONFIG.MOVE_SPEED * stats.moveSpeedMult * stanceMoveMult * 1.75 * (player.buffTimer > 0 ? 1.12 : 1.0);
+        const spd = CONFIG.MOVE_SPEED * stats.moveSpeedMult * stanceMoveMult * debuffSlowMult * 1.75 * (player.buffTimer > 0 ? 1.12 : 1.0);
         moveEntitySafely(player.pos, moveDir.x * spd * dt, moveDir.z * spd * dt);
         player.skateTrackTimer -= dt;
         if (player.skateTrackTimer <= 0) {
@@ -3328,7 +6358,7 @@ function animate() {
         player.state = 'run';
         player.skateTrackTimer = 0;
         player.yaw += diff * Math.min(1, dt * 15);
-        const spd = CONFIG.MOVE_SPEED * stats.moveSpeedMult * stanceMoveMult * (player.buffTimer > 0 ? 1.22 : 1.0);
+        const spd = CONFIG.MOVE_SPEED * stats.moveSpeedMult * stanceMoveMult * debuffSlowMult * (player.buffTimer > 0 ? 1.22 : 1.0);
         moveEntitySafely(player.pos, moveDir.x * spd * dt, moveDir.z * spd * dt);
       }
     } else {
@@ -3348,7 +6378,7 @@ function animate() {
     }
   }
 
-  const stepDist = Math.hypot(player.pos.x - prevPlayerPos.x, player.pos.z - prevPlayerPos.z);
+  const stepDist = Math.hypot(player.pos.x - _prevPlayerPos.x, player.pos.z - _prevPlayerPos.z);
   onPlayerExplorationStep(player.pos, stepDist);
 
   for (const s of sakuraShards) {
@@ -3362,28 +6392,44 @@ function animate() {
   }
 
   if (floorState.exitPortalPos) {
-    portalRing.rotation.z += dt * 2.5;
+    updateExitPortalVFX(dt);
     if (player.pos.distanceTo(floorState.exitPortalPos) < 2.4) {
       advanceToNextFloor();
     }
   }
 
-  melt.root.position.copy(player.pos);
+  melt.root.position.x = player.pos.x;
+  melt.root.position.z = player.pos.z;
+  // 爬上／躍落階梯式數據方塊山丘時平滑補間腳底高度，避免生硬瞬移
+  if (Math.abs(player.pos.y - melt.root.position.y) > 3.5) {
+    melt.root.position.y = player.pos.y;
+  } else {
+    melt.root.position.y += (player.pos.y - melt.root.position.y) * Math.min(1, dt * 18);
+  }
   melt.root.rotation.y = player.yaw;
-  const animProgress = player.stateDuration > 0 ? Math.min(1, player.stateTimer / player.stateDuration) : 0;
-  melt.updateAnimation(player.npFreezeTimer > 0 ? 0 : dt, player.state, animProgress);
+  let animState = player.state;
+  let animProgress = player.stateDuration > 0 ? Math.min(1, player.stateTimer / player.stateDuration) : 0;
+  if (player.state === 'skillQ' && player.ascension === 1 && player.skillQ_data) {
+    if (player.skillQ_data.phase === 'stance') {
+      animState = 'skillQ_stance';
+      animProgress = player.skillQ_data.chargeRatio;
+    } else {
+      animState = 'skillQ';
+      animProgress = Math.min(1, (0.55 + player.skillQ_data.attackTimer) / 2.05);
+    }
+  }
+  melt.updateAnimation(player.npFreezeTimer > 0 ? 0 : dt, animState, animProgress);
 
   const activeTrail = player.respawnHoldTimer <= 0 && player.stunTimer <= 0 && player.state !== 'hurt' && isBusy();
   trailR.update(melt.tips.bladeTipR, melt.tips.bladeMidR, activeTrail);
   trailL.update(melt.tips.bladeTipL, melt.tips.bladeMidL, activeTrail && player.state !== 'attack1');
 
-  if (activeTrail && Math.random() < 0.55) {
-    const pTip = new THREE.Vector3();
-    melt.tips.bladeTipR.getWorldPosition(pTip);
-    spawnSparks(pTip, 1, 0x80f4ff, 2.5, 2.0);
+  if (activeTrail && Math.random() < 0.42) {
+    melt.tips.bladeTipR.getWorldPosition(_pTip);
+    spawnSparks(_pTip, 1, 0x80f4ff, 2.5, 2.0);
   }
 
-  if (floorState.stageEnemiesUnlocked && enemies.length < 4 && !floorState.bossDefeated && !floorState.awaitingMidBossDefeat) {
+  if (floorState.floor < 7 && floorState.stageEnemiesUnlocked && enemies.length < 4 && !floorState.bossDefeated && !floorState.awaitingMidBossDefeat) {
     const angle = Math.random() * Math.PI * 2;
     const dist = 12 + Math.random() * 10;
     const sx = player.pos.x + Math.cos(angle) * dist;
@@ -3399,12 +6445,30 @@ function animate() {
 
   updateEnemiesAndBoss(worldDt, clock.elapsedTime, player, takePlayerDamage, (s) => { camState.shake = s; }, applyPlayerStun);
 
-  // 放在這裡才會正常即時偵測並切換迷宮 / Boss BGM
-  const inBossBattle = floorState.bossSpawned || floorState.awaitingMidBossDefeat;
-  if (inBossBattle && LocalBGM.mode !== 'boss') {
-    LocalBGM.playMode('boss', true);
-  } else if (!inBossBattle && LocalBGM.mode !== 'normal') {
-    LocalBGM.playMode('normal', true);
+  // 放在這裡才會正常即時偵測並切換迷宮 / 一般 Boss / 殺生院 Phase 1 & Phase 2 專屬 BGM（後日談與終章謝幕期間絕不干擾 bgm_ending_farewell）
+  if (!isEpilogueOpen() && !isEndingSequenceOpen && LocalBGM.mode !== 'ending') {
+    let activeKiara = null;
+    for (let i = 0; i < enemies.length; i++) {
+      if (enemies[i].kind === 'kiaraBoss' && enemies[i].hp > 0) {
+        activeKiara = enemies[i];
+        break;
+      }
+    }
+    const inBossBattle = floorState.bossSpawned || floorState.awaitingMidBossDefeat;
+    if (activeKiara) {
+      const targetKiaraMode = activeKiara.phase === 'PHASE_2_GIANT' ? 'kiaraP2' : 'kiara';
+      if (LocalBGM.mode !== targetKiaraMode) {
+        LocalBGM.fadeToMode(targetKiaraMode, false, 420);
+      }
+    } else if (inBossBattle && LocalBGM.mode !== 'boss') {
+      LocalBGM.playMode('boss', true);
+    } else if (!inBossBattle && LocalBGM.mode !== 'normal') {
+      if (LocalBGM.mode === 'kiara' || LocalBGM.mode === 'kiaraP2') {
+        LocalBGM.fadeToMode('normal', true, 520);
+      } else {
+        LocalBGM.playMode('normal', true);
+      }
+    }
   }
   // 更新靈基 3 水波飛彈（主迴圈正常執行）
   for (let i = waterWaves.length - 1; i >= 0; i--) {
@@ -3419,31 +6483,31 @@ function animate() {
       m.opacity = m.userData.baseOpacity * alpha;
     });
 
-    // 飛行途中大量灑出水滴飛濺（噴泉效果提升 5 倍）
-    const dropletCount = 5;
+    // 飛行途中適度灑出水滴飛濺（復用暫存向量，降低每幀粒子負擔）
+    const dropletCount = 2;
     for (let s = 0; s < dropletCount; s++) {
-      const spreadPos = w.mesh.position.clone().add(
-        new THREE.Vector3(
-          (Math.random() - 0.5) * 2.2,
-          (Math.random() - 0.5) * 0.9,
-          (Math.random() - 0.5) * 2.2
-        )
+      _spreadPos.set(
+        w.mesh.position.x + (Math.random() - 0.5) * 2.2,
+        w.mesh.position.y + (Math.random() - 0.5) * 0.9,
+        w.mesh.position.z + (Math.random() - 0.5) * 2.2
       );
-      const dropColor = s % 3 === 0 ? 0xffffff : (s % 2 === 0 ? 0x7cebff : 0x38bdf8);
-      spawnSparks(spreadPos, 1, dropColor, 6.2, 3.2);
+      const dropColor = s % 2 === 0 ? 0x7cebff : 0x38bdf8;
+      spawnSparks(_spreadPos, 1, dropColor, 6.2, 3.2);
     }
 
-    // 命中敵人判定（2D 水平距離，避免斜坡漏判）
-    for (const en of [...enemies]) {
-      if (en.dyingTimer > 0 || w.hitSet.has(en)) continue;
-      const d = Math.hypot(w.mesh.position.x - en.group.position.x, w.mesh.position.z - en.group.position.z);
-      if (d < w.hitRadius) {
+    // 命中敵人判定（倒序遍歷免建臨時陣列，支援 Phase 2 殺生院寬幅受擊區）
+    for (let ei = enemies.length - 1; ei >= 0; ei--) {
+      const en = enemies[ei];
+      if (!en || en.dyingTimer > 0 || w.hitSet.has(en)) continue;
+      const hp = getEnemyHitPos(en, w.mesh.position);
+      const d = Math.hypot(w.mesh.position.x - hp.x, w.mesh.position.z - hp.z);
+      if (d < w.hitRadius + (en.isBoss ? 1.2 : 0)) {
         w.hitSet.add(en);
-        const hitPos = en.group.position.clone().add(new THREE.Vector3(0, en.isBoss ? 1.8 : 1.1, 0));
-        damageEnemy(en, w.damage, null, '#80f4ff', true, 6);
-        spawnCrossGlint(hitPos, 0xffffff, 4.6, 0.35);
-        spawnShockwave(en.group.position, 0x38bdf8, 4.8, 0.32);
-        spawnSparks(hitPos, 14, 0x00f0ff, 7.0, 4.0);
+        _waveHitPos.set(hp.x, hp.y + (en.isBoss ? 1.8 : 1.1), hp.z);
+        damageEnemy(en, w.damage, null, '#80f4ff', true, 6, false);
+        spawnCrossGlint(_waveHitPos, 0xffffff, 4.6, 0.35);
+        spawnShockwave(hp, 0x38bdf8, 4.8, 0.32);
+        spawnSparks(_waveHitPos, 8, 0x00f0ff, 7.0, 4.0);
       }
     }
 
@@ -3457,6 +6521,11 @@ function animate() {
     }
   }
   updateVFXAndProjectiles(worldDt, clock.elapsedTime, player.pos, takePlayerDamage, healPlayerFromFountain, onSakuraShardMissed);
+  try {
+    updateDataChests(worldDt, clock.elapsedTime, player.pos, handleDataChestOpened);
+  } catch (err) {
+    console.error('[animate:updateDataChests]', err);
+  }
 
   updateWorldChunks(player.pos.x, player.pos.z, spawnEnemiesInChunk);
   starField.position.set(player.pos.x, player.pos.y, player.pos.z);
@@ -3494,19 +6563,19 @@ function animate() {
       ? Math.max(0.42, (camState.inspectMode ? 0.85 : 0.72) - upAngle * 0.34)
       : Math.sin(camState.pitch) * targetDist + (camState.inspectMode ? 0.85 : 0.72);
 
-    const camOffset = new THREE.Vector3(
+    _camOffset.set(
       -Math.sin(camState.yaw) * horizDist,
       camOffY,
       -Math.cos(camState.yaw) * horizDist
     );
-    const desiredCamPos = player.pos.clone().add(camOffset);
-    desiredCamPos.y = Math.max(player.pos.y + 0.38, desiredCamPos.y);
+    _desiredCamPos.copy(player.pos).add(_camOffset);
+    _desiredCamPos.y = Math.max(player.pos.y + 0.38, _desiredCamPos.y);
     if (camState.shake > 0) {
-      desiredCamPos.x += (Math.random() - 0.5) * camState.shake;
-      desiredCamPos.y += (Math.random() - 0.5) * camState.shake;
+      _desiredCamPos.x += (Math.random() - 0.5) * camState.shake;
+      _desiredCamPos.y += (Math.random() - 0.5) * camState.shake;
       camState.shake = Math.max(0, camState.shake - dt * 1.4);
     }
-    camera.position.lerp(desiredCamPos, Math.min(1, dt * 12));
+    camera.position.lerp(_desiredCamPos, Math.min(1, dt * 12));
 
     // 計算注視高度：一般戰鬥略為仰視遠景；玩家向上抬頭時平滑抬高視線至天空神像與天幕
     const baseLookY = camState.inspectMode
@@ -3516,8 +6585,8 @@ function animate() {
     const lookY = baseLookY + upwardLookLift;
 
     if (player.lockedTarget && player.lockedTarget.hp > 0 && !camState.inspectMode && !isLookingUp) {
-      const midLook = player.pos.clone().lerp(player.lockedTarget.group.position, 0.25);
-      camera.lookAt(midLook.x, player.pos.y + Math.min(lookY, 1.85), midLook.z);
+      _midLook.copy(player.pos).lerp(player.lockedTarget.group.position, 0.25);
+      camera.lookAt(_midLook.x, player.pos.y + Math.min(lookY, 1.85), _midLook.z);
     } else {
       camera.lookAt(player.pos.x, player.pos.y + lookY, player.pos.z);
     }
@@ -3531,9 +6600,17 @@ function animate() {
 
 animate();
 
+// 開局背景非同步預載殺生院 PMX 與 Phase 2 真實手掌 GLB（含隱藏著色器預編譯），避免召喚／轉階段時掉幀至 3 FPS
+setTimeout(() => {
+  preloadFemaleHandModel();
+  preloadKiaraAssets();
+  KiaraVoice.preloadAll();
+}, 900);
+
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
 });
