@@ -42,6 +42,13 @@ export const DIFFICULTY_PRESETS = {
   }
 };
 
+export const IS_MOBILE_TOUCH = (() => {
+  if (typeof window === 'undefined') return false;
+  const hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+  const coarse = window.matchMedia ? window.matchMedia('(pointer: coarse)').matches : false;
+  return hasTouch || coarse;
+})();
+
 let activeDifficultyKey = 'standard';
 export function setDifficulty(key) {
   if (DIFFICULTY_PRESETS[key]) activeDifficultyKey = key;
@@ -441,10 +448,20 @@ export const SoundFX = (() => {
     }
   }
 
+  function unlock() {
+    try {
+      ensureCtx();
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    } catch (e) {}
+  }
+
   return {
     playSlash, playHit, playChargeUp, playBeamLaser, playSkillChime, playNoblePhantasm,
     playPillarWail, playServantDissolve,
     setMasterVolume,
+    unlock,
     toggleSynthBGM() { setSynthBGM(!synthBgmOn); },
     enableFallback() { setSynthBGM(true); },
     toggleMute() { muted = !muted; updateMasterGain(); return muted; }

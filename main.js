@@ -2,7 +2,7 @@
 // [MODULE: MAIN v28] 雙圖輪播首頁 + 難度啟動 + 動作取消(Action Cancel) + 打擊頓幀
 // =========================================================================
 import * as THREE from 'three';
-import { CONFIG, SoundFX, showBanner, setBossMusicMode, setDifficulty, getDifficultyConfig } from './config_audio.js';
+import { CONFIG, SoundFX, showBanner, setBossMusicMode, setDifficulty, getDifficultyConfig, IS_MOBILE_TOUCH } from './config_audio.js';
 import {
   scene, camera, renderer, composer, dirLight, starField,
   applyFloorTheme, cycleSceneTheme, getCurrentThemeInfo,
@@ -1065,6 +1065,22 @@ const shiftState = {
   earlyDodgeTimer: 0
 };
 
+// 行動裝置多點觸控狀態（桌面版不會啟用，完全不干擾鍵盤滑鼠）
+const touchMoveState = {
+  touchId: null,
+  inX: 0,
+  inZ: 0
+};
+const mobileCamState = {
+  touchId: null,
+  lastX: 0,
+  lastY: 0,
+  manualHoldTimer: 0
+};
+if (IS_MOBILE_TOUCH && typeof document !== 'undefined' && document.body) {
+  document.body.classList.add('mobile-touch');
+}
+
 let isTalentModalOpen = false;
 let isAudioModalOpen = false;
 let isPauseModalOpen = false;
@@ -1094,6 +1110,13 @@ function resetHeldInputs(clearKeyboard = false) {
   shiftState.holdTime = 0;
   shiftState.isSkating = false;
   shiftState.earlyDodgeTimer = 0;
+  touchMoveState.touchId = null;
+  touchMoveState.inX = 0;
+  touchMoveState.inZ = 0;
+  mobileCamState.touchId = null;
+  const knob = document.getElementById('touch-joystick-knob');
+  if (knob) knob.style.transform = 'translate3d(0, 0, 0)';
+  document.querySelectorAll('#touch-action-cluster .touch-btn.pressed').forEach(b => b.classList.remove('pressed'));
   if (clearKeyboard) {
     Object.keys(keys).forEach(k => { keys[k] = false; });
   }
@@ -1634,6 +1657,11 @@ const STARTUP_SPLASH_SESSION_KEY = 'meltryllis_ccc_splash_shown';
   const dismissSplash = () => {
     if (dismissed) return;
     dismissed = true;
+    // 玩家首次點擊啟動畫面時同步解鎖行動裝置 AudioContext 並補播標題 BGM
+    SoundFX.unlock();
+    if (LocalBGM.mode === 'title' && LocalBGM.audio.paused) {
+      LocalBGM.playMode('title', false);
+    }
     if (autoTimer) {
       clearTimeout(autoTimer);
       autoTimer = null;
@@ -1721,6 +1749,8 @@ window.addEventListener('keydown', (e) => {
 const btnGameStart = document.getElementById('btn-game-start');
 if (btnGameStart) {
   btnGameStart.onclick = () => {
+    // 確保行動裝置按下開始遊戲當下立即解鎖 WebAudio AudioContext
+    SoundFX.unlock();
     // 確保在 SE.RA.PH 尚未解鎖時不會誤用鎖定難度開局
     if (getDifficultyConfig().id === 'seraph' && !isSeraphDifficultyUnlocked()) {
       setDifficulty('standard');
@@ -2329,8 +2359,12 @@ function openDevFloorPanel() {
         </button>
       </div>
       <div style="display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+        <button id="dev-spawn-floor-pillar"
+          style="flex:1; min-width:155px; padding:4px 8px; border-radius:4px; border:1px solid #ffd15c; background:linear-gradient(90deg,#451a03,#991b1b); color:#fef3c7; font-weight:800; cursor:pointer; font-size:12px;">
+          👁 召喚當層魔神柱（F1~F6）
+        </button>
         <button id="dev-toggle-seraph-lock"
-          style="flex:1; min-width:180px; padding:4px 8px; border-radius:4px; border:1px solid #f43f5e; background:linear-gradient(90deg,#3b0764,#881337); color:#ffe4e6; font-weight:800; cursor:pointer; font-size:12px;">
+          style="flex:1; min-width:165px; padding:4px 8px; border-radius:4px; border:1px solid #f43f5e; background:linear-gradient(90deg,#3b0764,#881337); color:#ffe4e6; font-weight:800; cursor:pointer; font-size:12px;">
           🔓 切換：解鎖 SE.RA.PH 難度
         </button>
       </div>
@@ -2432,6 +2466,31 @@ function openDevFloorPanel() {
       if (cg14) showMemoryUnlockToast(cg14, 'SECRET // ALTER 反轉故障與斜切速度線特效預覽');
     };
 
+    document.getElementById('dev-spawn-floor-pillar').onclick = () => {
+      const targetF = Math.min(6, Math.max(1, parseInt(document.getElementById('dev-floor-input').value, 10) || floorState.floor));
+      floorState.floor = targetF;
+      applyFloorTheme(targetF);
+      syncThemeButtonLabel();
+      document.getElementById('floor-title').textContent = `FLOOR - ${String(targetF).padStart(2, '0')}`;
+      clearBlackHoles();
+      clearBossWarnings(true);
+      for (let k = enemies.length - 1; k >= 0; k--) {
+        if (enemies[k].isBoss || enemies[k].kind === 'demonScale') {
+          scene.remove(enemies[k].group);
+          enemies.splice(k, 1);
+        }
+      }
+      let sx = player.pos.x + Math.sin(player.yaw) * 10.5;
+      let sz = player.pos.z + Math.cos(player.yaw) * 10.5;
+      if (!isWorldWalkable(sx, sz)) {
+        sx = player.pos.x + Math.sin(player.yaw) * 6.0;
+        sz = player.pos.z + Math.cos(player.yaw) * 6.0;
+      }
+      floorState.bossSpawned = true;
+      floorState.bossDefeated = false;
+      spawnEnemy(sx, sz, true, false);
+    };
+
     document.getElementById('dev-toggle-seraph-lock').onclick = () => {
       const nextState = !isSeraphDifficultyUnlocked();
       setSeraphDifficultyUnlocked(nextState);
@@ -2466,7 +2525,22 @@ function openDevFloorPanel() {
       }
     };
   }
-  devPanelEl.style.display = 'block';
+  if (IS_MOBILE_TOUCH) {
+    // 行動裝置預設以頂部精簡按鈕收合 DEV MODE 面板，避免遮擋右側虛擬按鍵群
+    devPanelEl.style.display = 'none';
+    const mobDevToggle = document.getElementById('mobile-dev-toggle');
+    if (mobDevToggle) {
+      mobDevToggle.style.display = 'inline-flex';
+      mobDevToggle.onclick = () => {
+        const isVis = devPanelEl.style.display === 'block';
+        devPanelEl.style.display = isVis ? 'none' : 'block';
+        mobDevToggle.textContent = isVis ? '⚙ DEV' : '✕ 收合 DEV';
+        SoundFX.playSlash(620, 0.06);
+      };
+    }
+  } else {
+    devPanelEl.style.display = 'block';
+  }
   SoundFX.playSkillChime(660, 1320);
 }
 
@@ -2480,6 +2554,43 @@ window.addEventListener('keydown', e => {
     }
   }
 });
+
+function pressShiftControl() {
+  if (!shiftState.down) {
+    shiftState.down = true;
+    shiftState.holdTime = 0;
+    shiftState.isSkating = false;
+    // 按下瞬間即開啟極限閃避反應窗，確保點按閃避零延遲、長按轉滑冰不耗冷卻
+    if (player.dashCooldown <= 0 && !isBusy(true)) {
+      shiftState.earlyDodgeTimer = 0.20;
+    }
+  }
+}
+
+function releaseShiftControl() {
+  if (!shiftState.down) return;
+  const wasTap = shiftState.holdTime <= 0.18 && !shiftState.isSkating;
+  shiftState.down = false;
+  shiftState.holdTime = 0;
+  shiftState.isSkating = false;
+  if (wasTap && isGameStarted && !isAnyOverlayModalOpen()) {
+    startDash();
+  }
+}
+
+function releaseSkillQStance() {
+  // 靈基 1 長按 [Q] 蓄力：放開 Q 立即收勢釋放「側踢 → 前翻下劈」兩段基礎斬擊
+  if (
+    player.state === 'skillQ' && player.ascension === 1 &&
+    player.skillQ_data && player.skillQ_data.phase === 'stance'
+  ) {
+    const qd = player.skillQ_data;
+    qd.phase = 'attack';
+    qd.attackTimer = 0;
+    qd.attackDur = 1.50;
+    melt.tips.shieldAura.visible = (player.buffTimer > 0 && player.buffType === 'shield');
+  }
+}
 
 window.addEventListener('keydown', e => {
   if (isGalleryOpen()) return;
@@ -2517,16 +2628,8 @@ window.addEventListener('keydown', e => {
   }
   const k = e.key.toLowerCase();
   keys[k] = true;
-  if (k === 'shift') {
-    if (!e.repeat && !shiftState.down) {
-      shiftState.down = true;
-      shiftState.holdTime = 0;
-      shiftState.isSkating = false;
-      // 按下瞬間即開啟極限閃避反應窗，確保點按閃避零延遲、長按轉滑冰不耗冷卻
-      if (player.dashCooldown <= 0 && !isBusy(true)) {
-        shiftState.earlyDodgeTimer = 0.20;
-      }
-    }
+  if (k === 'shift' && !e.repeat) {
+    pressShiftControl();
   }
   if (k === 'q' && !e.repeat) triggerSkillQ();
   if (k === 'e') triggerSkillE();
@@ -2543,31 +2646,239 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => {
   const k = e.key.toLowerCase();
   keys[k] = false;
-  // 靈基 1 長按 [Q] 蓄力：放開 Q 立即收勢釋放「側踢 → 前翻下劈」兩段基礎斬擊
-  if (
-    k === 'q' && player.state === 'skillQ' && player.ascension === 1 &&
-    player.skillQ_data && player.skillQ_data.phase === 'stance'
-  ) {
-    const qd = player.skillQ_data;
-    qd.phase = 'attack';
-    qd.attackTimer = 0;
-    qd.attackDur = 1.50;
-    melt.tips.shieldAura.visible = (player.buffTimer > 0 && player.buffType === 'shield');
-  }
-  if (k === 'shift' && shiftState.down) {
-    const wasTap = shiftState.holdTime <= 0.18 && !shiftState.isSkating;
-    shiftState.down = false;
-    shiftState.holdTime = 0;
-    shiftState.isSkating = false;
-    if (wasTap && isGameStarted && !isAnyOverlayModalOpen()) {
-      startDash();
-    }
-  }
+  if (k === 'q') releaseSkillQStance();
+  if (k === 'shift') releaseShiftControl();
 });
+
+// =========================================================================
+// [MOBILE TOUCH ADAPTER] 手機橫向多點觸控（左搖桿＋右扇形技能鍵＋空白滑動轉視角＋全螢幕＋音訊解鎖）
+// =========================================================================
+(function initMobileTouchAdapter() {
+  // 首次任意觸控／點擊即解鎖 WebAudio AudioContext，確保手機端音效與語音正常發聲
+  const onFirstUserUnlock = () => {
+    SoundFX.unlock();
+    if (LocalBGM.mode === 'title' && LocalBGM.audio.paused) {
+      LocalBGM.playMode('title', false);
+    }
+  };
+  window.addEventListener('touchstart', onFirstUserUnlock, { passive: true, once: true });
+  window.addEventListener('pointerdown', onFirstUserUnlock, { passive: true, once: true });
+
+  // 行動版全螢幕按鈕（首頁＋左上角 HUD）
+  const toggleFullscreen = () => {
+    SoundFX.unlock();
+    const docEl = document.documentElement;
+    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    try {
+      if (!isFs) {
+        if (docEl.requestFullscreen) docEl.requestFullscreen().catch(() => {});
+        else if (docEl.webkitRequestFullscreen) docEl.webkitRequestFullscreen();
+      } else {
+        if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      }
+    } catch (e) {}
+  };
+  const syncFsLabels = () => {
+    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    const label = isFs ? '⛶ 退出全螢幕' : '⛶ 全螢幕';
+    const b1 = document.getElementById('btn-title-fullscreen');
+    const b2 = document.getElementById('btn-hud-fullscreen');
+    if (b1) b1.textContent = label;
+    if (b2) b2.textContent = label;
+  };
+  const btnTitleFs = document.getElementById('btn-title-fullscreen');
+  const btnHudFs = document.getElementById('btn-hud-fullscreen');
+  if (btnTitleFs) btnTitleFs.onclick = toggleFullscreen;
+  if (btnHudFs) btnHudFs.onclick = toggleFullscreen;
+  document.addEventListener('fullscreenchange', syncFsLabels);
+  document.addEventListener('webkitfullscreenchange', syncFsLabels);
+
+  if (!IS_MOBILE_TOUCH) return;
+
+  const canAcceptCombatTouch = () => (
+    isGameStarted && !isAnyOverlayModalOpen() &&
+    player.dyingTimer <= 0 && player.respawnHoldTimer <= 0 &&
+    player.stunTimer <= 0 && player.kiaraNpLockTimer <= 0
+  );
+
+  // 1. 左側 360° 虛擬搖桿（支援單指鎖定 touch.identifier，不干擾右側按鍵）
+  const joyZone = document.getElementById('touch-joystick-zone');
+  const joyBase = document.getElementById('touch-joystick-base');
+  const joyKnob = document.getElementById('touch-joystick-knob');
+  if (joyZone && joyBase && joyKnob) {
+    let joyCenterX = 0;
+    let joyCenterY = 0;
+    const maxRadius = 46;
+
+    const updateJoyFromPoint = (clientX, clientY) => {
+      const dx = clientX - joyCenterX;
+      const dy = clientY - joyCenterY;
+      const dist = Math.hypot(dx, dy);
+      const clamped = Math.min(maxRadius, dist);
+      const nx = dist > 0.001 ? (dx / dist) * (clamped / maxRadius) : 0;
+      const ny = dist > 0.001 ? (dy / dist) * (clamped / maxRadius) : 0;
+      const px = nx * maxRadius;
+      const py = ny * maxRadius;
+      joyKnob.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
+      // 對應主迴圈向量定義：W(前) 為 inZ=+1、A(左) 為 inX=+1、D(右) 為 inX=-1
+      if (Math.hypot(nx, ny) < 0.12) {
+        touchMoveState.inX = 0;
+        touchMoveState.inZ = 0;
+      } else {
+        touchMoveState.inX = -nx;
+        touchMoveState.inZ = -ny;
+      }
+    };
+
+    joyZone.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      SoundFX.unlock();
+      if (touchMoveState.touchId !== null) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      const rect = joyBase.getBoundingClientRect();
+      joyCenterX = rect.left + rect.width * 0.5;
+      joyCenterY = rect.top + rect.height * 0.5;
+      touchMoveState.touchId = t.identifier;
+      updateJoyFromPoint(t.clientX, t.clientY);
+    }, { passive: false });
+
+    joyZone.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      if (touchMoveState.touchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === touchMoveState.touchId) {
+          updateJoyFromPoint(t.clientX, t.clientY);
+          break;
+        }
+      }
+    }, { passive: false });
+
+    const endJoy = (e) => {
+      if (touchMoveState.touchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === touchMoveState.touchId) {
+          touchMoveState.touchId = null;
+          touchMoveState.inX = 0;
+          touchMoveState.inZ = 0;
+          joyKnob.style.transform = 'translate3d(0, 0, 0)';
+          break;
+        }
+      }
+    };
+    joyZone.addEventListener('touchend', endJoy, { passive: false });
+    joyZone.addEventListener('touchcancel', endJoy, { passive: false });
+  }
+
+  // 2. 右側扇形觸控按鈕綁定工具（獨立追蹤每顆按鍵的 touch.identifier，原生多點觸控）
+  const bindTouchButton = (id, onDown, onUp = null) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    let activeTouchId = null;
+    el.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      SoundFX.unlock();
+      const t = e.changedTouches[0];
+      if (!t || activeTouchId !== null) return;
+      activeTouchId = t.identifier;
+      el.classList.add('pressed');
+      if (canAcceptCombatTouch() && onDown) onDown();
+    }, { passive: false });
+
+    const handleEnd = (e) => {
+      if (activeTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === activeTouchId) {
+          e.preventDefault();
+          e.stopPropagation();
+          activeTouchId = null;
+          el.classList.remove('pressed');
+          if (onUp) onUp();
+          break;
+        }
+      }
+    };
+    el.addEventListener('touchend', handleEnd, { passive: false });
+    el.addEventListener('touchcancel', handleEnd, { passive: false });
+  };
+
+  // 主攻大鍵 ATK（長按連續 4 段連擊，對應滑鼠左鍵）
+  bindTouchButton('touch-btn-atk', () => {
+    isLeftMouseDown = true;
+    triggerNormalAttack();
+  }, () => {
+    isLeftMouseDown = false;
+  });
+
+  // Q 技能：支援長按蓄力（touchstart 開始靈基 1 蓄力架勢、touchend 放開釋放斬擊）
+  bindTouchButton('touch-btn-q', () => {
+    triggerSkillQ();
+  }, () => {
+    releaseSkillQStance();
+  });
+
+  bindTouchButton('touch-btn-e', () => triggerSkillE());
+  bindTouchButton('touch-btn-r', () => triggerSkillR());
+  bindTouchButton('touch-btn-f', () => triggerSkillF());
+  bindTouchButton('touch-btn-np', () => triggerNoblePhantasm());
+
+  // Shift 閃避／長按花式滑行
+  bindTouchButton('touch-btn-shift', () => {
+    pressShiftControl();
+  }, () => {
+    releaseShiftControl();
+  });
+
+  // 3. 螢幕空白處單指滑動微調視角（僅監聽畫布本身，不干擾搖桿與按鍵）
+  renderer.domElement.addEventListener('touchstart', (e) => {
+    if (!isGameStarted || isAnyOverlayModalOpen() || player.state === 'npMeltout') return;
+    if (mobileCamState.touchId !== null) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    e.preventDefault();
+    mobileCamState.touchId = t.identifier;
+    mobileCamState.lastX = t.clientX;
+    mobileCamState.lastY = t.clientY;
+    mobileCamState.manualHoldTimer = 1.25;
+  }, { passive: false });
+
+  renderer.domElement.addEventListener('touchmove', (e) => {
+    if (mobileCamState.touchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === mobileCamState.touchId) {
+        e.preventDefault();
+        const dx = t.clientX - mobileCamState.lastX;
+        const dy = t.clientY - mobileCamState.lastY;
+        camState.yaw -= dx * 0.0068;
+        camState.pitch = Math.max(-CAM_MAX_UPWARD_PITCH, Math.min(1.12, camState.pitch + dy * 0.0052));
+        mobileCamState.lastX = t.clientX;
+        mobileCamState.lastY = t.clientY;
+        mobileCamState.manualHoldTimer = 1.25;
+        break;
+      }
+    }
+  }, { passive: false });
+
+  const endCamTouch = (e) => {
+    if (mobileCamState.touchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === mobileCamState.touchId) {
+        mobileCamState.touchId = null;
+        break;
+      }
+    }
+  };
+  renderer.domElement.addEventListener('touchend', endCamTouch, { passive: true });
+  renderer.domElement.addEventListener('touchcancel', endCamTouch, { passive: true });
+})();
 
 window.addEventListener('mousedown', e => {
   if (!isGameStarted || isAnyOverlayModalOpen() || player.dyingTimer > 0 || player.respawnHoldTimer > 0 || player.stunTimer > 0 || player.kiaraNpLockTimer > 0) return;
-  if (e.target.tagName === 'BUTTON' || e.target.closest('.talent-card') || e.target.closest('#audio-modal') || e.target.closest('#talent-summary-wrap') || e.target.closest('#pause-modal') || e.target.closest('#gallery-modal') || e.target.closest('#cg-lightbox')) return;
+  if (e.target.tagName === 'BUTTON' || e.target.closest('#mobile-touch-controls') || e.target.closest('#mobile-dev-toggle') || e.target.closest('.talent-card') || e.target.closest('#audio-modal') || e.target.closest('#talent-summary-wrap') || e.target.closest('#pause-modal') || e.target.closest('#gallery-modal') || e.target.closest('#cg-lightbox')) return;
   if (e.button === 0) {
     isLeftMouseDown = true;
     triggerNormalAttack();
@@ -2875,8 +3186,8 @@ function takePlayerDamage(amount, sourcePos = null, options = null) {
 function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false, npGain = 5, isMelee = true) {
   if (en.hp <= 0 || en.dyingTimer > 0) return;
 
-  // 殺生院 70% 鎖血詠唱無敵 或 Break 轉場瞬間無敵防護
-  if (en.kind === 'kiaraBoss' && (en.npHpLocked || en.breakInvulnTimer > 0)) {
+  // 殺生院 70% 鎖血詠唱無敵 或 多血條 BOSS（殺生院／Floor 6 強化魔神柱）Break 轉場瞬間無敵防護
+  if ((en.kind === 'kiaraBoss' && en.npHpLocked) || en.breakInvulnTimer > 0) {
     const now = performance.now();
     if (!en._lastInvulnToastMs || now - en._lastInvulnToastMs > 550) {
       en._lastInvulnToastMs = now;
@@ -2945,8 +3256,8 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
   if (en.isBoss || en.isMidBoss) updateBossHUD(en);
 
   if (en.hp <= 0) {
-    // SE.RA.PH 難度殺生院多血條 Break 檢查：打空前 3 條血時觸發 BREAK! 碎裂補血而不直接死亡
-    if (en.kind === 'kiaraBoss' && typeof en.handleZeroHp === 'function') {
+    // 多血條 BOSS（SE.RA.PH 殺生院 ／ Floor 6 強化魔神柱）Break 檢查：打空前段血條時觸發 BREAK! 補血而非直接死亡
+    if ((en.kind === 'kiaraBoss' || en.isBoss) && typeof en.handleZeroHp === 'function') {
       const survivedByBreak = en.handleZeroHp(player.pos, (s) => { camState.shake = s; });
       if (survivedByBreak) return;
     }
@@ -3947,6 +4258,81 @@ function updateHUD() {
   } else {
     comboBox.style.opacity = '0';
   }
+
+  // 同步更新行動版右側扇形觸控按鍵（鎖定、冷卻倒數、派生亮框、NP 100% 呼吸與飛燕蹴 CD）
+  if (IS_MOBILE_TOUCH) {
+    ['q', 'e', 'r', 'f'].forEach(k => {
+      const btn = document.getElementById(`touch-btn-${k}`);
+      const cdEl = document.getElementById(`touch-cd-${k}`);
+      const unlocked = !!player.unlockedSkills[k];
+      if (btn) btn.classList.toggle('locked', !unlocked);
+      if (cdEl) {
+        const cd = player.cooldowns[k];
+        if (unlocked && cd > 0) {
+          cdEl.style.opacity = '1';
+          cdEl.textContent = cd.toFixed(1);
+        } else {
+          cdEl.style.opacity = '0';
+        }
+      }
+    });
+
+    const tSubQ = document.getElementById('touch-sub-q');
+    if (tSubQ) tSubQ.textContent = player.ascension === 1 ? '蓄力' : '斬擊';
+    const tSubF = document.getElementById('touch-sub-f');
+    if (tSubF) tSubF.textContent = player.ascension === 3 ? '嗜虐' : '流體';
+
+    const tBtnQ = document.getElementById('touch-btn-q');
+    const tBadgeQ = document.getElementById('touch-badge-q');
+    if (tBtnQ) tBtnQ.classList.toggle('combo-gold', qFollowReady);
+    if (tBadgeQ && qFollowReady) tBadgeQ.textContent = `追擊 ${player.skillQFollowTimer.toFixed(1)}s`;
+
+    const tBtnE = document.getElementById('touch-btn-e');
+    const tBadgeE = document.getElementById('touch-badge-e');
+    if (tBtnE) tBtnE.classList.toggle('combo-gold', eComboReady);
+    if (tBadgeE && eComboReady) tBadgeE.textContent = `派生 ${player.skillEComboTimer.toFixed(1)}s`;
+
+    const tBtnR = document.getElementById('touch-btn-r');
+    const tBadgeR = document.getElementById('touch-badge-r');
+    if (tBtnR) tBtnR.classList.toggle('combo-cyan', rComboReady);
+    if (tBadgeR && rComboReady) tBadgeR.textContent = `4連 ${player.skillRComboTimer.toFixed(1)}s`;
+
+    const tCdShift = document.getElementById('touch-cd-shift');
+    if (tCdShift) {
+      if (player.dashCooldown > 0) {
+        tCdShift.style.opacity = '1';
+        tCdShift.textContent = player.dashCooldown.toFixed(1);
+      } else {
+        tCdShift.style.opacity = '0';
+      }
+    }
+
+    const tSwPill = document.getElementById('touch-swallow-pill');
+    const tSwCd = document.getElementById('touch-swallow-cd');
+    const tSwLabel = document.getElementById('touch-swallow-label');
+    if (tSwPill) {
+      tSwPill.classList.toggle('unlocked', swallowUnlocked);
+      const swReady = swallowUnlocked && player.swallowCooldown <= 0;
+      const swWin = Math.max(player.perfectCounterFollowTimer, player.dodgeFollowTimer);
+      const swActive = swReady && (swWin > 0 || shiftState.isSkating || player.state === 'skate');
+      tSwPill.classList.toggle('sw-ready', swReady && !swActive);
+      tSwPill.classList.toggle('sw-window', swActive);
+      if (tSwLabel) tSwLabel.textContent = swActive ? '派生!' : '飛燕蹴';
+    }
+    if (tSwCd) {
+      if (swallowUnlocked && player.swallowCooldown > 0) {
+        tSwCd.style.opacity = '1';
+        tSwCd.textContent = player.swallowCooldown.toFixed(1);
+      } else {
+        tSwCd.style.opacity = '0';
+      }
+    }
+
+    const tBtnNp = document.getElementById('touch-btn-np');
+    const tSubNp = document.getElementById('touch-sub-np');
+    if (tBtnNp) tBtnNp.classList.toggle('np-ready', npReady);
+    if (tSubNp) tSubNp.textContent = npReady ? '寶具!' : `${Math.floor(player.np)}%`;
+  }
 }
 
 function applyAscensionVisuals(stage) {
@@ -4452,6 +4838,13 @@ function animate() {
 function animateFrame() {
   const rawDt = Math.min(clock.getDelta(), 0.05);
 
+  if (IS_MOBILE_TOUCH) {
+    const showTouchBattle = isGameStarted && !isAnyOverlayModalOpen();
+    document.body.classList.toggle('in-battle', showTouchBattle);
+    const fsTitleBtn = document.getElementById('btn-title-fullscreen');
+    if (fsTitleBtn) fsTitleBtn.style.visibility = isGameStarted ? 'hidden' : 'visible';
+  }
+
   if (!isGameStarted) {
     composer.render();
     return;
@@ -4657,8 +5050,12 @@ function animateFrame() {
     if (keys['s']) inZ -= 1;
     if (keys['a']) inX += 1;
     if (keys['d']) inX -= 1;
+    if (IS_MOBILE_TOUCH && (touchMoveState.inX !== 0 || touchMoveState.inZ !== 0)) {
+      inX += touchMoveState.inX;
+      inZ += touchMoveState.inZ;
+    }
   }
-  const hasMoveInput = inX !== 0 || inZ !== 0;
+  const hasMoveInput = (inX * inX + inZ * inZ) > 0.0004;
 
   // 長按 Shift 超過 0.18 秒不放 + 方向鍵移動 -> 進入花式滑冰高速奔跑模式（不消耗閃避冷卻）
   if (shiftState.down && player.respawnHoldTimer <= 0 && player.stunTimer <= 0 && !isBusy()) {
@@ -6542,7 +6939,32 @@ function animateFrame() {
     camera.position.lerp(cinematicCamPos, Math.min(1, dt * 10));
     camera.lookAt(cinematicLookAt);
   } else {
-    if (player.lockedTarget && player.lockedTarget.hp > 0 && !camState.inspectMode && !camState.isDragging) {
+    if (mobileCamState.manualHoldTimer > 0) {
+      mobileCamState.manualHoldTimer = Math.max(0, mobileCamState.manualHoldTimer - dt);
+    }
+    // 行動裝置預設自動鎖定最近存活敵人（優先鎖定 BOSS／中級 BOSS），解放雙手專注走位與技能
+    if (IS_MOBILE_TOUCH && !camState.inspectMode && player.state !== 'npMeltout') {
+      const curLockInvalid = !player.lockedTarget || player.lockedTarget.hp <= 0 || player.lockedTarget.dyingTimer > 0 || !enemies.includes(player.lockedTarget);
+      if (curLockInvalid) {
+        let bestTarget = null;
+        let bestScore = Infinity;
+        for (let i = 0; i < enemies.length; i++) {
+          const en = enemies[i];
+          if (!en || en.hp <= 0 || en.dyingTimer > 0) continue;
+          const d = getEnemyDist(en, player.pos);
+          if (d > 26.0) continue;
+          const priorityBias = (en.isBoss || en.kind === 'kiaraBoss') ? 0.55 : (en.isMidBoss ? 0.72 : 1.0);
+          const score = d * priorityBias;
+          if (score < bestScore) {
+            bestScore = score;
+            bestTarget = en;
+          }
+        }
+        player.lockedTarget = bestTarget;
+      }
+    }
+
+    if (player.lockedTarget && player.lockedTarget.hp > 0 && !camState.inspectMode && !camState.isDragging && mobileCamState.touchId === null && mobileCamState.manualHoldTimer <= 0) {
       const desiredYaw = Math.atan2(
         player.lockedTarget.group.position.x - player.pos.x,
         player.lockedTarget.group.position.z - player.pos.z
@@ -6550,7 +6972,7 @@ function animateFrame() {
       let diff = desiredYaw - camState.yaw;
       while (diff < -Math.PI) diff += Math.PI * 2;
       while (diff > Math.PI) diff -= Math.PI * 2;
-      camState.yaw += diff * Math.min(1, dt * 6.5);
+      camState.yaw += diff * Math.min(1, dt * (IS_MOBILE_TOUCH ? 5.2 : 6.5));
     }
 
     const targetDist = camState.distance;
@@ -6610,7 +7032,7 @@ setTimeout(() => {
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, IS_MOBILE_TOUCH ? 1.35 : 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
 });

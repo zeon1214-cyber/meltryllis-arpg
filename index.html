@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Fate/EXTRA CCC - Meltryllis ARPG v27</title>
 
 
@@ -3442,6 +3442,458 @@
       100%    { opacity: 0; }
     }
 
+    /* =========================================================================
+       行動裝置（手機橫向觸控）專屬適配層：桌面版預設完全隱藏，不影響鍵盤滑鼠操作
+       ========================================================================= */
+    body.mobile-touch {
+      touch-action: none;
+      overscroll-behavior: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body.mobile-touch canvas {
+      touch-action: none;
+    }
+
+    /* 行動版全螢幕按鈕（桌面版預設隱藏） */
+    .mobile-only-btn {
+      display: none !important;
+    }
+    body.mobile-touch .mobile-only-btn {
+      display: inline-flex !important;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+    #btn-title-fullscreen {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      right: max(14px, env(safe-area-inset-right));
+      z-index: 115;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(125, 249, 255, 0.72);
+      background: rgba(8, 22, 54, 0.84);
+      color: #e0f7ff;
+      font-size: 12.5px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55), 0 0 12px rgba(56, 189, 248, 0.35);
+    }
+
+    /* 直向旋轉提示遮罩（僅行動裝置處於直向時顯示） */
+    #portrait-rotate-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 650;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 28px;
+      background: radial-gradient(circle at 50% 42%, rgba(16, 36, 82, 0.96) 0%, rgba(4, 10, 26, 0.98) 100%);
+      backdrop-filter: blur(12px);
+      color: #e6f4ff;
+    }
+    .portrait-phone-icon {
+      width: 68px;
+      height: 112px;
+      border: 3px solid #7df9ff;
+      border-radius: 14px;
+      position: relative;
+      margin-bottom: 24px;
+      box-shadow: 0 0 24px rgba(56, 189, 248, 0.55), inset 0 0 14px rgba(56, 189, 248, 0.22);
+      animation: rotatePhoneHint 2.2s ease-in-out infinite;
+    }
+    .portrait-phone-icon::after {
+      content: "";
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 14px;
+      height: 4px;
+      border-radius: 999px;
+      background: #fde047;
+    }
+    @keyframes rotatePhoneHint {
+      0%, 18%  { transform: rotate(0deg); }
+      52%, 76% { transform: rotate(-90deg); }
+      100%     { transform: rotate(0deg); }
+    }
+    .portrait-title {
+      font-size: 19px;
+      font-weight: 900;
+      letter-spacing: 1.5px;
+      color: #fde68a;
+      margin-bottom: 10px;
+      text-shadow: 0 0 14px rgba(251, 191, 36, 0.55);
+    }
+    .portrait-sub {
+      font-family: monospace;
+      font-size: 12px;
+      color: #7dd3fc;
+      letter-spacing: 2px;
+    }
+    @media (orientation: portrait) {
+      body.mobile-touch #portrait-rotate-overlay {
+        display: flex;
+      }
+    }
+    @media (pointer: coarse) and (orientation: portrait) {
+      #portrait-rotate-overlay {
+        display: flex;
+      }
+    }
+
+    /* 行動版戰鬥畫面 HUD 精簡適配：隱藏底部鍵盤技能列，改由右側扇形觸控鍵接管 */
+    body.mobile-touch #skill-bar {
+      display: none !important;
+    }
+    body.mobile-touch #desktop-cam-row {
+      display: none !important;
+    }
+    body.mobile-touch #player-hud {
+      top: max(8px, env(safe-area-inset-top));
+      left: max(10px, env(safe-area-inset-left));
+      width: 288px;
+      padding: 7px 9px;
+      transform-origin: top left;
+    }
+    body.mobile-touch #minimap-container {
+      top: max(8px, env(safe-area-inset-top));
+      right: max(10px, env(safe-area-inset-right));
+      transform-origin: top right;
+      transform: scale(0.76);
+    }
+    body.mobile-touch #q-counter-bar-wrap {
+      bottom: max(188px, calc(182px + env(safe-area-inset-bottom)));
+    }
+    @media (max-height: 460px) {
+      body.mobile-touch #player-hud {
+        transform: scale(0.80);
+      }
+      body.mobile-touch #minimap-container {
+        transform: scale(0.64);
+      }
+      body.mobile-touch #boss-hud {
+        top: 6px;
+        transform: translateX(-50%) scale(0.84);
+        transform-origin: top center;
+      }
+    }
+
+    /* 行動版 DEV MODE 縮小開關（避免遮擋右側虛擬按鍵） */
+    #mobile-dev-toggle {
+      display: none;
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 260;
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid #fde047;
+      background: rgba(12, 24, 58, 0.90);
+      color: #fde68a;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      cursor: pointer;
+    }
+    body.mobile-touch #dev-floor-panel {
+      max-width: min(360px, 86vw);
+      max-height: 62vh;
+      overflow-y: auto;
+      right: auto !important;
+      left: 50% !important;
+      bottom: auto !important;
+      top: 44px !important;
+      transform: translateX(-50%);
+    }
+
+    /* ================= 虛擬搖桿 ＋ 右側扇形技能按鍵群（多點觸控） ================= */
+    #mobile-touch-controls {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: none;
+      pointer-events: none;
+      touch-action: none;
+    }
+    body.mobile-touch.in-battle #mobile-touch-controls {
+      display: block;
+    }
+
+    /* 左側：半透明 360° 虛擬搖桿 */
+    #touch-joystick-zone {
+      position: fixed;
+      left: max(20px, env(safe-area-inset-left));
+      bottom: max(18px, env(safe-area-inset-bottom));
+      width: 152px;
+      height: 152px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+    }
+    #touch-joystick-base {
+      position: relative;
+      width: 126px;
+      height: 126px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(16, 46, 98, 0.34) 0%, rgba(8, 24, 60, 0.56) 72%, rgba(56, 189, 248, 0.25) 100%);
+      border: 2px solid rgba(125, 249, 255, 0.52);
+      box-shadow: 0 0 22px rgba(56, 189, 248, 0.26), inset 0 0 18px rgba(56, 189, 248, 0.16);
+      backdrop-filter: blur(4px);
+    }
+    #touch-joystick-base::before,
+    #touch-joystick-base::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(125, 249, 255, 0.22);
+      pointer-events: none;
+    }
+    #touch-joystick-base::before { width: 70%; height: 1px; }
+    #touch-joystick-base::after { width: 1px; height: 70%; }
+    #touch-joystick-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 54px;
+      height: 54px;
+      margin-left: -27px;
+      margin-top: -27px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 32%, rgba(224, 247, 255, 0.95), rgba(56, 189, 248, 0.78) 62%, rgba(29, 78, 216, 0.85) 100%);
+      border: 2px solid rgba(255, 255, 255, 0.82);
+      box-shadow: 0 0 16px rgba(56, 189, 248, 0.75);
+      transform: translate3d(0, 0, 0);
+      will-change: transform;
+      pointer-events: none;
+    }
+
+    /* 右側：主攻鍵 ATK ＋ 扇形技能按鍵群 */
+    #touch-action-cluster {
+      position: fixed;
+      right: max(18px, env(safe-area-inset-right));
+      bottom: max(14px, env(safe-area-inset-bottom));
+      width: 264px;
+      height: 236px;
+      pointer-events: none;
+      touch-action: none;
+    }
+    .touch-btn {
+      position: absolute;
+      border-radius: 50%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+      user-select: none;
+      border: 2px solid rgba(125, 249, 255, 0.65);
+      background: radial-gradient(circle at 35% 30%, rgba(26, 56, 118, 0.82), rgba(10, 22, 54, 0.88));
+      color: #f0f9ff;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.52), inset 0 0 12px rgba(56, 189, 248, 0.22);
+      backdrop-filter: blur(6px);
+      transition: transform 0.08s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    .touch-btn.pressed {
+      transform: scale(0.91);
+      border-color: #fde047;
+      box-shadow: 0 0 22px rgba(253, 224, 71, 0.75);
+    }
+    .touch-btn .t-key {
+      font-size: 16px;
+      font-weight: 900;
+      line-height: 1.05;
+      letter-spacing: 0.5px;
+      pointer-events: none;
+    }
+    .touch-btn .t-sub {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #bae6fd;
+      line-height: 1.05;
+      margin-top: 2px;
+      pointer-events: none;
+    }
+    .touch-btn .t-cd {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: rgba(3, 8, 22, 0.78);
+      color: #fde047;
+      font-size: 15px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .touch-btn .t-lock {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: rgba(4, 10, 24, 0.76);
+      color: #94a3b8;
+      font-size: 16px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .touch-btn.locked {
+      opacity: 0.52;
+      filter: grayscale(0.55);
+      border-color: rgba(148, 163, 184, 0.35);
+    }
+    .touch-btn.locked .t-lock {
+      display: flex;
+    }
+    .touch-btn .t-badge {
+      position: absolute;
+      top: -9px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      font-weight: 900;
+      white-space: nowrap;
+      display: none;
+      pointer-events: none;
+      background: linear-gradient(90deg, #f59e0b, #fbbf24);
+      color: #1e1508;
+      box-shadow: 0 0 10px rgba(251, 191, 36, 0.85);
+    }
+    .touch-btn.combo-gold {
+      border-color: #fde047;
+      box-shadow: 0 0 20px rgba(253, 224, 71, 0.85);
+    }
+    .touch-btn.combo-gold .t-badge { display: block; }
+    .touch-btn.combo-cyan {
+      border-color: #38bdf8;
+      box-shadow: 0 0 20px rgba(56, 189, 248, 0.90);
+    }
+    .touch-btn.combo-cyan .t-badge {
+      display: block;
+      background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+      color: #031526;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+    }
+
+    /* 主攻大鍵 ATK（右下角錨點） */
+    #touch-btn-atk {
+      right: 6px;
+      bottom: 8px;
+      width: 84px;
+      height: 84px;
+      border: 2.5px solid #f472b6;
+      background: radial-gradient(circle at 35% 30%, rgba(157, 23, 77, 0.86), rgba(30, 27, 75, 0.90));
+      box-shadow: 0 0 22px rgba(244, 114, 182, 0.55), inset 0 0 16px rgba(125, 249, 255, 0.25);
+    }
+    #touch-btn-atk .t-key { font-size: 20px; color: #fff1f2; }
+    #touch-btn-atk .t-sub { font-size: 10px; color: #fbcfe8; }
+
+    /* 扇形排列技能鍵（圍繞 ATK 呈自然大拇指弧線） */
+    #touch-btn-q { right: 104px; bottom: 8px; width: 56px; height: 56px; }
+    #touch-btn-e { right: 106px; bottom: 74px; width: 56px; height: 56px; }
+    #touch-btn-r { right: 64px; bottom: 122px; width: 56px; height: 56px; }
+    #touch-btn-f { right: 6px; bottom: 104px; width: 54px; height: 54px; }
+
+    /* Shift 閃避／長按滑行鍵（扇形最外側左下）＋ 飛燕蹴 CD 徽章（緊鄰 Shift） */
+    #touch-btn-shift {
+      right: 174px;
+      bottom: 12px;
+      width: 62px;
+      height: 62px;
+      border-color: #38bdf8;
+      background: radial-gradient(circle at 35% 30%, rgba(14, 116, 144, 0.86), rgba(12, 26, 62, 0.90));
+    }
+    #touch-btn-shift .t-key { font-size: 13.5px; color: #e0f2fe; }
+    #touch-swallow-pill {
+      position: absolute;
+      right: 174px;
+      bottom: 82px;
+      width: 62px;
+      height: 44px;
+      border-radius: 12px;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border: 1.5px solid rgba(56, 189, 248, 0.72);
+      background: rgba(8, 26, 62, 0.86);
+      color: #bae6fd;
+      font-size: 10px;
+      font-weight: 800;
+      pointer-events: none;
+      backdrop-filter: blur(6px);
+      overflow: hidden;
+    }
+    #touch-swallow-pill.unlocked { display: flex; }
+    #touch-swallow-pill.sw-ready {
+      border-color: #7df9ff;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+    }
+    #touch-swallow-pill.sw-window {
+      border-color: #fde047;
+      background: rgba(14, 92, 138, 0.92);
+      color: #fef08a;
+      box-shadow: 0 0 16px rgba(253, 224, 71, 0.85);
+    }
+    #touch-swallow-cd {
+      position: absolute;
+      inset: 0;
+      background: rgba(3, 8, 22, 0.78);
+      color: #fde047;
+      font-size: 13px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+    }
+
+    /* 寶具 NP 鍵（右上方獨立光球，NP 滿 100% 時發光呼吸） */
+    #touch-btn-np {
+      right: 8px;
+      bottom: 168px;
+      width: 62px;
+      height: 62px;
+      border: 2px solid rgba(148, 163, 184, 0.55);
+      background: radial-gradient(circle at 35% 30%, rgba(30, 41, 82, 0.82), rgba(10, 16, 42, 0.88));
+      opacity: 0.72;
+    }
+    #touch-btn-np.np-ready {
+      opacity: 1;
+      border-color: #fde047;
+      background: radial-gradient(circle at 35% 30%, rgba(219, 39, 119, 0.92), rgba(14, 165, 233, 0.90));
+      box-shadow: 0 0 24px rgba(253, 224, 71, 0.9), 0 0 38px rgba(56, 189, 248, 0.75);
+      animation: touchNpPulse 1.3s ease-in-out infinite;
+    }
+    @keyframes touchNpPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.08); }
+    }
+    #touch-btn-np.pressed { animation: none; transform: scale(0.91); }
+
+    @media (max-height: 410px) {
+      #touch-joystick-zone { transform: scale(0.84); transform-origin: bottom left; }
+      #touch-action-cluster { transform: scale(0.84); transform-origin: bottom right; }
+    }
+
   </style>
   <script type="importmap">
     {
@@ -3453,6 +3905,16 @@
   </script>
 </head>
 <body>
+  <!-- 行動版直向旋轉提示遮罩（僅手機直拿時顯示） -->
+  <div id="portrait-rotate-overlay" aria-hidden="true">
+    <div class="portrait-phone-icon"></div>
+    <div class="portrait-title">請將手機橫放以獲得最佳戰鬥體驗</div>
+    <div class="portrait-sub">PLEASE ROTATE TO LANDSCAPE // SE.RA.PH ARPG</div>
+  </div>
+
+  <!-- 行動版首頁全螢幕按鈕（桌面版自動隱藏） -->
+  <button id="btn-title-fullscreen" class="mobile-only-btn" type="button">⛶ 全螢幕</button>
+
   <!-- 一次性啟動標題畫面（同分頁 sessionStorage 僅首次播放，點擊任意處可提前淡出） -->
   <div id="startup-splash" aria-hidden="true">
     <img id="startup-splash-img" src="./assets/cg/title_splash_seraph.jpg" alt="SE.RA.PH Startup Splash" />
@@ -3642,7 +4104,7 @@
       <button id="btn-asc1" class="hud-btn active">[1] 一破：黑藍刃裝</button>
       <button id="btn-asc3" class="hud-btn">[3] 三破：白紗晶刃</button>
     </div>
-    <div class="ctrl-row" style="margin-top:5px;">
+    <div class="ctrl-row" id="desktop-cam-row" style="margin-top:5px;">
       <button id="btn-cam-inspect" class="hud-btn">[C] 角色特寫</button>
       <button id="btn-free-look" class="hud-btn">[V] 滑鼠自由視角</button>
     </div>
@@ -3657,6 +4119,7 @@
           <div id="talent-list-body"><div class="tl-empty">尚未獲得強化（擊敗中級 BOSS 或魔神柱觸發 3 選 1）</div></div>
         </div>
       </div>
+      <button id="btn-hud-fullscreen" class="hud-btn mobile-only-btn" style="flex:0 0 auto; padding:3px 7px; font-size:11px;">⛶ 全螢幕</button>
       <button id="btn-open-audio" class="hud-btn" style="flex:0 0 auto; padding:3px 8px; font-size:11px;">⚙ 音訊</button>
       <button id="btn-open-pause" class="hud-btn" style="flex:0 0 auto; padding:3px 8px; font-size:11px;">⏸ 選單</button>
       <button id="btn-reset-save" class="hud-btn danger" style="padding:3px 8px; font-size:11px;">重置存檔</button>
@@ -4242,6 +4705,66 @@
       </div>
     </div>
   </div>
+
+  <!-- 行動裝置多點觸控層（左側 360° 虛擬搖桿 ＋ 右側扇形技能與主攻鍵；桌面版自動隱藏） -->
+  <div id="mobile-touch-controls" aria-hidden="true">
+    <div id="touch-joystick-zone">
+      <div id="touch-joystick-base">
+        <div id="touch-joystick-knob"></div>
+      </div>
+    </div>
+
+    <div id="touch-action-cluster">
+      <div id="touch-swallow-pill">
+        <span id="touch-swallow-label">飛燕蹴</span>
+        <span style="font-size:8.5px; opacity:0.85;">派生</span>
+        <div id="touch-swallow-cd"></div>
+      </div>
+      <div class="touch-btn" id="touch-btn-shift">
+        <span class="t-key">閃避</span>
+        <span class="t-sub">Shift</span>
+        <div class="t-cd" id="touch-cd-shift"></div>
+      </div>
+      <div class="touch-btn" id="touch-btn-q">
+        <span class="t-badge" id="touch-badge-q">追擊!</span>
+        <span class="t-key">Q</span>
+        <span class="t-sub" id="touch-sub-q">蓄力</span>
+        <div class="t-lock">🔒</div>
+        <div class="t-cd" id="touch-cd-q"></div>
+      </div>
+      <div class="touch-btn locked" id="touch-btn-e">
+        <span class="t-badge" id="touch-badge-e">2段!</span>
+        <span class="t-key">E</span>
+        <span class="t-sub">膝刺</span>
+        <div class="t-lock">🔒</div>
+        <div class="t-cd" id="touch-cd-e"></div>
+      </div>
+      <div class="touch-btn locked" id="touch-btn-r">
+        <span class="t-badge" id="touch-badge-r">4連!</span>
+        <span class="t-key">R</span>
+        <span class="t-sub">旋轉</span>
+        <div class="t-lock">🔒</div>
+        <div class="t-cd" id="touch-cd-r"></div>
+      </div>
+      <div class="touch-btn locked" id="touch-btn-f">
+        <span class="t-key">F</span>
+        <span class="t-sub" id="touch-sub-f">強化</span>
+        <div class="t-lock">🔒</div>
+        <div class="t-cd" id="touch-cd-f"></div>
+      </div>
+      <div class="touch-btn" id="touch-btn-np">
+        <span class="t-key" style="font-size:15px;">NP</span>
+        <span class="t-sub" id="touch-sub-np">0%</span>
+      </div>
+      <div class="touch-btn" id="touch-btn-atk">
+        <span class="t-key">ATK</span>
+        <span class="t-sub">長按連擊</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 行動版 DEV MODE 縮小開關（開啟 DEV 面板時於手機頂部提供收合切換） -->
+  <button id="mobile-dev-toggle" type="button">⚙ DEV</button>
 
   <script type="module" src="./main.js"></script>
 </body>

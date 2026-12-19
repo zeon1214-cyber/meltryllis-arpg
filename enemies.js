@@ -18,7 +18,8 @@ import {
   spawnKiaraPalmWave, spawnKiaraPillarLightning,
   spawnKiaraHexSigil, spawnKiaraHiganBeam, spawnKiaraBreathWave,
   spawnKiaraGoteishinkanVFX, spawnKiaraNpWhiteArms, stopKiaraNpWhiteArms,
-  spawnKiaraGroundRift, stopKiaraGroundRift, getKiaraGroundRiftState, spawnDamageNumber
+  spawnKiaraGroundRift, stopKiaraGroundRift, getKiaraGroundRiftState, spawnDamageNumber,
+  spawnPoisonPoolZone, spawnPillarShockRing, spawnPillarSweepLaser, clearPillarSpecialVFX
 } from './world_vfx.js';
 
 export const floorState = {
@@ -1371,50 +1372,110 @@ function createSakuraWormModel(isMidBoss = false) {
 }
 
 // =========================================================================
-// 3. 多樓層魔神柱原型（Naberius / Flauros / Forneus / Barbatos / Amon）
+// 3. Floor 1~6 專屬魔神柱變體（赤炎 / 雷鳴 / 毒瘴 / 喚影 / 重壓 / 強化型・終焉前哨）
 // =========================================================================
 const PILLAR_ARCHETYPES = [
   {
-    id: 'naberius', title: '燒卻式 NABERIUS', traitTag: '追蹤光球＆三連光束',
-    baseHex: '#191424', noiseA: 'rgba(62, 46, 78, 0.36)', noiseB: 'rgba(10, 7, 15, 0.58)',
-    crackMain: '#FF1E56', crackCore: '#FF9EBB',
-    spikeColor: 0xc026d3, eyeFrame: 0xfbbf24, eyeHorn: 0xe11d48,
-    irisInner: '#FF9E00', irisMid: '#FF5400', irisOuter: '#C77DFF',
-    outlineHex: 0x1a0510, ornament: 'spikes', slamColor: 0xff1e56
+    // Floor 1（赤炎）：暗紅柱體 ＋ 亮紅／橘紅發光紋路與眼睛
+    id: 'crimson', floorNum: 1, title: '魔神柱・赤炎', traitTag: '赤炎衝擊環（慢速紅環練習閃避）',
+    baseHex: '#330B0F', noiseA: 'rgba(138, 28, 36, 0.42)', noiseB: 'rgba(26, 4, 8, 0.62)',
+    crackMain: '#FF3B30', crackCore: '#FFA94D',
+    emissiveHex: 0x6b1218, emissiveIntensity: 0.44,
+    spikeColor: 0xe11d48, eyeFrame: 0xf97316, eyeHorn: 0xff3b30,
+    irisInner: '#FFF3B0', irisMid: '#FF5722', irisOuter: '#B91C1C',
+    smokeRgb: '255, 78, 48', ringColor: 0xff4500,
+    outlineHex: 0x240408, ornament: 'spikes', slamColor: 0xff3b30, scale: 1.0
   },
   {
-    id: 'flauros', title: '情報室 FLAUROS', traitTag: '分裂散彈＆血裂震波',
-    baseHex: '#2E0914', noiseA: 'rgba(110, 22, 44, 0.42)', noiseB: 'rgba(24, 4, 10, 0.62)',
-    crackMain: '#FF4D6D', crackCore: '#FFD166',
-    spikeColor: 0xf43f5e, eyeFrame: 0xfde047, eyeHorn: 0xff758f,
-    irisInner: '#FFF3B0', irisMid: '#FF2A6D', irisOuter: '#9D4EDD',
-    outlineHex: 0x24040c, ornament: 'ribs', slamColor: 0xff4d6d
+    // Floor 2（雷鳴）：深紫藍柱體 ＋ 青藍色（#4FD6FF）發光電弧紋路
+    id: 'thunder', floorNum: 2, title: '魔神柱・雷鳴', traitTag: '雷霆掃射（180°青藍電弧光束）',
+    baseHex: '#15103B', noiseA: 'rgba(72, 58, 168, 0.42)', noiseB: 'rgba(12, 10, 42, 0.62)',
+    crackMain: '#4FD6FF', crackCore: '#E0F7FF',
+    emissiveHex: 0x0c4270, emissiveIntensity: 0.48,
+    spikeColor: 0x38bdf8, eyeFrame: 0x4fd6ff, eyeHorn: 0x6366f1,
+    irisInner: '#FFFFFF', irisMid: '#4FD6FF', irisOuter: '#312E81',
+    smokeRgb: '79, 214, 255', ringColor: 0x4fd6ff,
+    outlineHex: 0x090624, ornament: 'astrolabe', slamColor: 0x4fd6ff, scale: 1.0
   },
   {
-    id: 'forneus', title: '觀測所 FORNEUS', traitTag: '黑洞引力＆X交叉雷射',
-    baseHex: '#120B2E', noiseA: 'rgba(88, 60, 175, 0.42)', noiseB: 'rgba(14, 18, 52, 0.62)',
-    crackMain: '#38BDF8', crackCore: '#E0F2FE',
-    spikeColor: 0x06b6d4, eyeFrame: 0xc084fc, eyeHorn: 0x38bdf8,
-    irisInner: '#E0F2FE', irisMid: '#0284C7', irisOuter: '#A855F7',
-    outlineHex: 0x09051f, ornament: 'astrolabe', slamColor: 0x38bdf8
+    // Floor 3（毒瘴）：墨綠／深青柱體 ＋ 螢光青綠（#5EFFB0）發光紋路
+    id: 'miasma', floorNum: 3, title: '魔神柱・毒瘴', traitTag: '蝕毒領域（毒沼緩速與持續扣血）',
+    baseHex: '#0A2622', noiseA: 'rgba(16, 122, 92, 0.42)', noiseB: 'rgba(4, 22, 20, 0.62)',
+    crackMain: '#5EFFB0', crackCore: '#D1FAE5',
+    emissiveHex: 0x08523d, emissiveIntensity: 0.48,
+    spikeColor: 0x10b981, eyeFrame: 0x5effb0, eyeHorn: 0x059669,
+    irisInner: '#ECFDF5', irisMid: '#5EFFB0', irisOuter: '#065F46',
+    smokeRgb: '94, 255, 176', ringColor: 0x5effb0,
+    outlineHex: 0x031814, ornament: 'ribs', slamColor: 0x5effb0, scale: 1.0
   },
   {
-    id: 'barbatos', title: '管制塔 BARBATOS', traitTag: '高頻超重壓粉碎震波',
-    baseHex: '#D8D4E0', noiseA: 'rgba(175, 168, 190, 0.42)', noiseB: 'rgba(120, 112, 138, 0.35)',
-    crackMain: '#BE123C', crackCore: '#FDA4AF',
-    spikeColor: 0x4c0519, eyeFrame: 0x9f1239, eyeHorn: 0x1e1b2e,
-    irisInner: '#FDA4AF', irisMid: '#E11D48', irisOuter: '#4C0519',
-    outlineHex: 0x1e1629, ornament: 'bonePlates', slamColor: 0xe11d48
+    // Floor 4（喚影）：漆黑紫柱體 ＋ 紫紅色（#D94DFF）發光紋路
+    id: 'shadow', floorNum: 4, title: '魔神柱・喚影', traitTag: '眷屬召喚（60%血量召喚援軍）',
+    baseHex: '#14081F', noiseA: 'rgba(116, 36, 152, 0.44)', noiseB: 'rgba(10, 3, 18, 0.65)',
+    crackMain: '#D94DFF', crackCore: '#F5D0FE',
+    emissiveHex: 0x4b1268, emissiveIntensity: 0.50,
+    spikeColor: 0xa855f7, eyeFrame: 0xd94dff, eyeHorn: 0x7e22ce,
+    irisInner: '#FAE8FF', irisMid: '#D94DFF', irisOuter: '#581C87',
+    smokeRgb: '217, 77, 255', ringColor: 0xd94dff,
+    outlineHex: 0x0d0318, ornament: 'bonePlates', slamColor: 0xd94dff, scale: 1.0
   },
   {
-    id: 'amon', title: '覺醒星 AMON', traitTag: '全技能覺醒（散彈/黑洞/重壓）',
-    baseHex: '#241D36', noiseA: 'rgba(218, 185, 105, 0.32)', noiseB: 'rgba(16, 12, 28, 0.58)',
-    crackMain: '#FBBF24', crackCore: '#FEF9C3',
-    spikeColor: 0xf59e0b, eyeFrame: 0xfef08a, eyeHorn: 0xd97706,
-    irisInner: '#FFFFFF', irisMid: '#F59E0B', irisOuter: '#DC2626',
-    outlineHex: 0x1c1405, ornament: 'crownHalo', slamColor: 0xfbbf24
+    // Floor 5（重壓）：古銅暗金柱體 ＋ 耀眼金黃（#FFD15C）發光紋路
+    id: 'gravity', floorNum: 5, title: '魔神柱・重壓', traitTag: '重力震盪波（引力牽引＋雙連金波）',
+    baseHex: '#2B1F0F', noiseA: 'rgba(168, 122, 46, 0.40)', noiseB: 'rgba(24, 16, 6, 0.60)',
+    crackMain: '#FFD15C', crackCore: '#FFFBEB',
+    emissiveHex: 0x6b470c, emissiveIntensity: 0.48,
+    spikeColor: 0xf59e0b, eyeFrame: 0xffd15c, eyeHorn: 0xb45309,
+    irisInner: '#FFFBEB', irisMid: '#FFD15C', irisOuter: '#92400E',
+    smokeRgb: '255, 209, 92', ringColor: 0xffd15c,
+    outlineHex: 0x1a1104, ornament: 'crownHalo', slamColor: 0xffd15c, scale: 1.0
+  },
+  {
+    // Floor 6（強化型・終焉前哨）：黑金交錯柱體 ＋ 極亮白金／青白光暈，體型放大 1.15x
+    id: 'vanguard', floorNum: 6, title: '魔神柱・強化型', traitTag: '終焉前哨 BREAK（雙血條・雙向雷射＆赤炎環）',
+    baseHex: '#121018', noiseA: 'rgba(255, 209, 92, 0.44)', noiseB: 'rgba(8, 8, 14, 0.68)',
+    crackMain: '#E0F7FF', crackCore: '#FFD15C',
+    emissiveHex: 0x3f546b, emissiveIntensity: 0.58,
+    spikeColor: 0xfde047, eyeFrame: 0xe0f7ff, eyeHorn: 0xf59e0b,
+    irisInner: '#FFFFFF', irisMid: '#BAE6FD', irisOuter: '#F59E0B',
+    smokeRgb: '224, 247, 255', ringColor: 0xe0f7ff,
+    outlineHex: 0x181206, ornament: 'vanguardHalo', slamColor: 0xfde047, scale: 1.15
   }
 ];
+
+// 全域共用魔神柱基礎幾何體快取（零重複配置、穩定 60 FPS）
+const PILLAR_SHARED_GEOS = (() => {
+  const pillarH = 8.6;
+  const baseRadius = 1.65;
+  const topRadius = 0.03;
+  const cylGeo = new THREE.CylinderGeometry(topRadius, baseRadius, pillarH, 32, 36, false);
+  const pos = cylGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const normY = (y + pillarH / 2) / pillarH;
+    const angle = Math.atan2(z, x);
+    const twist = normY * Math.PI * 2.4;
+    const ridge = 1 + 0.14 * Math.sin((angle + twist) * 4) + 0.04 * Math.sin(normY * 24);
+    const r = Math.hypot(x, z) * ridge;
+    const newAngle = angle + twist * 0.45;
+    pos.setXYZ(i, Math.cos(newAngle) * r, y + pillarH / 2, Math.sin(newAngle) * r);
+  }
+  cylGeo.computeVertexNormals();
+  return {
+    pillarH,
+    baseRadius,
+    topRadius,
+    cylGeo,
+    ridgeSpikeGeo: new THREE.ConeGeometry(0.22, 0.82, 4),
+    ornamentTorusGeo: new THREE.TorusGeometry(1.42, 0.065, 8, 32),
+    ornamentInnerTorusGeo: new THREE.TorusGeometry(1.78, 0.055, 8, 32),
+    ribTorusGeos: [0, 1, 2].map(rIdx => new THREE.TorusGeometry(1.35 - rIdx * 0.28, 0.09, 6, 16)),
+    diamondFrameGeo: new THREE.RingGeometry(0.32, 0.43, 4),
+    hornGeo: new THREE.ConeGeometry(0.14, 0.56, 4),
+    eyeBallGeo: new THREE.SphereGeometry(0.33, 14, 14),
+    chargeFlashGeo: new THREE.SphereGeometry(0.24, 10, 10)
+  };
+})();
 
 function createDemonPillarTexture(arch) {
   const canvas = document.createElement('canvas');
@@ -1513,40 +1574,29 @@ function createDemonEyeTexture(arch) {
 }
 
 function createDemonGodPillarModel(floorNum = 1) {
-  const arch = PILLAR_ARCHETYPES[(floorNum - 1) % PILLAR_ARCHETYPES.length];
+  const safeIdx = Math.min(PILLAR_ARCHETYPES.length - 1, Math.max(0, floorNum - 1));
+  const arch = PILLAR_ARCHETYPES[safeIdx];
   const group = new THREE.Group();
-  const pillarH = 8.6;
-  const baseRadius = 1.65;
-  const topRadius = 0.03;
+  const pillarH = PILLAR_SHARED_GEOS.pillarH;
+  const baseRadius = PILLAR_SHARED_GEOS.baseRadius;
+  const topRadius = PILLAR_SHARED_GEOS.topRadius;
 
   const tiltPivot = new THREE.Group();
   group.add(tiltPivot);
 
-  const cylGeo = new THREE.CylinderGeometry(topRadius, baseRadius, pillarH, 32, 36, false);
-  const pos = cylGeo.attributes.position;
-
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const normY = (y + pillarH / 2) / pillarH;
-    const angle = Math.atan2(z, x);
-    const twist = normY * Math.PI * 2.4;
-    const ridge = 1 + 0.14 * Math.sin((angle + twist) * 4) + 0.04 * Math.sin(normY * 24);
-    const r = Math.hypot(x, z) * ridge;
-    const newAngle = angle + twist * 0.45;
-    pos.setXYZ(i, Math.cos(newAngle) * r, y + pillarH / 2, Math.sin(newAngle) * r);
-  }
-  cylGeo.computeVertexNormals();
-
+  const pillarTex = createDemonPillarTexture(arch);
   const pillarMat = new THREE.MeshToonMaterial({
-    map: createDemonPillarTexture(arch),
+    map: pillarTex,
+    emissive: new THREE.Color(arch.emissiveHex || 0x220812),
+    emissiveIntensity: arch.emissiveIntensity || 0.42,
     gradientMap: sharedToonGradient
   });
-  const pillarMesh = new THREE.Mesh(cylGeo, pillarMat);
+  const pillarMesh = new THREE.Mesh(PILLAR_SHARED_GEOS.cylGeo, pillarMat);
   pillarMesh.castShadow = true;
   attachEnemyOutline(pillarMesh, 0.025, arch.outlineHex);
   tiltPivot.add(pillarMesh);
 
-  const smokeCount = 65;
+  const smokeCount = 56;
   const smokeGeo = new THREE.BufferGeometry();
   const smokePositions = new Float32Array(smokeCount * 3);
   const smokeMeta = [];
@@ -1563,10 +1613,10 @@ function createDemonGodPillarModel(floorNum = 1) {
   const smokePoints = new THREE.Points(
     smokeGeo,
     new THREE.PointsMaterial({
-      map: createSmokeTexture(arch.id === 'forneus' ? '56, 189, 248' : '190, 35, 78'),
-      size: 2.3,
+      map: createSmokeTexture(arch.smokeRgb || '255, 78, 48'),
+      size: arch.id === 'vanguard' ? 2.65 : 2.3,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.74,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     })
@@ -1575,9 +1625,11 @@ function createDemonGodPillarModel(floorNum = 1) {
 
   const crystalSpikeMat = new THREE.MeshToonMaterial({
     color: arch.spikeColor,
+    emissive: new THREE.Color(arch.emissiveHex || 0x220812),
+    emissiveIntensity: 0.35,
     gradientMap: sharedToonGradient
   });
-  const ridgeSpikeGeo = new THREE.ConeGeometry(0.22, 0.82, 4);
+  const ridgeSpikeGeo = PILLAR_SHARED_GEOS.ridgeSpikeGeo;
 
   for (let row = 0; row < 8; row++) {
     const normY = 0.08 + (row / 7) * 0.84;
@@ -1598,20 +1650,31 @@ function createDemonGodPillarModel(floorNum = 1) {
   }
 
   let ornamentRing = null;
-  if (arch.ornament === 'astrolabe' || arch.ornament === 'crownHalo') {
+  let ornamentRing2 = null;
+  if (arch.ornament === 'astrolabe' || arch.ornament === 'crownHalo' || arch.ornament === 'vanguardHalo') {
     ornamentRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.35, 0.06, 8, 32),
-      new THREE.MeshBasicMaterial({ color: arch.ornament === 'astrolabe' ? 0x38bdf8 : 0xfbbf24 })
+      PILLAR_SHARED_GEOS.ornamentTorusGeo,
+      new THREE.MeshBasicMaterial({ color: arch.ringColor || 0x4fd6ff })
     );
     ornamentRing.position.y = 5.4;
     ornamentRing.rotation.x = Math.PI * 0.35;
     tiltPivot.add(ornamentRing);
+
+    if (arch.ornament === 'vanguardHalo') {
+      // Floor 6 強化型・終焉前哨專屬：第二道交錯白金／黃金雙光輪
+      ornamentRing2 = new THREE.Mesh(
+        PILLAR_SHARED_GEOS.ornamentInnerTorusGeo,
+        new THREE.MeshBasicMaterial({ color: 0xffd15c, transparent: true, opacity: 0.90, blending: THREE.AdditiveBlending, depthWrite: false })
+      );
+      ornamentRing2.position.y = 4.5;
+      ornamentRing2.rotation.x = -Math.PI * 0.28;
+      tiltPivot.add(ornamentRing2);
+    }
   } else if (arch.ornament === 'bonePlates' || arch.ornament === 'ribs') {
     for (let rIdx = 0; rIdx < 3; rIdx++) {
       const ry = 2.0 + rIdx * 1.8;
-      const rad = 1.35 - rIdx * 0.28;
       const rib = new THREE.Mesh(
-        new THREE.TorusGeometry(rad, 0.09, 6, 16),
+        PILLAR_SHARED_GEOS.ribTorusGeos[rIdx],
         crystalSpikeMat
       );
       rib.position.y = ry;
@@ -1621,9 +1684,24 @@ function createDemonGodPillarModel(floorNum = 1) {
   }
 
   const eyeTex = createDemonEyeTexture(arch);
-  const eyeMat = new THREE.MeshToonMaterial({ map: eyeTex, gradientMap: sharedToonGradient });
-  const goldDiamondMat = new THREE.MeshToonMaterial({ color: arch.eyeFrame, gradientMap: sharedToonGradient });
-  const eyeCrystalMat = new THREE.MeshToonMaterial({ color: arch.eyeHorn, gradientMap: sharedToonGradient });
+  const eyeMat = new THREE.MeshToonMaterial({
+    map: eyeTex,
+    emissive: new THREE.Color(arch.ringColor || 0xff4500),
+    emissiveIntensity: 0.28,
+    gradientMap: sharedToonGradient
+  });
+  const goldDiamondMat = new THREE.MeshToonMaterial({
+    color: arch.eyeFrame,
+    emissive: new THREE.Color(arch.eyeFrame),
+    emissiveIntensity: 0.32,
+    gradientMap: sharedToonGradient
+  });
+  const eyeCrystalMat = new THREE.MeshToonMaterial({
+    color: arch.eyeHorn,
+    emissive: new THREE.Color(arch.emissiveHex || 0x220812),
+    emissiveIntensity: 0.30,
+    gradientMap: sharedToonGradient
+  });
 
   const eyes = [];
   const eyeCount = 10;
@@ -1639,12 +1717,12 @@ function createDemonGodPillarModel(floorNum = 1) {
     eyeSocket.scale.setScalar(eyeScale);
     eyeSocket.lookAt(Math.cos(spiralAngle) * (baseR + 5), y, Math.sin(spiralAngle) * (baseR + 5));
 
-    const diamondFrame = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.43, 4), goldDiamondMat);
+    const diamondFrame = new THREE.Mesh(PILLAR_SHARED_GEOS.diamondFrameGeo, goldDiamondMat);
     diamondFrame.position.z = 0.08;
     eyeSocket.add(diamondFrame);
 
     [-1, 1].forEach(side => {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.56, 4), eyeCrystalMat);
+      const horn = new THREE.Mesh(PILLAR_SHARED_GEOS.hornGeo, eyeCrystalMat);
       horn.position.set(side * 0.44, 0.04, 0.02);
       horn.rotation.z = -side * (Math.PI * 0.42);
       horn.rotation.y = side * 0.25;
@@ -1652,12 +1730,12 @@ function createDemonGodPillarModel(floorNum = 1) {
       eyeSocket.add(horn);
     });
 
-    const eyeBall = new THREE.Mesh(new THREE.SphereGeometry(0.33, 18, 18), eyeMat);
+    const eyeBall = new THREE.Mesh(PILLAR_SHARED_GEOS.eyeBallGeo, eyeMat);
     eyeBall.rotation.y = -Math.PI / 2;
 
     const chargeFlash = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending })
+      PILLAR_SHARED_GEOS.chargeFlashGeo,
+      new THREE.MeshBasicMaterial({ color: arch.ringColor || 0xffeb3b, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending })
     );
     chargeFlash.position.z = 0.36;
     chargeFlash.visible = false;
@@ -1679,7 +1757,12 @@ function createDemonGodPillarModel(floorNum = 1) {
     eyes.push(eyePivot);
   }
 
-  return { group, tiltPivot, pillarMesh, pillarMat, smokePoints, smokeMeta, eyes, ornamentRing, arch };
+  // Floor 6 強化型體型放大 1.15x，展現終焉前哨 BOSS 壓迫感
+  if (arch.scale && arch.scale !== 1.0) {
+    group.scale.setScalar(arch.scale);
+  }
+
+  return { group, tiltPivot, pillarMesh, pillarMat, smokePoints, smokeMeta, eyes, ornamentRing, ornamentRing2, arch };
 }
 
 // =========================================================================
@@ -2762,6 +2845,26 @@ export function updateBossHUD(boss) {
     `FLOOR ${String(floorState.floor).padStart(2, '0')} // ${boss.pillarModel.arch.title} ${statusTag}`;
   barFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
   document.getElementById('boss-hp-text').textContent = `${Math.max(0, Math.round(boss.hp))} / ${boss.maxHp}`;
+
+  // Floor 6 強化型・終焉前哨專屬：FGO BREAK 雙血條指示器
+  if (boss.useBreakGauge) {
+    if (boss.barStage >= 1) barFill.classList.add('bar-gold');
+    if (breakRow && breakPips) {
+      breakRow.classList.add('visible');
+      const pipsLeft = boss.barStage === 0 ? 2 : 1;
+      const pipsHtml = [];
+      for (let i = 0; i < 2; i++) {
+        const broken = i >= pipsLeft;
+        pipsHtml.push(`<span class="break-pip gold${broken ? ' broken' : ''}"></span>`);
+      }
+      breakPips.innerHTML = pipsHtml.join('');
+      if (breakLabel) {
+        breakLabel.textContent = boss.barStage === 0
+          ? 'VANGUARD BREAK GAUGE // BAR 1/2 (破血後解放強化階段)'
+          : 'BREAK! 終焉前哨解放 // BAR 2/2 (雙向旋轉雷射＆赤炎衝擊環)';
+      }
+    }
+  }
 }
 
 export function spawnEnemy(x, z, isBoss = false, isMidBoss = false, forcedKind = null) {
@@ -2779,40 +2882,54 @@ export function spawnEnemy(x, z, isBoss = false, isMidBoss = false, forcedKind =
   const baseY = getGroundHeightAt(x, z);
 
   if (isBoss) {
-    const pillarModel = createDemonGodPillarModel(floorState.floor);
-    if (floorState.floor === 6 && pillarModel.arch && !pillarModel.arch.title.startsWith('強化・')) {
-      pillarModel.arch = { ...pillarModel.arch, title: `強化・${pillarModel.arch.title}` };
-    }
+    const floorVariant = Math.min(6, Math.max(1, floorState.floor));
+    const pillarModel = createDemonGodPillarModel(floorVariant);
     pillarModel.group.position.set(x, baseY - 8.5, z);
     scene.add(pillarModel.group);
 
-    spawnShockwave(new THREE.Vector3(x, baseY, z), 0xff1e56, 10.5, 0.85);
-    spawnSparks(new THREE.Vector3(x, baseY + 0.5, z), 32, 0xff4d6d, 10, 12);
+    const ringHex = pillarModel.arch.ringColor || 0xff1e56;
+    spawnShockwave(new THREE.Vector3(x, baseY, z), ringHex, 10.5, 0.85);
+    spawnSparks(new THREE.Vector3(x, baseY + 0.5, z), 32, ringHex, 10, 12);
 
-    const isBarbatos = pillarModel.arch.id === 'barbatos';
+    const isGravityPillar = floorVariant === 5;
+    const isVanguardF6 = floorVariant === 6;
+    const bar1Hp = isVanguardF6 ? Math.round(maxHp * 0.56) : maxHp;
+    const bar2Hp = isVanguardF6 ? Math.round(maxHp * 0.64) : maxHp;
     const bossObj = {
       kind: 'boss',
-      displayName: `${pillarModel.arch.title} 魔神柱`,
+      floorVariant,
+      displayName: pillarModel.arch.title,
       group: pillarModel.group,
       pillarModel,
       baseY,
       isBoss: true,
       isMidBoss: false,
+      useBreakGauge: isVanguardF6,
+      barStage: 0,
+      bar2Hp,
+      breakEnhanced: false,
+      breakInvulnTimer: 0,
       emergeTimer: 1.05,
       cutsceneFreezeTimer: 2.20,
       dyingTimer: 0,
-      _hp: maxHp,
-      maxHp,
+      _hp: bar1Hp,
+      maxHp: bar1Hp,
       hitFlash: 0,
       knockback: new THREE.Vector3(),
       orbTimer: 2.6 * diff.cdMult,
       beamTimer: 4.8 * diff.cdMult,
       beamChargeTimer: 0,
-      slamTimer: (isBarbatos ? 4.2 : 6.2) * diff.cdMult,
+      slamTimer: (isGravityPillar ? 4.4 : 6.2) * diff.cdMult,
       slamChargeTimer: 0,
       slamRecoverTimer: 0,
       slamTargetYaw: 0,
-      blackHoleTimer: 3.5 * diff.cdMult,
+      blackHoleTimer: 4.5 * diff.cdMult,
+      specialTimer: (floorVariant === 1 ? 3.2 : 4.0) * diff.cdMult,
+      gravityPullTimer: 0,
+      gravityWave2Timer: 0,
+      f6SecondRingTimer: 0,
+      f6AltToggle: 0,
+      summonedAdds: false,
       stunTimer: 0,
       scaleRespawnTimer: 0,
       scales: [],
@@ -2835,6 +2952,43 @@ export function spawnEnemy(x, z, isBoss = false, isMidBoss = false, forcedKind =
           finalDmg = Math.round(rawDmg * 2.0);
         }
         this._hp = Math.max(0, this._hp - finalDmg);
+      },
+      // Floor 6 強化型魔神柱專屬 BREAK 機制：破除第 1 條血量彈開玩家、進入強化階段並解鎖雙向旋轉雷射＋赤炎衝擊環
+      handleZeroHp(playerPos, onShake) {
+        if (!this.useBreakGauge || this.barStage >= 1) return false;
+        this.barStage = 1;
+        this.breakEnhanced = true;
+        this.maxHp = this.bar2Hp;
+        this._hp = this.bar2Hp;
+        this.breakInvulnTimer = 1.15;
+        this.stunTimer = 0;
+        this.specialTimer = 1.35;
+        this.pillarModel.tiltPivot.rotation.set(0, 0, 0);
+
+        if (playerPos) {
+          const rx = playerPos.x - this.group.position.x;
+          const rz = playerPos.z - this.group.position.z;
+          const rLen = Math.hypot(rx, rz);
+          const nx = rLen > 0.05 ? rx / rLen : 0;
+          const nz = rLen > 0.05 ? rz / rLen : 1;
+          moveEntitySafely(playerPos, nx * 4.8, nz * 4.8, 0.5);
+        }
+
+        playBossBreakStampFX('BREAK!');
+        SoundFX.playBeamLaser();
+        SoundFX.playHit(true);
+        if (onShake) onShake(0.65);
+        spawnShockwave(this.group.position, 0xe0f7ff, 15.5, 0.72);
+        spawnShockwave(this.group.position, 0xffd15c, 11.8, 0.58);
+        spawnSparks(this.group.position.clone().add(new THREE.Vector3(0, 2.2, 0)), 34, 0xfde047, 11, 8);
+        updateBossHUD(this);
+        showBanner(
+          'BREAK! 魔神柱・強化型 解放！',
+          '終焉前哨進入強化階段：解鎖【雙向旋轉雷射掃射】與【赤炎衝擊環】！',
+          3200,
+          true
+        );
+        return true;
       }
     };
 
@@ -4310,7 +4464,7 @@ function createKiaraAuxRuneTexture() {
 
 const KIARA_ASSETS = (() => {
   // 複用正規魔神柱風格：建立螺旋稜柱幾何與紫紅魔神柱表皮貼圖（全域共用零重複建立）
-  const auxArch = PILLAR_ARCHETYPES[1] || PILLAR_ARCHETYPES[0];
+  const auxArch = PILLAR_ARCHETYPES[3] || PILLAR_ARCHETYPES[0];
   const auxH = 5.0;
   const auxBodyGeo = new THREE.CylinderGeometry(0.24, 0.88, auxH, 16, 14, false);
   const pos = auxBodyGeo.attributes.position;
@@ -6145,8 +6299,15 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
       }
 
       if (pm.ornamentRing) {
-        pm.ornamentRing.rotation.z += dt * 1.2;
-        pm.ornamentRing.rotation.y += dt * 0.6;
+        pm.ornamentRing.rotation.z += dt * (en.breakEnhanced ? 2.4 : 1.2);
+        pm.ornamentRing.rotation.y += dt * (en.breakEnhanced ? 1.2 : 0.6);
+      }
+      if (pm.ornamentRing2) {
+        pm.ornamentRing2.rotation.z -= dt * (en.breakEnhanced ? 2.8 : 1.5);
+        pm.ornamentRing2.rotation.y -= dt * (en.breakEnhanced ? 1.4 : 0.8);
+      }
+      if (en.breakInvulnTimer > 0) {
+        en.breakInvulnTimer = Math.max(0, en.breakInvulnTimer - dt);
       }
 
       const sPosAttr = pm.smokePoints.geometry.attributes.position;
@@ -6232,19 +6393,200 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
         }
       }
 
-      if (diff.allowAdvancedMoves && (archId === 'forneus' || archId === 'amon') && en.emergeTimer <= 0 && dist < 24) {
-        en.blackHoleTimer -= dt;
-        if (en.blackHoleTimer <= 0) {
-          en.blackHoleTimer = 9.5 * diff.cdMult;
-          const midSpot = en.group.position.clone().lerp(player.pos, 0.55);
-          spawnBlackHoleField(midSpot, 5.2, 13.0, 5.0);
-          SoundFX.playChargeUp(0.8);
-          showBanner('重力奇點展開', '黑洞引力場正在牽引！善用滑步 (Shift) 脫離中心', 1800, true);
+      // =========================================================================
+      // Floor 1 ~ Floor 6 魔神柱專屬招牌技／機制（複用共用物件池、零動態 PointLight）
+      // =========================================================================
+      const fv = en.floorVariant || Math.min(6, Math.max(1, floorState.floor));
+
+      // Floor 5 〈重力震盪波〉：1.0s 向柱心微拉引力 -> 連續爆出 2 圈金色震盪波
+      if (en.gravityPullTimer > 0) {
+        en.gravityPullTimer -= dt;
+        if (dist > 2.6 && dist < 17.5 && Math.abs(player.pos.y - en.baseY) < 2.8 && player.state !== 'npMeltout') {
+          const pullSpd = 4.6 * dt;
+          moveEntitySafely(player.pos, (-dx / dist) * pullSpd, (-dz / dist) * pullSpd, 0.45);
+        }
+        if (Math.random() < 0.35) {
+          spawnSparks(en.group.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 4.5, 1.2, (Math.random() - 0.5) * 4.5)), 2, 0xffd15c, 4.2, 2.6);
+        }
+        if (en.gravityPullTimer <= 0) {
+          SoundFX.playHit(true);
+          if (onShake) onShake(0.45);
+          spawnPillarShockRing(en.group.position, {
+            maxRadius: 16.0,
+            speed: 8.8,
+            color: 0xffd15c,
+            coreColor: 0xfffbeb,
+            damage: Math.round(86 * diff.dmgMult)
+          });
+          en.gravityWave2Timer = 0.72;
+        }
+      }
+      if (en.gravityWave2Timer > 0) {
+        en.gravityWave2Timer -= dt;
+        if (en.gravityWave2Timer <= 0) {
+          SoundFX.playHit(true);
+          if (onShake) onShake(0.38);
+          spawnPillarShockRing(en.group.position, {
+            maxRadius: 16.5,
+            speed: 9.8,
+            color: 0xf59e0b,
+            coreColor: 0xffffff,
+            damage: Math.round(86 * diff.dmgMult)
+          });
+        }
+      }
+      // Floor 6 破血後：赤炎衝擊環第 2 連波
+      if (en.f6SecondRingTimer > 0) {
+        en.f6SecondRingTimer -= dt;
+        if (en.f6SecondRingTimer <= 0) {
+          SoundFX.playSlash(380, 0.25);
+          spawnPillarShockRing(en.group.position, {
+            maxRadius: 16.5,
+            speed: 8.8,
+            color: 0xff3b30,
+            coreColor: 0xffd15c,
+            damage: Math.round(92 * diff.dmgMult)
+          });
         }
       }
 
-      const isBarbatosOrAmon = archId === 'barbatos' || archId === 'amon';
-      const slamRange = isBarbatosOrAmon ? 8.6 : 7.4;
+      // Floor 4 〈眷屬召喚〉：血量降至 60% 以下時於場邊召喚 2 隻當層小怪協助作戰（限 1 次）
+      if (fv === 4 && !en.summonedAdds && en.emergeTimer <= 0 && en.hp <= en.maxHp * 0.60) {
+        en.summonedAdds = true;
+        SoundFX.playChargeUp(0.95);
+        if (onShake) onShake(0.36);
+        spawnShockwave(en.group.position, 0xd94dff, 11.5, 0.62);
+        const addKinds = ['sakuraWorm', 'eater'];
+        for (let a = 0; a < addKinds.length; a++) {
+          const spot = findClearSpotInPlatform(en.group.position, 5.2, 9.2);
+          spawnEnemy(spot.x, spot.z, false, false, addKinds[a]);
+          spawnShockwave(new THREE.Vector3(spot.x, getGroundHeightAt(spot.x, spot.z), spot.z), 0xd94dff, 5.2, 0.5);
+          spawnSparks(new THREE.Vector3(spot.x, getGroundHeightAt(spot.x, spot.z) + 1.0, spot.z), 12, 0xd94dff, 6, 4);
+        }
+        showBanner('眷屬召喚', '魔神柱・喚影召喚了 2 隻深淵眷屬協助作戰！', 2400, true);
+      }
+
+      // 各樓層週期性招牌技能觸發
+      if (en.emergeTimer <= 0 && dist < 24 && en.slamChargeTimer <= 0 && en.gravityPullTimer <= 0) {
+        en.specialTimer -= dt;
+        if (en.specialTimer <= 0) {
+          if (fv === 1) {
+            // Floor 1〈赤炎衝擊環〉：慢速地面紅光衝擊環，方便新手練習 Shift 閃避穿越
+            en.specialTimer = 6.2 * diff.cdMult;
+            SoundFX.playChargeUp(0.65);
+            spawnPillarShockRing(en.group.position, {
+              maxRadius: 15.5,
+              speed: 6.4,
+              color: 0xff3b30,
+              coreColor: 0xffa94d,
+              damage: Math.round(52 * diff.dmgMult)
+            });
+            showBanner('赤炎衝擊環', '觀察慢速擴散紅環，抓準時機按下 [Shift] 滑步無敵穿越！', 2000, false);
+          } else if (fv === 2) {
+            // Floor 2〈雷霆掃射〉：1 道水平旋轉 180° 青藍電光光束（含前置細線預警）
+            en.specialTimer = 7.6 * diff.cdMult;
+            const aimYaw = Math.atan2(dx, dz);
+            const sweepDir = Math.random() < 0.5 ? 1 : -1;
+            SoundFX.playChargeUp(0.95 * diff.windupMult);
+            spawnPillarSweepLaser(en.group.position, {
+              startAngle: aimYaw - sweepDir * (Math.PI * 0.28),
+              sweepArc: Math.PI,
+              dir: sweepDir,
+              dual: false,
+              warnDur: 1.05 * diff.windupMult,
+              sweepDur: 2.75,
+              length: 16.0,
+              color: 0x4fd6ff,
+              coreColor: 0xffffff,
+              damage: Math.round(74 * diff.dmgMult)
+            });
+            showBanner('雷霆掃射', '青藍電弧即將水平橫掃 180°，跟隨轉向走位或以 [Shift] 穿越！', 2100, true);
+          } else if (fv === 3) {
+            // Floor 3〈蝕毒領域〉：在玩家腳下與周圍生成 2~3 處青綠色圓形毒沼（持續 5 秒，緩速＋持續傷害）
+            en.specialTimer = 7.8 * diff.cdMult;
+            const poolCount = diff.id === 'casual' ? 2 : 3;
+            const poisonDps = Math.round(16 * diff.dmgMult);
+            SoundFX.playSkillChime(320, 190);
+            spawnPoisonPoolZone(player.pos, 3.1, 5.0, poisonDps);
+            for (let pIdx = 1; pIdx < poolCount; pIdx++) {
+              const ang = (pIdx * Math.PI * 0.85) + Math.random() * 0.9;
+              const rad = 3.8 + Math.random() * 2.2;
+              const px = player.pos.x + Math.cos(ang) * rad;
+              const pz = player.pos.z + Math.sin(ang) * rad;
+              const poolPos = isCellWalkable(
+                Math.floor((px + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE),
+                Math.floor((pz + CONFIG.CELL_SIZE * 0.5) / CONFIG.CELL_SIZE)
+              ) ? new THREE.Vector3(px, getGroundHeightAt(px, pz), pz) : findClearSpotInPlatform(player.pos, 3.2, 6.0);
+              spawnPoisonPoolZone(poolPos, 3.0, 5.0, poisonDps);
+            }
+            showBanner('蝕毒領域', '地面湧現青綠劇毒沼澤（5 秒），遠離範圍避免緩速與持續扣血！', 2100, true);
+          } else if (fv === 5) {
+            // Floor 5〈重力震盪波〉：先施加 1.0s 向柱心微拉引力，緊接著連爆 2 圈金色震盪波
+            en.specialTimer = 8.2 * diff.cdMult;
+            en.gravityPullTimer = 1.0;
+            SoundFX.playChargeUp(1.0);
+            spawnShockwave(en.group.position, 0xffd15c, 13.0, 0.95);
+            showBanner('重力震盪波', '魔神柱正施加向心引力，即將連續爆發 2 圈金色震盪波！', 2200, true);
+          } else if (fv === 6) {
+            if (en.breakEnhanced) {
+              // Floor 6 破血強化階段：輪替釋放「雙向旋轉雷射掃射」與「赤炎衝擊環」
+              en.specialTimer = 5.4 * diff.cdMult;
+              en.f6AltToggle = (en.f6AltToggle + 1) % 2;
+              if (en.f6AltToggle === 1) {
+                const aimYaw = Math.atan2(dx, dz);
+                const sweepDir = Math.random() < 0.5 ? 1 : -1;
+                SoundFX.playChargeUp(0.9 * diff.windupMult);
+                spawnPillarSweepLaser(en.group.position, {
+                  startAngle: aimYaw - sweepDir * (Math.PI * 0.25),
+                  sweepArc: Math.PI * 1.15,
+                  dir: sweepDir,
+                  dual: true,
+                  warnDur: 0.95 * diff.windupMult,
+                  sweepDur: 2.65,
+                  length: 16.8,
+                  color: 0xe0f7ff,
+                  coreColor: 0xffd15c,
+                  damage: Math.round(96 * diff.dmgMult)
+                });
+                showBanner('雙向旋轉雷射掃射', '終焉前哨展開雙向白金光束！跟隨旋轉或以 [Shift] 閃避！', 2200, true);
+              } else {
+                SoundFX.playChargeUp(0.65);
+                spawnPillarShockRing(en.group.position, {
+                  maxRadius: 16.5,
+                  speed: 8.2,
+                  color: 0xff3b30,
+                  coreColor: 0xffd15c,
+                  damage: Math.round(92 * diff.dmgMult)
+                });
+                en.f6SecondRingTimer = 0.68;
+                showBanner('赤炎衝擊環・連震', '連續 2 道赤炎衝擊環擴散中，抓準節奏以 [Shift] 穿越！', 2000, true);
+              }
+            } else {
+              // Floor 6 未破血前：釋放單道白金衝擊環
+              en.specialTimer = 6.5 * diff.cdMult;
+              SoundFX.playChargeUp(0.75);
+              spawnPillarShockRing(en.group.position, {
+                maxRadius: 15.8,
+                speed: 7.6,
+                color: 0xfde047,
+                coreColor: 0xe0f7ff,
+                damage: Math.round(78 * diff.dmgMult)
+              });
+            }
+          } else {
+            // Floor 4 週期性重力黑洞干擾
+            en.specialTimer = 8.5 * diff.cdMult;
+            if (diff.allowAdvancedMoves) {
+              const midSpot = en.group.position.clone().lerp(player.pos, 0.55);
+              spawnBlackHoleField(midSpot, 4.8, 12.0, 4.6);
+              SoundFX.playChargeUp(0.8);
+            }
+          }
+        }
+      }
+
+      const isHeavySlamPillar = fv === 5 || fv === 6;
+      const slamRange = isHeavySlamPillar ? 8.6 : 7.4;
 
       if (en.slamChargeTimer > 0) {
         en.slamChargeTimer -= dt;
@@ -6261,7 +6603,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
           if (onShake) onShake(0.58);
           spawnSlamImpactVFX(en.group.position, pm.arch.slamColor, slamRange * 2.0);
           if (dist < slamRange && Math.abs(player.pos.y - en.baseY) < 1.8) {
-            onPlayerHit(Math.round(((isBarbatosOrAmon ? 125 : 105) + (floorState.floor - 1) * 20) * diff.dmgMult), en.group.position);
+            onPlayerHit(Math.round(((isHeavySlamPillar ? 120 : 100) + (floorState.floor - 1) * 18) * diff.dmgMult), en.group.position);
           }
         }
         continue;
@@ -6276,7 +6618,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
       } else {
         en.slamTimer -= dt;
         if (en.slamTimer <= 0 && en.emergeTimer <= 0 && dist < slamRange && en.beamChargeTimer <= 0) {
-          en.slamTimer = (isBarbatosOrAmon ? 4.8 : 6.8) * diff.cdMult;
+          en.slamTimer = (isHeavySlamPillar ? 5.0 : 6.8) * diff.cdMult;
           en.slamChargeTimer = 1.1 * diff.windupMult;
           en.slamTargetYaw = Math.atan2(dx, dz);
           SoundFX.playChargeUp(1.05 * diff.windupMult);
@@ -6288,8 +6630,8 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
 
       en.orbTimer -= dt;
       if (en.orbTimer <= 0 && en.emergeTimer <= 0 && dist < 24 && en.beamChargeTimer <= 0) {
-        const useSplitOrbs = diff.allowAdvancedMoves && (archId === 'flauros' || archId === 'amon');
-        en.orbTimer = (useSplitOrbs ? 3.8 : 3.5) * diff.cdMult;
+        const useSplitOrbs = diff.allowAdvancedMoves && (fv === 4 || fv === 6);
+        en.orbTimer = (useSplitOrbs ? 3.8 : 3.6) * diff.cdMult;
         en.gazeFocusTimer = 0.85;
         const eyeStart = new THREE.Vector3();
 
@@ -6298,14 +6640,20 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
             const eye = pm.eyes[(k * 4 + Math.floor(elapsedTime)) % pm.eyes.length];
             eye.getWorldPosition(eyeStart);
             const spreadTarget = player.pos.clone().add(new THREE.Vector3((k === 0 ? -1.8 : 1.8), 0, (k === 0 ? 1.4 : -1.4)));
-            spawnDemonOrb(eyeStart, spreadTarget, Math.round((65 + (floorState.floor - 1) * 14) * diff.dmgMult), { isSplitParent: true, speed: 10.5 });
+            spawnDemonOrb(eyeStart, spreadTarget, Math.round((62 + (floorState.floor - 1) * 12) * diff.dmgMult), {
+              isSplitParent: true,
+              speed: 10.5,
+              ringColor: pm.arch.ringColor || 0xd94dff
+            });
           }
         } else {
           for (let k = 0; k < 3; k++) {
             const eye = pm.eyes[(k * 3 + Math.floor(elapsedTime)) % pm.eyes.length];
             eye.getWorldPosition(eyeStart);
             const spreadTarget = player.pos.clone().add(new THREE.Vector3((k - 1) * 2.2, 0, (k - 1) * 1.8));
-            spawnDemonOrb(eyeStart, spreadTarget, Math.round((55 + (floorState.floor - 1) * 12) * diff.dmgMult));
+            spawnDemonOrb(eyeStart, spreadTarget, Math.round((52 + (floorState.floor - 1) * 10) * diff.dmgMult), {
+              ringColor: pm.arch.ringColor || 0xff3b30
+            });
           }
         }
         SoundFX.playSkillChime(280, 140);
@@ -6316,7 +6664,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
         const pulse = 0.8 + Math.sin(elapsedTime * 36) * 0.45;
         clearBossWarnings();
 
-        const warnMat = new THREE.LineBasicMaterial({ color: 0xff2a6d });
+        const warnMat = new THREE.LineBasicMaterial({ color: pm.arch.ringColor || 0xff2a6d });
         en.chargedEyes.forEach((eye, iIdx) => {
           eye.userData.chargeFlash.visible = true;
           eye.userData.chargeFlash.scale.setScalar(pulse);
@@ -6333,7 +6681,7 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
           if (onShake) onShake(0.28);
           en.gazeFocusTimer = 0.65;
           en.chargedEyes.forEach((eye, iIdx) => {
-            spawnDemonEyeBeam(eye, en.chargedTargets[iIdx], Math.round((85 + (floorState.floor - 1) * 18) * diff.dmgMult), en.chargedSweeps[iIdx]);
+            spawnDemonEyeBeam(eye, en.chargedTargets[iIdx], Math.round((82 + (floorState.floor - 1) * 16) * diff.dmgMult), en.chargedSweeps[iIdx]);
           });
           en.chargedEyes = [];
           en.chargedTargets = [];
@@ -6342,8 +6690,8 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
       } else {
         en.beamTimer -= dt;
         if (en.beamTimer <= 0 && en.emergeTimer <= 0 && dist < 22) {
-          const useCrossBeams = diff.allowAdvancedMoves && (archId === 'forneus' || archId === 'amon');
-          en.beamTimer = 6.0 * diff.cdMult;
+          const useCrossBeams = diff.allowAdvancedMoves && (fv === 5 || fv === 6);
+          en.beamTimer = 6.2 * diff.cdMult;
           en.beamChargeTimer = 1.1 * diff.windupMult;
           en.chargedEyes = [];
           en.chargedTargets = [];
