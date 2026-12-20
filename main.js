@@ -1367,6 +1367,7 @@ function handleDataChestOpened(chest) {
     if (unlockedCg) {
       showMemoryUnlockToast(unlockedCg);
       spawnDamageNumber(chest.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), 'MEMORY CG!', '#fde047', true);
+      checkAndUnlockAchievements();
     } else {
       player.hp = player.maxHp;
       player.mp = player.maxMp;
@@ -1797,13 +1798,29 @@ if (authorModalEl) {
 }
 
 // =========================================================================
-// [RUN SUMMARY] 通關戰績結算卡（儲存最新通關紀錄、相簿入口重看、截圖分享）
+// [RUN SUMMARY] 通關戰績結算卡（儲存最新通關紀錄、原生 Canvas 2D PNG 下載、截圖分享）
 // =========================================================================
 const RUN_SUMMARY_STORAGE_KEY = 'meltryllis_ccc_last_run_summary';
+const DIFF_DISPLAY_MAP = {
+  casual: 'CASUAL // 輕鬆體驗',
+  standard: 'STANDARD // 標準挑戰',
+  seraph: 'SE.RA.PH // 櫻之深淵'
+};
+
+function getDifficultyDisplayLabel(diffId, fallbackName = null) {
+  if (diffId && DIFF_DISPLAY_MAP[diffId]) return DIFF_DISPLAY_MAP[diffId];
+  return fallbackName || DIFF_DISPLAY_MAP.standard;
+}
+
 let lastRunSummary = null;
 try {
   const rawSummary = localStorage.getItem(RUN_SUMMARY_STORAGE_KEY);
-  if (rawSummary) lastRunSummary = JSON.parse(rawSummary);
+  if (rawSummary) {
+    lastRunSummary = JSON.parse(rawSummary);
+    if (lastRunSummary && lastRunSummary.diffId) {
+      lastRunSummary.diffLabel = getDifficultyDisplayLabel(lastRunSummary.diffId, lastRunSummary.diffLabel);
+    }
+  }
 } catch (e) {}
 
 function formatRunDuration(totalSec) {
@@ -1815,10 +1832,11 @@ function formatRunDuration(totalSec) {
 
 function captureAndSaveRunSummary() {
   const diff = getDifficultyConfig();
+  const diffId = diff ? diff.id : 'standard';
   const synergies = getActiveSynergies();
   const summary = {
-    diffId: diff ? diff.id : 'standard',
-    diffLabel: diff ? diff.label : 'STANDARD // 標準挑戰',
+    diffId,
+    diffLabel: getDifficultyDisplayLabel(diffId, diff && diff.name),
     elapsedSec: Math.round(player.runElapsedSec || 0),
     kills: player.kills || 0,
     perfectDodges: player.perfectDodgeCount || 0,
@@ -1849,8 +1867,9 @@ function openRunSummaryModal(summaryData = null, fromClearFlow = false) {
 
   const badge = document.getElementById('rs-diff-badge');
   if (badge) {
-    badge.className = `rs-diff-badge ${data.diffId || 'standard'}`;
-    badge.textContent = data.diffLabel || 'STANDARD // 標準挑戰';
+    const resolvedDiffId = data.diffId || 'standard';
+    badge.className = `rs-diff-badge ${resolvedDiffId}`;
+    badge.textContent = getDifficultyDisplayLabel(resolvedDiffId, data.diffLabel);
   }
   const setText = (id, val) => {
     const el = document.getElementById(id);
@@ -1886,11 +1905,316 @@ function closeRunSummaryModal() {
   if (modal) modal.classList.remove('show');
 }
 
+// 原生 Canvas 2D 繪製高解析度通關戰績卡並下載為 PNG（零外部 CDN 依賴）
+function downloadRunSummaryPNG(summaryData = null) {
+  const data = summaryData || lastRunSummary;
+  if (!data) return;
+
+  const W = 1080;
+  const H = 720;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  const roundRect = (x, y, w, h, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  };
+
+  // 背景漸層與 SE.RA.PH 電子格線
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#07122e');
+  bgGrad.addColorStop(0.55, '#121942');
+  bgGrad.addColorStop(1, '#240b38');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx < W; gx += 45) {
+    ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+  }
+  for (let gy = 0; gy < H; gy += 45) {
+    ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+  }
+
+  // 外框金青光暈卡座
+  roundRect(36, 32, W - 72, H - 64, 24);
+  const cardGrad = ctx.createLinearGradient(36, 32, W - 36, H - 32);
+  cardGrad.addColorStop(0, 'rgba(10, 22, 54, 0.94)');
+  cardGrad.addColorStop(1, 'rgba(30, 12, 48, 0.94)');
+  ctx.fillStyle = cardGrad;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+  ctx.stroke();
+
+  // 頂部標籤與主標題
+  ctx.textAlign = 'center';
+  ctx.font = '700 18px monospace';
+  ctx.fillStyle = '#7dd3fc';
+  ctx.fillText('SE.RA.PH OPERATION COMPLETE // 戰鬥結算', W / 2, 86);
+
+  ctx.font = '900 40px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  ctx.shadowColor = 'rgba(251, 191, 36, 0.7)';
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText('✦ 終章通關戰績紀錄 ✦', W / 2, 142);
+  ctx.shadowBlur = 0;
+
+  // 難度徽章（依實際難度顯示對應配色與名稱）
+  const diffId = data.diffId || 'standard';
+  const diffLabel = getDifficultyDisplayLabel(diffId, data.diffLabel);
+  const diffTheme = diffId === 'seraph'
+    ? { bg: 'rgba(159, 18, 57, 0.55)', border: '#f43f5e', text: '#ffe4e6' }
+    : (diffId === 'casual'
+        ? { bg: 'rgba(14, 116, 144, 0.45)', border: '#38bdf8', text: '#bae6fd' }
+        : { bg: 'rgba(180, 83, 9, 0.45)', border: '#fbbf24', text: '#fef08a' });
+  const pillW = 360, pillH = 44;
+  roundRect(W / 2 - pillW / 2, 168, pillW, pillH, 22);
+  ctx.fillStyle = diffTheme.bg;
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = diffTheme.border;
+  ctx.stroke();
+  ctx.font = '900 20px monospace';
+  ctx.fillStyle = diffTheme.text;
+  ctx.fillText(diffLabel, W / 2, 197);
+
+  // 2×3 核心戰績格子
+  const stats = [
+    { label: '總耗時 (TIME)', val: formatRunDuration(data.elapsedSec) },
+    { label: '總擊破數 (KILLS)', val: String(data.kills ?? 0) },
+    { label: '極限迴避 (P.DODGE)', val: String(data.perfectDodges ?? 0) },
+    { label: '最高連擊 (MAX HITS)', val: String(data.maxHits ?? 0) },
+    { label: '習得靈基強化', val: `${data.talentsCount ?? 0} 項` },
+    { label: '通關等級', val: `LV.${data.level ?? 1}` }
+  ];
+  const cols = 3, boxW = 290, boxH = 122, gapX = 24, gapY = 20;
+  const startX = W / 2 - (cols * boxW + (cols - 1) * gapX) / 2;
+  const startY = 242;
+  stats.forEach((st, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const bx = startX + col * (boxW + gapX);
+    const by = startY + row * (boxH + gapY);
+    roundRect(bx, by, boxW, boxH, 14);
+    ctx.fillStyle = 'rgba(7, 18, 44, 0.85)';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(92, 225, 230, 0.48)';
+    ctx.stroke();
+
+    ctx.font = '700 17px "Microsoft JhengHei", "Segoe UI", sans-serif';
+    ctx.fillStyle = '#93c5fd';
+    ctx.fillText(st.label, bx + boxW / 2, by + 40);
+
+    ctx.font = '900 38px monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = 'rgba(56, 189, 248, 0.65)';
+    ctx.shadowBlur = 12;
+    ctx.fillText(st.val, bx + boxW / 2, by + 92);
+    ctx.shadowBlur = 0;
+  });
+
+  // 已觸發 SYNERGY 聯動標籤
+  const synList = Array.isArray(data.synergies) ? data.synergies : [];
+  if (synList.length > 0) {
+    const synPillW = 300, synPillH = 34, synGap = 18;
+    const totalSynW = synList.length * synPillW + (synList.length - 1) * synGap;
+    let sx = W / 2 - totalSynW / 2;
+    const sy = 532;
+    synList.forEach(name => {
+      roundRect(sx, sy, synPillW, synPillH, 17);
+      const sg = ctx.createLinearGradient(sx, sy, sx + synPillW, sy);
+      sg.addColorStop(0, '#f59e0b');
+      sg.addColorStop(1, '#fde047');
+      ctx.fillStyle = sg;
+      ctx.fill();
+      ctx.font = '900 16px "Microsoft JhengHei", monospace';
+      ctx.fillStyle = '#1e1508';
+      ctx.fillText(`SYNERGY ACTIVE // ${name}`, sx + synPillW / 2, sy + 23);
+      sx += synPillW + synGap;
+    });
+  }
+
+  // 8 週年紀念頁尾
+  ctx.font = '700 18px monospace';
+  ctx.fillStyle = '#fde68a';
+  ctx.fillText('2018.12.24 - 2026.12.24 // 8TH ANNIVERSARY', W / 2, 622);
+  ctx.font = '600 15px monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('FATE/EXTRA CCC FAN ARPG // MELTRYLLIS · SE.RA.PH CLEAR RECORD', W / 2, 654);
+
+  try {
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'meltryllis_clear_record.png';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    SoundFX.playSkillChime(784, 1568);
+    showBanner('戰績卡已下載！', '已儲存為 meltryllis_clear_record.png，歡迎分享你的通關紀錄', 2400, false);
+  } catch (err) {
+    console.error('[downloadRunSummaryPNG] 匯出失敗：', err);
+  }
+}
+
+// =========================================================================
+// [ACHIEVEMENTS] 獨立成就系統（8 項成就，localStorage 持久化追蹤）
+// =========================================================================
+const ACHIEVEMENT_STORAGE_KEY = 'meltryllis_ccc_achievements_v1';
+const ACHIEVEMENT_DEFS = [
+  { id: 'clear_any', icon: '🌊', title: '電子之海的旅人', desc: '任意難度通關一次（擊敗殺生院祈荒 Phase 2）' },
+  { id: 'clear_standard', icon: '⚔', title: '深淵挑戰者', desc: '以 STANDARD 以上難度通關一次' },
+  { id: 'clear_seraph', icon: '👑', title: '櫻之深淵征服者', desc: '以 SE.RA.PH 難度通關一次' },
+  { id: 'syn_perfect_fluid', icon: '💧', title: '〈完美流體〉', desc: '單輪同時持有「完全流體／嗜虐體質」與「飛燕蹴派生」' },
+  { id: 'syn_azure_dance', icon: '💠', title: '〈蒼藍連舞〉', desc: '單輪同時持有「Q 追擊下劈或 R 四連影踢」與「冷卻縮減」' },
+  { id: 'pdodge_10', icon: '⚡', title: '極限舞步', desc: '單輪觸發 PERFECT DODGE 達 10 次以上' },
+  { id: 'combo_30', icon: '🔥', title: '連擊大師', desc: '單輪最高連擊（MAX HITS）達 30 Hits 以上' },
+  { id: 'gallery_all', icon: '🖼', title: '記憶收藏家', desc: '解鎖全部記憶相簿 CG' }
+];
+
+const unlockedAchievements = new Set();
+try {
+  const savedAch = JSON.parse(localStorage.getItem(ACHIEVEMENT_STORAGE_KEY) || '[]');
+  if (Array.isArray(savedAch)) savedAch.forEach(id => unlockedAchievements.add(id));
+} catch (e) {}
+
+function saveUnlockedAchievements() {
+  try {
+    localStorage.setItem(ACHIEVEMENT_STORAGE_KEY, JSON.stringify([...unlockedAchievements]));
+  } catch (e) {}
+}
+
+function unlockAchievementById(id, silent = false) {
+  if (!id || unlockedAchievements.has(id)) return false;
+  const def = ACHIEVEMENT_DEFS.find(a => a.id === id);
+  if (!def) return false;
+  unlockedAchievements.add(id);
+  saveUnlockedAchievements();
+  if (!silent) {
+    SoundFX.playSkillChime(880, 1760);
+    showBanner(`🏆 成就解鎖：${def.title}`, def.desc, 2600, false);
+  }
+  return true;
+}
+
+function checkAndUnlockAchievements(opts = {}) {
+  const silent = !!opts.silent;
+  // 1~3. 通關難度相關成就（支援當次通關與既有紀錄追溯同步）
+  const clearDiffId = opts.clearedDiffId || (lastRunSummary && lastRunSummary.diffId) || null;
+  if (clearDiffId || isSeraphDifficultyUnlocked()) {
+    unlockAchievementById('clear_any', silent);
+  }
+  if (clearDiffId === 'standard' || clearDiffId === 'seraph') {
+    unlockAchievementById('clear_standard', silent);
+  }
+  if (clearDiffId === 'seraph') {
+    unlockAchievementById('clear_seraph', silent);
+  }
+
+  // 4~5. 兩組技能聯動成就
+  const syns = getActiveSynergies();
+  if (syns.some(s => s.id === 'perfect_fluid')) unlockAchievementById('syn_perfect_fluid', silent);
+  if (syns.some(s => s.id === 'azure_dance')) unlockAchievementById('syn_azure_dance', silent);
+
+  // 6~7. 單輪極限迴避 >= 10 / 最高連擊 >= 30
+  const pdCount = Math.max(player.perfectDodgeCount || 0, (lastRunSummary && lastRunSummary.perfectDodges) || 0);
+  if (pdCount >= 10) unlockAchievementById('pdodge_10', silent);
+  const maxHits = Math.max(player.maxComboCount || 0, player.comboCount || 0, (lastRunSummary && lastRunSummary.maxHits) || 0);
+  if (maxHits >= 30) unlockAchievementById('combo_30', silent);
+
+  // 8. 解鎖全部記憶相簿 CG
+  try {
+    const prog = getGalleryProgress();
+    if (prog && prog.total > 0 && prog.unlocked >= prog.total) {
+      unlockAchievementById('gallery_all', silent);
+    }
+  } catch (e) {}
+}
+
+function renderAchievementsModal() {
+  checkAndUnlockAchievements({ silent: true });
+  const progEl = document.getElementById('ach-progress-text');
+  const grid = document.getElementById('achievements-grid');
+  if (progEl) progEl.textContent = `已解鎖 ${unlockedAchievements.size} / ${ACHIEVEMENT_DEFS.length}`;
+  if (!grid) return;
+  grid.innerHTML = ACHIEVEMENT_DEFS.map(a => {
+    const done = unlockedAchievements.has(a.id);
+    return `
+      <div class="ach-item ${done ? 'unlocked' : ''}">
+        <div class="ach-icon">${a.icon}</div>
+        <div class="ach-info">
+          <div class="ach-top">
+            <span class="ach-title">${a.title}</span>
+            <span class="ach-status">${done ? '✦ 已解鎖' : '🔒 未解鎖'}</span>
+          </div>
+          <div class="ach-desc">${a.desc}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+const achievementsModalEl = document.getElementById('achievements-modal');
+function openAchievementsModal() {
+  renderAchievementsModal();
+  if (achievementsModalEl) achievementsModalEl.classList.add('show');
+}
+function closeAchievementsModal() {
+  if (achievementsModalEl) achievementsModalEl.classList.remove('show');
+}
+
+const btnOpenAchievements = document.getElementById('btn-open-achievements');
+if (btnOpenAchievements) {
+  btnOpenAchievements.onclick = () => {
+    SoundFX.playSkillChime(660, 1280);
+    openAchievementsModal();
+  };
+}
+const btnCloseAchievements = document.getElementById('btn-close-achievements');
+if (btnCloseAchievements) {
+  btnCloseAchievements.onclick = () => {
+    SoundFX.playSlash(580, 0.08);
+    closeAchievementsModal();
+  };
+}
+if (achievementsModalEl) {
+  achievementsModalEl.addEventListener('click', (e) => {
+    if (e.target === achievementsModalEl) closeAchievementsModal();
+  });
+}
+
 const btnGallerySummary = document.getElementById('btn-gallery-summary');
 if (btnGallerySummary) {
   btnGallerySummary.onclick = () => {
     SoundFX.playSkillChime(660, 1280);
     openRunSummaryModal(lastRunSummary, false);
+  };
+}
+const btnRsDownload = document.getElementById('btn-rs-download');
+if (btnRsDownload) {
+  btnRsDownload.onclick = () => {
+    downloadRunSummaryPNG(lastRunSummary);
+  };
+}
+const btnRsAchievements = document.getElementById('btn-rs-achievements');
+if (btnRsAchievements) {
+  btnRsAchievements.onclick = () => {
+    SoundFX.playSkillChime(660, 1280);
+    openAchievementsModal();
   };
 }
 const btnRsOpenGallery = document.getElementById('btn-rs-open-gallery');
@@ -1918,7 +2242,9 @@ syncGallerySummaryButton();
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (runSummaryModalEl && runSummaryModalEl.classList.contains('show')) {
+    if (achievementsModalEl && achievementsModalEl.classList.contains('show')) {
+      closeAchievementsModal();
+    } else if (runSummaryModalEl && runSummaryModalEl.classList.contains('show')) {
       closeRunSummaryModal();
     } else if (authorModalEl && authorModalEl.classList.contains('show')) {
       authorModalEl.classList.remove('show');
@@ -2330,6 +2656,7 @@ function selectTalent(talent) {
     pendingTalentPicks = Math.max(0, pendingTalentPicks - 1);
     currentTalentPicks = [];
     updateAcquiredTalentsUI();
+    checkAndUnlockAchievements();
 
     SoundFX.playSkillChime(660, 1320);
     const waveColor = talent.rarity === 'gold' ? 0xfbbf24 : (talent.rarity === 'purple' ? 0xc084fc : 0x38bdf8);
@@ -3438,6 +3765,7 @@ function takePlayerDamage(amount, sourcePos = null, options = null) {
       player.perfectDodgeCooldown = 0.8;
       player.canCounter = true;
       player.perfectDodgeCount = (player.perfectDodgeCount || 0) + 1;
+      if (player.perfectDodgeCount >= 10) checkAndUnlockAchievements();
       player.np = Math.min(100, player.np + 18);
       SoundFX.playSkillChime(880, 1760);
       spawnShockwave(player.pos, 0x80f4ff, 7.5, 0.5);
@@ -3609,6 +3937,7 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
   player.comboCount++;
   if (player.comboCount > (player.maxComboCount || 0)) {
     player.maxComboCount = player.comboCount;
+    if (player.maxComboCount >= 30) checkAndUnlockAchievements();
   }
   player.comboResetTimer = 2.8;
   player.np = Math.min(100, player.np + npGain * stats.npGainMult);
@@ -5106,8 +5435,9 @@ window.__onKiaraBossDefeated = () => {
       pendingSeraphUnlockNotice = true;
     }
 
-    // 紀錄本次終章通關戰績（總耗時、擊破、極限迴避、最高連擊、靈基強化與聯動）
-    captureAndSaveRunSummary();
+    // 紀錄本次終章通關戰績（總耗時、擊破、極限迴避、最高連擊、靈基強化與聯動）並檢查通關成就
+    const clearSummary = captureAndSaveRunSummary();
+    checkAndUnlockAchievements({ clearedDiffId: clearSummary.diffId, silent: true });
 
     // 先柔和淡出戰鬥 BGM，靜待殺生院 defeat 語音完整播畢後才啟動謝幕 BGM 與金色之海道別 CG
     LocalBGM.fadeOut(1500);
@@ -5147,6 +5477,7 @@ window.__onKiaraBossDefeated = () => {
         }
 
         refreshGalleryBadges();
+        checkAndUnlockAchievements({ clearedDiffId: diffId, silent: true });
         saveGameProgress();
 
         if (newlyUnlockedList.length > 0) {

@@ -1331,10 +1331,10 @@
       .title-sub-btn { padding: 6px 8px; font-size: 12px; }
     }
 
-    #guide-modal, #patch-notes-modal, #author-modal {
+    #guide-modal, #patch-notes-modal, #author-modal, #achievements-modal {
       position: fixed;
       inset: 0;
-      z-index: 126;
+      z-index: 270;
       background: rgba(4, 10, 26, 0.86);
       backdrop-filter: blur(10px);
       display: none;
@@ -1343,7 +1343,7 @@
       padding: 20px;
     }
 
-    #guide-modal.show, #patch-notes-modal.show, #author-modal.show { display: flex; }
+    #guide-modal.show, #patch-notes-modal.show, #author-modal.show, #achievements-modal.show { display: flex; }
     .guide-box {
       width: 620px;
       max-width: 94vw;
@@ -1492,8 +1492,8 @@
     }
     .author-grid {
       display: grid;
-      grid-template-columns: minmax(210px, 42%) 1fr;
-      gap: 20px;
+      grid-template-columns: 196px 1fr;
+      gap: 22px;
       align-items: center;
       margin-bottom: 16px;
     }
@@ -1501,29 +1501,31 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 8px;
+      text-align: center;
+      gap: 10px;
     }
     .author-photo-frame {
-      width: 100%;
-      border-radius: 12px;
-      padding: 4px;
-      background: linear-gradient(135deg, rgba(254, 240, 138, 0.92), rgba(245, 158, 11, 0.68), rgba(125, 211, 252, 0.72));
-      box-shadow: 0 0 28px rgba(251, 191, 36, 0.48), 0 8px 24px rgba(0, 0, 0, 0.65);
+      width: 146px;
+      height: 146px;
+      border-radius: 10px;
+      padding: 2.5px;
+      background: linear-gradient(135deg, rgba(254, 240, 138, 0.92), rgba(245, 158, 11, 0.72), rgba(125, 211, 252, 0.74));
+      box-shadow: 0 0 22px rgba(251, 191, 36, 0.45), 0 6px 18px rgba(0, 0, 0, 0.65);
     }
     .author-photo-frame img {
       display: block;
       width: 100%;
-      height: auto;
-      max-height: 290px;
-      object-fit: cover;
-      border-radius: 9px;
+      height: 100%;
+      object-fit: contain;
+      border-radius: 8px;
       background: #060d1f;
     }
     .author-photo-cap {
       font-family: monospace;
-      font-size: 11px;
+      font-size: 10.5px;
+      line-height: 1.45;
       color: #fde68a;
-      letter-spacing: 1.4px;
+      letter-spacing: 1.1px;
       text-shadow: 0 0 10px rgba(251, 191, 36, 0.55);
     }
     .author-copy h3 {
@@ -1559,20 +1561,161 @@
     }
     @media (max-width: 640px) {
       .author-grid { grid-template-columns: 1fr; gap: 12px; }
-      .author-photo-frame img { max-height: 170px; }
+      .author-photo-frame { width: 132px; height: 132px; }
     }
     body.mobile-touch .author-box {
       padding: 14px 16px 12px;
     }
     body.mobile-touch .author-grid {
-      grid-template-columns: minmax(150px, 36%) 1fr;
+      grid-template-columns: 152px 1fr;
       gap: 14px;
       margin-bottom: 10px;
     }
-    body.mobile-touch .author-photo-frame img { max-height: 200px; }
+    body.mobile-touch .author-photo-frame { width: 126px; height: 126px; }
     body.mobile-touch .author-copy h3 { font-size: 15.5px; margin-bottom: 7px; }
     body.mobile-touch .author-copy p { font-size: 11.5px; line-height: 1.56; margin-bottom: 6px; }
     body.mobile-touch .author-copy .author-quote { font-size: 12.5px; margin-top: 6px; }
+
+    /* ================= 成就系統（ACHIEVEMENTS）玻璃擬態視窗 ================= */
+    .title-ach-btn {
+      border-color: rgba(251, 191, 36, 0.58);
+      background: linear-gradient(90deg, rgba(44, 30, 14, 0.88), rgba(20, 38, 80, 0.90));
+      color: #fef08a;
+    }
+    .title-ach-btn:hover {
+      border-color: #fde047;
+      background: linear-gradient(90deg, rgba(78, 52, 16, 0.94), rgba(30, 58, 118, 0.94));
+      color: #ffffff;
+    }
+    .ach-box {
+      width: min(720px, 94vw);
+      max-height: 86vh;
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(155deg, rgba(10, 22, 54, 0.95) 0%, rgba(28, 12, 46, 0.96) 100%);
+      border: 1.5px solid rgba(253, 224, 71, 0.70);
+      border-radius: 15px;
+      padding: 20px 22px 18px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.86), 0 0 32px rgba(251, 191, 36, 0.22);
+      color: #f8fafc;
+    }
+    .ach-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.26);
+    }
+    .ach-head h3 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 900;
+      letter-spacing: 1.8px;
+      color: #fde047;
+      text-shadow: 0 0 12px rgba(251, 191, 36, 0.45);
+    }
+    .ach-prog-pill {
+      font-family: monospace;
+      font-size: 12.5px;
+      font-weight: 900;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(251, 191, 36, 0.18);
+      border: 1px solid rgba(253, 224, 71, 0.72);
+      color: #fef08a;
+      white-space: nowrap;
+    }
+    .ach-grid {
+      overflow-y: auto;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      padding-right: 4px;
+      margin-bottom: 14px;
+    }
+    .ach-item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(8, 18, 42, 0.74);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      opacity: 0.66;
+      filter: saturate(0.45);
+      transition: all 0.18s ease;
+    }
+    .ach-item.unlocked {
+      opacity: 1;
+      filter: none;
+      border-color: rgba(253, 224, 71, 0.72);
+      background: linear-gradient(135deg, rgba(58, 38, 14, 0.68), rgba(16, 34, 76, 0.84));
+      box-shadow: 0 0 16px rgba(251, 191, 36, 0.20), inset 0 0 14px rgba(253, 224, 71, 0.08);
+    }
+    .ach-icon {
+      width: 40px;
+      height: 40px;
+      flex: 0 0 40px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      background: rgba(12, 26, 58, 0.9);
+      border: 1px solid rgba(125, 211, 252, 0.35);
+    }
+    .ach-item.unlocked .ach-icon {
+      border-color: #fde047;
+      background: radial-gradient(circle, rgba(251, 191, 36, 0.32), rgba(20, 32, 68, 0.92));
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.45);
+    }
+    .ach-info { flex: 1; min-width: 0; text-align: left; }
+    .ach-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 3px;
+    }
+    .ach-title {
+      font-size: 13px;
+      font-weight: 900;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ach-item.unlocked .ach-title { color: #fef08a; }
+    .ach-status {
+      font-size: 9.5px;
+      font-weight: 900;
+      padding: 1.5px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+      background: rgba(51, 65, 85, 0.72);
+      color: #94a3b8;
+    }
+    .ach-item.unlocked .ach-status {
+      background: linear-gradient(90deg, #f59e0b, #fde047);
+      color: #1e1508;
+    }
+    .ach-desc {
+      font-size: 11px;
+      line-height: 1.42;
+      color: #cbd5e1;
+    }
+    @media (max-width: 600px) {
+      .ach-grid { grid-template-columns: 1fr; }
+    }
+    body.mobile-touch .ach-box { padding: 12px 14px; }
+    body.mobile-touch .ach-head h3 { font-size: 15px; }
+    body.mobile-touch .ach-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 10px; }
+    body.mobile-touch .ach-item { padding: 7px 8px; gap: 8px; }
+    body.mobile-touch .ach-icon { width: 32px; height: 32px; flex-basis: 32px; font-size: 16px; }
+    body.mobile-touch .ach-title { font-size: 11.5px; }
+    body.mobile-touch .ach-desc { font-size: 9.8px; }
 
     /* ================= 通關戰績結算卡（Run Summary Modal，適合截圖分享） ================= */
     #run-summary-modal {
@@ -1670,17 +1813,30 @@
       margin-bottom: 12px;
     }
     .rs-btn-row {
-      display: flex;
-      gap: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
     }
     .rs-btn-row button {
-      flex: 1;
       padding: 9px 10px;
       border-radius: 8px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 800;
       cursor: pointer;
     }
+    .rs-btn-download {
+      border: 1.5px solid #38bdf8;
+      background: linear-gradient(90deg, #0369a1, #0284c7, #2563eb);
+      color: #ffffff;
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.42);
+    }
+    .rs-btn-download:hover { filter: brightness(1.12); }
+    .rs-btn-ach {
+      border: 1px solid rgba(253, 224, 71, 0.62);
+      background: linear-gradient(90deg, rgba(120, 53, 15, 0.72), rgba(30, 41, 82, 0.88));
+      color: #fef08a;
+    }
+    .rs-btn-ach:hover { filter: brightness(1.14); }
     .rs-btn-secondary {
       border: 1px solid rgba(148, 163, 184, 0.48);
       background: rgba(15, 23, 42, 0.85);
@@ -4648,13 +4804,16 @@
           <button id="btn-game-start" class="start-main-btn">GAME START // 開始遊戲</button>
         </div>
 
-        <!-- 右欄（40%）：垂直排列記憶相簿 / 操作說明 / (更新日誌＋作者的話並排) / 切換背景圖，與左欄完全齊平 -->
+        <!-- 右欄（40%）：垂直排列記憶相簿 / (操作說明＋成就並排) / (更新日誌＋作者的話並排) / 切換背景圖，與左欄完全齊平 -->
         <div class="title-right-dock">
           <button id="btn-title-gallery" class="title-gallery-btn">
             <span>✦ 記憶相簿 (GALLERY)</span>
             <span class="gallery-prog-pill" id="gallery-progress-title">1 / 17</span>
           </button>
-          <button id="btn-open-guide" class="title-sub-btn">📖 操作說明</button>
+          <div class="title-sub-pair">
+            <button id="btn-open-guide" class="title-sub-btn">📖 操作說明</button>
+            <button id="btn-open-achievements" class="title-sub-btn title-ach-btn">🏆 成就</button>
+          </div>
           <div class="title-sub-pair">
             <button id="btn-open-patch-notes" class="title-sub-btn title-patch-btn">📜 更新日誌</button>
             <button id="btn-open-author" class="title-sub-btn title-author-btn">💌 作者的話</button>
@@ -4783,9 +4942,23 @@
       <div class="rs-synergy-row" id="rs-synergy-row"></div>
       <div class="rs-footer-mark">FATE/EXTRA CCC FAN ARPG // MELTRYLLIS · SE.RA.PH CLEAR RECORD</div>
       <div class="rs-btn-row">
-        <button id="btn-rs-open-gallery" class="start-main-btn" style="padding:9px 10px; font-size:13px; margin:0;">✦ 前往記憶相簿</button>
+        <button id="btn-rs-download" class="rs-btn-download" type="button">⬇ 下載戰績卡 (PNG)</button>
+        <button id="btn-rs-open-gallery" class="start-main-btn" style="padding:9px 10px; font-size:12.5px; margin:0;">✦ 前往記憶相簿</button>
+        <button id="btn-rs-achievements" class="rs-btn-ach" type="button">🏆 成就列表</button>
         <button id="btn-rs-close" class="rs-btn-secondary" type="button">關閉結算卡</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 獨立成就系統（ACHIEVEMENTS）玻璃擬態視窗 -->
+  <div id="achievements-modal">
+    <div class="ach-box">
+      <div class="ach-head">
+        <h3>ACHIEVEMENTS // 成就系統</h3>
+        <span class="ach-prog-pill" id="ach-progress-text">已解鎖 0 / 8</span>
+      </div>
+      <div class="ach-grid" id="achievements-grid"></div>
+      <button id="btn-close-achievements" class="start-main-btn" style="padding:8px 0; font-size:13.5px; margin:0;">關閉成就列表</button>
     </div>
   </div>
 
