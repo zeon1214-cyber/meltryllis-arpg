@@ -3549,41 +3549,399 @@
       }
     }
 
-    /* 行動版戰鬥畫面 HUD 精簡適配：隱藏底部鍵盤技能列，改由右側扇形觸控鍵接管 */
-    body.mobile-touch #skill-bar {
-      display: none !important;
+    /* FPS 計數器預設於桌機與手機皆隱藏，僅在開啟 DEV MODE 時顯示 */
+    #fps-counter {
+      display: none;
     }
+    body.dev-mode-open #fps-counter {
+      display: inline-block;
+    }
+
+    /* 行動版戰鬥畫面 HUD 精簡重構（釋放 35% 以上視野，完全不影響桌面版） */
+    body.mobile-touch #skill-bar,
+    body.mobile-touch #controls-bar,
+    body.mobile-touch #bgm-box,
+    body.mobile-touch .mobile-collapse-row,
     body.mobile-touch #desktop-cam-row {
       display: none !important;
     }
+
+    /* 1. 左上角角色面板大幅瘦身：僅常駐縮小頭像 + LV + 緊湊 HP/MP/NP + ☰ 選單 */
+    #btn-mobile-menu {
+      display: none;
+    }
     body.mobile-touch #player-hud {
-      top: max(8px, env(safe-area-inset-top));
-      left: max(10px, env(safe-area-inset-left));
-      width: 288px;
-      padding: 7px 9px;
-      transform-origin: top left;
+      top: max(6px, env(safe-area-inset-top));
+      left: max(8px, env(safe-area-inset-left));
+      width: 222px;
+      padding: 6px 8px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, rgba(10, 18, 42, 0.84), rgba(18, 30, 64, 0.78));
+      backdrop-filter: blur(6px);
+      transform: none;
     }
-    body.mobile-touch #minimap-container {
-      top: max(8px, env(safe-area-inset-top));
-      right: max(10px, env(safe-area-inset-right));
-      transform-origin: top right;
-      transform: scale(0.76);
+    body.mobile-touch #player-hud .fgo-top-row { gap: 7px; }
+    body.mobile-touch #player-hud .fgo-portrait-box {
+      width: 48px;
+      height: 54px;
+      flex: 0 0 48px;
     }
+    body.mobile-touch #player-hud .fgo-class-badge { display: none; }
+    body.mobile-touch #player-hud .fgo-name-row {
+      margin-bottom: 3px;
+      gap: 4px;
+    }
+    body.mobile-touch #player-hud .fgo-lv { font-size: 10.5px; padding: 1px 5px; }
+    body.mobile-touch #player-hud .fgo-name {
+      font-size: 10px;
+      max-width: 72px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    body.mobile-touch #btn-mobile-menu {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-left: auto;
+      padding: 2px 7px;
+      font-size: 10.5px;
+      font-weight: 800;
+      border-radius: 5px;
+      border: 1px solid rgba(125, 249, 255, 0.65);
+      background: rgba(16, 42, 92, 0.90);
+      color: #e0f7ff;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    body.mobile-touch #player-hud .fgo-bar-row { margin-top: 2px; gap: 4px; }
+    body.mobile-touch #player-hud .fgo-bar-label { font-size: 9px; width: 17px; }
+    body.mobile-touch #player-hud .fgo-bar-track { height: 7px; }
+    body.mobile-touch #player-hud .fgo-bar-val { font-size: 9.5px; min-width: 28px; }
+
+    /* 2. 右上角小地圖縮小至 96×96、頂部整合 FLOOR - XX、下方精簡兩行不撞虛擬鍵 */
+    body.mobile-touch #hud-top-right {
+      top: max(6px, env(safe-area-inset-top));
+      right: max(8px, env(safe-area-inset-right));
+      width: 106px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0;
+    }
+    body.mobile-touch #hud-top-right .hud-tr-head {
+      width: 96px;
+      padding: 2px 5px;
+      background: rgba(6, 18, 44, 0.92);
+      border: 1px solid rgba(92, 225, 230, 0.62);
+      border-bottom: none;
+      border-radius: 8px 8px 0 0;
+      justify-content: center !important;
+      gap: 4px !important;
+    }
+    body.mobile-touch #hud-top-right .floor-title {
+      font-size: 10.5px;
+      letter-spacing: 0.8px;
+      margin-bottom: 0;
+      text-align: center;
+      white-space: nowrap;
+    }
+    body.mobile-touch #minimap {
+      width: 96px;
+      height: 96px;
+      border-radius: 0 0 8px 8px;
+      display: block;
+    }
+    body.mobile-touch #objective-box {
+      width: 106px;
+      margin-top: 3px;
+      padding: 3px 5px;
+      font-size: 9.5px;
+      line-height: 1.28;
+      border-radius: 5px;
+      border-right-width: 2px;
+      text-align: left;
+    }
+    body.mobile-touch #objective-box .obj-shard-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 3px;
+      white-space: nowrap;
+    }
+    body.mobile-touch #objective-box .obj-shard-row svg {
+      width: 11px;
+      height: 11px;
+    }
+    body.mobile-touch #objective-box .obj-goal-line {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    body.mobile-touch #objective-box .obj-kill-line {
+      display: none;
+    }
+    body.mobile-touch #objective-box .obj-kill-inline {
+      display: inline !important;
+      color: #93c5fd;
+      font-weight: 700;
+    }
+
     body.mobile-touch #q-counter-bar-wrap {
-      bottom: max(188px, calc(182px + env(safe-area-inset-bottom)));
+      bottom: max(186px, calc(180px + env(safe-area-inset-bottom)));
+    }
+    body.mobile-touch #boss-hud {
+      top: max(6px, env(safe-area-inset-top));
+      width: min(320px, 46vw);
     }
     @media (max-height: 460px) {
       body.mobile-touch #player-hud {
-        transform: scale(0.80);
-      }
-      body.mobile-touch #minimap-container {
-        transform: scale(0.64);
+        transform: scale(0.90);
+        transform-origin: top left;
       }
       body.mobile-touch #boss-hud {
-        top: 6px;
         transform: translateX(-50%) scale(0.84);
         transform-origin: top center;
       }
+    }
+
+    /* 3. 行動版暫停選單（☰ 選單）內建收合工具區：靈基切換／場景／換曲／強化清單／全螢幕／重置 */
+    .mobile-pause-tools {
+      display: none;
+    }
+    body.mobile-touch .pause-box {
+      width: min(440px, 92vw);
+      max-height: 88vh;
+      overflow-y: auto;
+      padding: 16px 18px;
+    }
+    body.mobile-touch .mobile-pause-tools {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin: 8px 0 10px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      background: rgba(8, 22, 54, 0.78);
+      border: 1px solid rgba(92, 225, 230, 0.36);
+    }
+    .mp-section-label {
+      font-family: monospace;
+      font-size: 10px;
+      letter-spacing: 1.5px;
+      color: #7dd3fc;
+      text-align: left;
+    }
+    .mp-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+    .mp-mini-btn {
+      padding: 7px 8px;
+      border-radius: 7px;
+      border: 1px solid rgba(92, 225, 230, 0.45);
+      background: rgba(16, 38, 82, 0.88);
+      color: #e0f2fe;
+      font-size: 11.5px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mp-mini-btn.active {
+      border-color: #fde047;
+      background: linear-gradient(90deg, rgba(14, 116, 144, 0.88), rgba(37, 99, 235, 0.88));
+      color: #fffbeb;
+    }
+    .mp-mini-btn.danger {
+      border-color: rgba(244, 63, 94, 0.58);
+      background: rgba(76, 12, 34, 0.85);
+      color: #fecdd3;
+    }
+    #pause-talent-drawer {
+      display: none;
+      max-height: 150px;
+      overflow-y: auto;
+      padding: 7px 8px;
+      border-radius: 7px;
+      background: rgba(5, 12, 30, 0.90);
+      border: 1px solid rgba(125, 211, 252, 0.35);
+      text-align: left;
+    }
+    #pause-talent-drawer.open { display: block; }
+
+    /* 4. 行動版「靈基再臨 3 選 1」強制單排三欄（避免第 3 張卡換行被切掉） */
+    body.mobile-touch #talent-modal {
+      padding: 8px 12px;
+      justify-content: center;
+    }
+    body.mobile-touch .talent-modal-header {
+      margin-bottom: 8px;
+    }
+    body.mobile-touch .talent-modal-header h2 {
+      font-size: 15px;
+      letter-spacing: 2px;
+    }
+    body.mobile-touch .talent-modal-header p {
+      font-size: 10.5px;
+      letter-spacing: 1px;
+      margin-top: 2px;
+    }
+    body.mobile-touch #talent-queue-badge {
+      margin-top: 4px;
+      padding: 2px 10px;
+      font-size: 10.5px;
+    }
+    body.mobile-touch #talent-cards-row {
+      display: grid !important;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+      gap: 10px !important;
+      width: min(94vw, 780px);
+      max-width: 96vw;
+      padding: 0 6px;
+      align-items: stretch;
+    }
+    body.mobile-touch .talent-card {
+      width: auto !important;
+      min-width: 0;
+      padding: 10px 10px 9px;
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+    }
+    body.mobile-touch .talent-card .talent-key-hint {
+      top: 6px;
+      left: 7px;
+      font-size: 9.5px;
+      padding: 1px 5px;
+    }
+    body.mobile-touch .talent-card .talent-icon {
+      font-size: 22px;
+      margin: 4px 0 3px;
+    }
+    body.mobile-touch .talent-card .talent-tag {
+      font-size: 9px;
+      padding: 1px 6px;
+      margin-bottom: 4px;
+    }
+    body.mobile-touch .talent-card .talent-title {
+      font-size: 12.5px;
+      line-height: 1.25;
+      margin-bottom: 4px;
+    }
+    body.mobile-touch .talent-card .talent-desc {
+      font-size: 10px;
+      line-height: 1.38;
+    }
+
+    /* 5. 行動橫向首頁標題面板比例微調（防止 SELECT DIFFICULTY 斷行或上下貼邊） */
+    body.mobile-touch .title-hub {
+      left: 4.2%;
+      bottom: 6.2%;
+      width: 47.5%;
+      min-width: 320px;
+      max-width: 460px;
+      gap: 8px;
+    }
+    body.mobile-touch .title-menu-card,
+    body.mobile-touch .title-right-dock {
+      padding: 7px 9px;
+      border-radius: 9px;
+    }
+    body.mobile-touch .diff-header {
+      font-size: 9.5px;
+      letter-spacing: 0.6px;
+      white-space: nowrap;
+      margin-bottom: 4px;
+    }
+    body.mobile-touch .diff-list {
+      gap: 3.5px;
+      margin-bottom: 6px;
+    }
+    body.mobile-touch .diff-btn {
+      padding: 4px 7px;
+      border-radius: 6px;
+    }
+    body.mobile-touch .diff-btn .d-title {
+      font-size: 10.8px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    body.mobile-touch .diff-btn .d-desc {
+      font-size: 9px;
+      margin-top: 1px;
+    }
+    body.mobile-touch .start-main-btn {
+      padding: 6px 0;
+      font-size: 11.5px;
+      letter-spacing: 1.4px;
+    }
+    body.mobile-touch .title-right-dock {
+      gap: 4.5px;
+    }
+    body.mobile-touch .title-gallery-btn,
+    body.mobile-touch .title-sub-btn {
+      padding: 4.5px 6px;
+      font-size: 10.5px;
+      letter-spacing: 0.4px;
+      border-radius: 6px;
+    }
+    body.mobile-touch .gallery-prog-pill {
+      font-size: 9.5px;
+      padding: 1px 5px;
+    }
+
+    /* 6. 行動版右側精簡圓形鏡頭輔助鍵（鎖定／自由切換 ＋ ↻ 視角回正） */
+    #touch-cam-tools {
+      position: absolute;
+      right: 84px;
+      bottom: 176px;
+      display: flex;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .touch-cam-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      pointer-events: auto;
+      touch-action: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border: 1.5px solid rgba(125, 249, 255, 0.58);
+      background: rgba(8, 22, 54, 0.76);
+      color: #e0f7ff;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.48);
+      transition: transform 0.08s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .touch-cam-btn.pressed {
+      transform: scale(0.90);
+    }
+    .touch-cam-btn.active {
+      border-color: #fde047;
+      background: rgba(14, 78, 128, 0.88);
+      color: #fef08a;
+      box-shadow: 0 0 14px rgba(253, 224, 71, 0.55);
+    }
+    .touch-cam-btn .tc-icon {
+      font-size: 14px;
+      line-height: 1;
+      font-weight: 900;
+      pointer-events: none;
+    }
+    .touch-cam-btn .tc-lbl {
+      font-size: 8.5px;
+      font-weight: 800;
+      line-height: 1.1;
+      margin-top: 1px;
+      pointer-events: none;
     }
 
     /* 行動版 DEV MODE 縮小開關（避免遮擋右側虛擬按鍵） */
@@ -4081,6 +4439,7 @@
         <div class="fgo-name-row">
           <span class="fgo-lv" id="lv-text">LV.1</span>
           <span class="fgo-name">メルトリリス // MELTRYLLIS</span>
+          <button id="btn-mobile-menu" type="button">☰ 選單</button>
         </div>
         <div class="fgo-bar-row">
           <span class="fgo-bar-label">HP</span>
@@ -4100,7 +4459,7 @@
       </div>
     </div>
 
-    <div class="ctrl-row" style="margin-top:8px;">
+    <div class="ctrl-row mobile-collapse-row" style="margin-top:8px;">
       <button id="btn-asc1" class="hud-btn active">[1] 一破：黑藍刃裝</button>
       <button id="btn-asc3" class="hud-btn">[3] 三破：白紗晶刃</button>
     </div>
@@ -4108,10 +4467,10 @@
       <button id="btn-cam-inspect" class="hud-btn">[C] 角色特寫</button>
       <button id="btn-free-look" class="hud-btn">[V] 滑鼠自由視角</button>
     </div>
-    <div class="ctrl-row" style="margin-top:5px;">
+    <div class="ctrl-row mobile-collapse-row" style="margin-top:5px;">
       <button id="btn-cycle-theme" class="hud-btn">✦ 切換場景主題 (1/4 廢棄之踵)</button>
     </div>
-    <div class="ctrl-row" style="margin-top:6px; justify-content:space-between; align-items:center;">
+    <div class="ctrl-row mobile-collapse-row" style="margin-top:6px; justify-content:space-between; align-items:center;">
       <div id="talent-summary-wrap" title="點擊或懸停檢視已獲得強化">
         <span id="talent-summary-trigger">靈基強化：<b id="talent-count-text" style="color:#fde047;">0 項</b> ▾</span>
         <div id="talent-list-popover">
@@ -4155,13 +4514,13 @@
   </div>
 
   <div id="hud-top-right">
-    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;">
+    <div class="hud-tr-head" style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;">
       <div class="floor-title" id="floor-title">FLOOR - 01</div>
       <div id="fps-counter" style="font-family:monospace; font-size:11px; font-weight:800; color:#4ade80; background:rgba(6,16,38,0.78); border:1px solid rgba(92,225,230,0.55); border-radius:5px; padding:2px 7px; letter-spacing:0.6px;">FPS: --</div>
     </div>
     <canvas id="minimap" width="150" height="150"></canvas>
     <div id="objective-box">
-      <div style="display:flex; align-items:center; gap:5px;">
+      <div class="obj-shard-row" style="display:flex; align-items:center; gap:5px;">
         <svg width="15" height="15" viewBox="0 0 64 64" style="flex:0 0 auto; filter:drop-shadow(0 0 4px rgba(255,133,192,0.85));" aria-hidden="true">
           <g transform="translate(32,32)">
             <g fill="#FFC2D9" stroke="#FFD1E3" stroke-width="1.2">
@@ -4182,9 +4541,10 @@
           </g>
         </svg>
         <span>櫻花碎片：<span id="shard-status">0 / 4</span></span>
+        <span class="obj-kill-inline" style="display:none;">擊破 <b id="kill-val-mob">0</b></span>
       </div>
-      <div>目標：<span id="obj-status">擊敗守護敵人</span></div>
-      <div>總擊破數：<span id="kill-val">0</span></div>
+      <div class="obj-goal-line">目標：<span id="obj-status">擊敗守護敵人</span></div>
+      <div class="obj-kill-line">總擊破數：<span id="kill-val">0</span></div>
     </div>
 
     <div id="bgm-box">
@@ -4226,6 +4586,24 @@
       <h3>SYSTEM PAUSE</h3>
       <div class="pause-sub">SE.RA.PH // 暫停選單</div>
       <button id="btn-pause-resume" class="pause-btn primary">▶ 繼續戰鬥 (RESUME)</button>
+      <!-- 行動版收合至 ☰ 選單內的戰鬥管理與介面工具（桌面版隱藏） -->
+      <div class="mobile-pause-tools">
+        <div class="mp-section-label">MOBILE QUICK TOOLS // 行動版收合控制</div>
+        <div class="mp-grid-2">
+          <button id="btn-pause-asc1" class="mp-mini-btn active" type="button">[1] 一破：黑藍刃裝</button>
+          <button id="btn-pause-asc3" class="mp-mini-btn" type="button">[3] 三破：白紗晶刃</button>
+        </div>
+        <div class="mp-grid-2">
+          <button id="btn-pause-theme" class="mp-mini-btn" type="button">✦ 切換場景主題</button>
+          <button id="btn-pause-bgm-next" class="mp-mini-btn" type="button">🎵 BGM 換曲 ↻</button>
+        </div>
+        <button id="btn-pause-talents" class="mp-mini-btn" type="button">✦ 靈基強化清單（<span id="pause-talent-count">0 項</span>）▾</button>
+        <div id="pause-talent-drawer"><div class="tl-empty">尚未獲得強化</div></div>
+        <div class="mp-grid-2">
+          <button id="btn-pause-fullscreen" class="mp-mini-btn" type="button">⛶ 全螢幕</button>
+          <button id="btn-pause-reset" class="mp-mini-btn danger" type="button">🗑 重置存檔</button>
+        </div>
+      </div>
       <button id="btn-pause-gallery" class="pause-btn">
         <span>✦ 記憶相簿 (GALLERY)</span>
         <span class="gallery-prog-pill" id="gallery-progress-pause">1 / 17</span>
@@ -4715,6 +5093,17 @@
     </div>
 
     <div id="touch-action-cluster">
+      <!-- 行動版右側精簡鏡頭輔助：自動鎖定／自由視角切換 ＋ 視角回正 -->
+      <div id="touch-cam-tools">
+        <div class="touch-cam-btn active" id="touch-btn-autolock">
+          <span class="tc-icon">🎯</span>
+          <span class="tc-lbl" id="touch-lbl-autolock">鎖定</span>
+        </div>
+        <div class="touch-cam-btn" id="touch-btn-recenter">
+          <span class="tc-icon">↻</span>
+          <span class="tc-lbl">回正</span>
+        </div>
+      </div>
       <div id="touch-swallow-pill">
         <span id="touch-swallow-label">飛燕蹴</span>
         <span style="font-size:8.5px; opacity:0.85;">派生</span>

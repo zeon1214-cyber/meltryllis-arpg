@@ -3474,11 +3474,16 @@ const themePropMats = {
   }),
   serverLedCyan: new THREE.MeshBasicMaterial({ color: 0x7df9ff }),
   serverLedAmber: new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
-  iceCrystal: new THREE.MeshPhysicalMaterial({
-    color: 0x7dd3fc, emissive: 0x0284c7, emissiveIntensity: 0.48,
-    roughness: 0.10, metalness: 0.12, clearcoat: 1.0,
-    transparent: true, opacity: 0.84
-  }),
+  iceCrystal: IS_MOBILE_TOUCH
+    ? new THREE.MeshStandardMaterial({
+        color: 0x7dd3fc, emissive: 0x0284c7, emissiveIntensity: 0.48,
+        roughness: 0.14, metalness: 0.15, transparent: true, opacity: 0.84
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0x7dd3fc, emissive: 0x0284c7, emissiveIntensity: 0.48,
+        roughness: 0.10, metalness: 0.12, clearcoat: 1.0,
+        transparent: true, opacity: 0.84
+      }),
 
   // Theme 2：和風電腦都市（朱紅鳥居、發光粉櫻、石燈籠、霓虹亭台）
   toriiRed: new THREE.MeshStandardMaterial({
@@ -3510,10 +3515,19 @@ const themePropMats = {
   neonPink: new THREE.MeshBasicMaterial({ color: 0xf472b6 }),
 
   // Theme 3：中樞軀幹／心臟領域（青白水晶柱、粉紫神經節點與光管、懸浮數據方尖碑）
-  bodyCrystal: new THREE.MeshPhysicalMaterial({
-    color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.46,
-    roughness: 0.08, metalness: 0.12, clearcoat: 1.0,
-    transparent: true, opacity: 0.78
+  bodyCrystal: IS_MOBILE_TOUCH
+    ? new THREE.MeshStandardMaterial({
+        color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.46,
+        roughness: 0.12, metalness: 0.15, transparent: true, opacity: 0.78
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.46,
+        roughness: 0.08, metalness: 0.12, clearcoat: 1.0,
+        transparent: true, opacity: 0.78
+      }),
+  neuralOrbShared: new THREE.MeshStandardMaterial({
+    color: 0xf0abfc, emissive: 0xd946ef, emissiveIntensity: 1.1,
+    roughness: 0.18, metalness: 0.15, transparent: true, opacity: 0.88
   }),
   bodyCoreWhite: new THREE.MeshBasicMaterial({
     color: 0xf0f9ff, transparent: true, opacity: 0.90,
@@ -3582,13 +3596,40 @@ function createVoidHazardCell(wx, floorY, wz) {
   return g;
 }
 
+// 共用幾何體快取（避免換區生成 Chunk 時重複建立 BoxGeometry / EdgesGeometry 觸發 GC 與掉幀）
+const _cachedBoxAndEdges = new Map();
+function getCachedBoxAndEdges(w, h, d) {
+  const key = `${w}_${h}_${d}`;
+  let entry = _cachedBoxAndEdges.get(key);
+  if (!entry) {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const edgeGeo = new THREE.EdgesGeometry(geo);
+    entry = { geo, edgeGeo };
+    _cachedBoxAndEdges.set(key, entry);
+  }
+  return entry;
+}
+
+const _serverSharedGeos = (() => {
+  const holoGeo = new THREE.PlaneGeometry(1.65, 1.05);
+  return {
+    rack1: new THREE.BoxGeometry(1.15, 2.8, 0.85),
+    rack2: new THREE.BoxGeometry(0.95, 1.65, 0.8),
+    led: new THREE.BoxGeometry(0.75, 0.06, 0.04),
+    holo: holoGeo,
+    holoEdge: new THREE.EdgesGeometry(holoGeo),
+    neuralSocket: new THREE.CylinderGeometry(0.82, 1.15, 0.36, 10),
+    neuralOrb: new THREE.IcosahedronGeometry(0.68, IS_MOBILE_TOUCH ? 1 : 2)
+  };
+})();
+
 function addCubeWithNeonEdge(parent, w, h, d, x, y, z, mat) {
-  const geo = new THREE.BoxGeometry(w, h, d);
+  const { geo, edgeGeo } = getCachedBoxAndEdges(w, h, d);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set(x, y, z);
-  mesh.castShadow = true;
+  mesh.castShadow = !IS_MOBILE_TOUCH;
   mesh.receiveShadow = true;
-  const edge = new THREE.LineSegments(new THREE.EdgesGeometry(geo), themePropMats.dataCubeEdge);
+  const edge = new THREE.LineSegments(edgeGeo, themePropMats.dataCubeEdge);
   mesh.add(edge);
   parent.add(mesh);
   return mesh;
@@ -3629,34 +3670,34 @@ function createHeelServerWreckage(wx, surfY, wz, rng, obstacles) {
   g.position.set(wx, surfY, wz);
   g.rotation.y = rng * Math.PI * 2;
 
-  const rack1 = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.8, 0.85), themePropMats.serverChassis);
+  const rack1 = new THREE.Mesh(_serverSharedGeos.rack1, themePropMats.serverChassis);
   rack1.position.set(-0.35, 1.32, 0);
   rack1.rotation.z = 0.14;
-  rack1.castShadow = true;
-  attachWorldOutline(rack1, 0.022, 0x050b18);
+  rack1.castShadow = !IS_MOBILE_TOUCH;
+  if (!IS_MOBILE_TOUCH) attachWorldOutline(rack1, 0.022, 0x050b18);
   g.add(rack1);
 
-  for (let i = 0; i < 4; i++) {
+  const ledCount = IS_MOBILE_TOUCH ? 2 : 4;
+  for (let i = 0; i < ledCount; i++) {
     const led = new THREE.Mesh(
-      new THREE.BoxGeometry(0.75, 0.06, 0.04),
+      _serverSharedGeos.led,
       i === 1 ? themePropMats.serverLedAmber : themePropMats.serverLedCyan
     );
     led.position.set(0, -0.7 + i * 0.52, 0.43);
     rack1.add(led);
   }
 
-  const rack2 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.65, 0.8), themePropMats.serverChassis);
+  const rack2 = new THREE.Mesh(_serverSharedGeos.rack2, themePropMats.serverChassis);
   rack2.position.set(0.68, 0.72, 0.25);
   rack2.rotation.set(0.22, 0.4, -0.32);
-  attachWorldOutline(rack2, 0.02, 0x050b18);
+  if (!IS_MOBILE_TOUCH) attachWorldOutline(rack2, 0.02, 0x050b18);
   g.add(rack2);
 
-  // 破損浮空全息數據面板
-  const holoGeo = new THREE.PlaneGeometry(1.65, 1.05);
-  const holo = new THREE.Mesh(holoGeo, themePropMats.serverHolo);
+  // 破損浮空全息數據面板（複用共用幾何體與線框）
+  const holo = new THREE.Mesh(_serverSharedGeos.holo, themePropMats.serverHolo);
   holo.position.set(0.15, 2.35, 0.58);
   holo.rotation.set(-0.08, 0.25, 0.08);
-  const holoEdge = new THREE.LineSegments(new THREE.EdgesGeometry(holoGeo), themePropMats.dataCubeEdge);
+  const holoEdge = new THREE.LineSegments(_serverSharedGeos.holoEdge, themePropMats.dataCubeEdge);
   holo.add(holoEdge);
   g.add(holo);
 
@@ -3843,21 +3884,13 @@ function createBodyNeuralNode(wx, surfY, wz, rng, obstacles, chunkAnimated) {
   const g = new THREE.Group();
   g.position.set(wx, surfY, wz);
 
-  const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 1.15, 0.36, 12), themePropMats.neuralNodeBase);
+  const socket = new THREE.Mesh(_serverSharedGeos.neuralSocket, themePropMats.neuralNodeBase);
   socket.position.y = 0.18;
   g.add(socket);
 
-  // 獨立實例材質以支持個別相位的呼吸脈動發光
-  const orbMat = new THREE.MeshStandardMaterial({
-    color: 0xf0abfc,
-    emissive: 0xd946ef,
-    emissiveIntensity: 1.1,
-    roughness: 0.18,
-    metalness: 0.15,
-    transparent: true,
-    opacity: 0.88
-  });
-  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.68, 2), orbMat);
+  // 複用共用材質避免換區觸發著色器重編譯（保留縮放呼吸脈動）
+  const orbMat = themePropMats.neuralOrbShared;
+  const orb = new THREE.Mesh(_serverSharedGeos.neuralOrb, orbMat);
   orb.position.y = 1.65;
   g.add(orb);
 
@@ -4549,7 +4582,8 @@ function buildChunk(cx, cz, onChunkSpawnEnemies) {
           chunkFountains.push(fObj);
           obstacles.push({ type: 'circle', x: wx, z: wz, r: 1.35 });
         } else if (!isSpawnSafe && !isRamp && !isProtected) {
-          if (rng > 0.62) {
+          const propThreshold = IS_MOBILE_TOUCH ? 0.71 : 0.62;
+          if (rng > propThreshold) {
             const propRng = hash2D(gx * 2.3 + themeIdx * 7.1, gz * 4.1 + themeIdx * 3.3);
             const prevObsLen = obstacles.length;
             group.add(createThemedPlatformProp(themeIdx, wx, surfY, wz, propRng, obstacles, climbables, chunkAnimated));
@@ -4603,10 +4637,10 @@ function buildChunk(cx, cz, onChunkSpawnEnemies) {
         // 房間內部空洞坑洞：保持透明深淵視野並加上全息電子警戒框線與深淵數據波紋
         group.add(createVoidHazardCell(wx, info.floorY, wz));
       } else {
-        // 平台外圍淵谷裝飾（依 4 大 SE.RA.PH 主題專屬生成）
+        // 平台外圍淵谷裝飾（行動版適度減量 50% 非關鍵背景裝飾，維持換區 60 FPS）
         const decoRoll = hash2D(gx + 19, gz + 23);
         const baseY = currentStageFloorY - 2.6 + (hash2D(gx, gz) - 0.5) * 2.2;
-        if (decoRoll > 0.58) {
+        if (decoRoll > (IS_MOBILE_TOUCH ? 0.78 : 0.58)) {
           group.add(createThemedValleyProp(themeIdx, wx, baseY, wz, decoRoll, chunkCrystals));
         }
       }
@@ -4628,13 +4662,28 @@ export function updateWorldChunks(playerX, playerZ, onChunkSpawnEnemies) {
   const centerCz = Math.floor((gz + 1) / 3);
 
   const needed = new Set();
+  const pendingToBuild = [];
   for (let dx = -CONFIG.VIEW_CHUNKS; dx <= CONFIG.VIEW_CHUNKS; dx++) {
     for (let dz = -CONFIG.VIEW_CHUNKS; dz <= CONFIG.VIEW_CHUNKS; dz++) {
       const cx = centerCx + dx;
       const cz = centerCz + dz;
       const key = `${cx},${cz}`;
       needed.add(key);
-      if (!activeChunks.has(key)) buildChunk(cx, cz, onChunkSpawnEnemies);
+      if (!activeChunks.has(key)) {
+        pendingToBuild.push({ cx, cz, distSq: dx * dx + dz * dz });
+      }
+    }
+  }
+  if (pendingToBuild.length > 0) {
+    if (IS_MOBILE_TOUCH && activeChunks.size > 0) {
+      // 行動版換區串流建置：優先生成玩家腳下最近的 1 個區塊，避免同幀建置多區塊造成 60→40 FPS 掉幀
+      pendingToBuild.sort((a, b) => a.distSq - b.distSq);
+      const nextChunk = pendingToBuild[0];
+      buildChunk(nextChunk.cx, nextChunk.cz, onChunkSpawnEnemies);
+    } else {
+      for (let i = 0; i < pendingToBuild.length; i++) {
+        buildChunk(pendingToBuild[i].cx, pendingToBuild[i].cz, onChunkSpawnEnemies);
+      }
     }
   }
   for (const [key, data] of activeChunks.entries()) {

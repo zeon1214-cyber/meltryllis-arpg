@@ -1075,10 +1075,12 @@ const mobileCamState = {
   touchId: null,
   lastX: 0,
   lastY: 0,
-  manualHoldTimer: 0
+  manualHoldTimer: 0,
+  autoLockEnabled: true,
+  recenterTimer: 0
 };
 if (IS_MOBILE_TOUCH && typeof document !== 'undefined' && document.body) {
-  document.body.classList.add('mobile-touch');
+  document.body.classList.add('mobile-touch', 'is-mobile');
 }
 
 let isTalentModalOpen = false;
@@ -1122,6 +1124,28 @@ function resetHeldInputs(clearKeyboard = false) {
   }
 }
 
+function syncMobilePauseTools() {
+  const bAsc1 = document.getElementById('btn-pause-asc1');
+  const bAsc3 = document.getElementById('btn-pause-asc3');
+  if (bAsc1) bAsc1.classList.toggle('active', player.ascension === 1);
+  if (bAsc3) bAsc3.classList.toggle('active', player.ascension === 3);
+
+  const bTheme = document.getElementById('btn-pause-theme');
+  if (bTheme) {
+    const info = getCurrentThemeInfo();
+    const shortName = info && info.name ? info.name.split(' // ')[0] : '場景主題';
+    bTheme.textContent = `✦ 主題(${(info ? info.index : 0) + 1}/4 ${shortName})`;
+  }
+
+  const pCount = document.getElementById('pause-talent-count');
+  if (pCount) pCount.textContent = `${getTotalTalentCount()} 項`;
+  const drawer = document.getElementById('pause-talent-drawer');
+  const srcList = document.getElementById('talent-list-body');
+  if (drawer && srcList) {
+    drawer.innerHTML = srcList.innerHTML;
+  }
+}
+
 function openPauseModal() {
   if (!isGameStarted || isTalentModalOpen || isGalleryOpen()) return;
   isPauseModalOpen = true;
@@ -1130,6 +1154,7 @@ function openPauseModal() {
     document.exitPointerLock();
   }
   refreshGalleryBadges();
+  syncMobilePauseTools();
   const el = document.getElementById('pause-modal');
   if (el) el.classList.add('show');
 }
@@ -2525,6 +2550,8 @@ function openDevFloorPanel() {
       }
     };
   }
+  // 開啟 DEV MODE 時才顯示 FPS 計數器（桌機與手機通用規則）
+  document.body.classList.add('dev-mode-open');
   if (IS_MOBILE_TOUCH) {
     // 行動裝置預設以頂部精簡按鈕收合 DEV MODE 面板，避免遮擋右側虛擬按鍵群
     devPanelEl.style.display = 'none';
@@ -2684,15 +2711,75 @@ window.addEventListener('keyup', e => {
     const label = isFs ? '⛶ 退出全螢幕' : '⛶ 全螢幕';
     const b1 = document.getElementById('btn-title-fullscreen');
     const b2 = document.getElementById('btn-hud-fullscreen');
+    const b3 = document.getElementById('btn-pause-fullscreen');
     if (b1) b1.textContent = label;
     if (b2) b2.textContent = label;
+    if (b3) b3.textContent = label;
   };
   const btnTitleFs = document.getElementById('btn-title-fullscreen');
   const btnHudFs = document.getElementById('btn-hud-fullscreen');
+  const btnPauseFs = document.getElementById('btn-pause-fullscreen');
   if (btnTitleFs) btnTitleFs.onclick = toggleFullscreen;
   if (btnHudFs) btnHudFs.onclick = toggleFullscreen;
+  if (btnPauseFs) btnPauseFs.onclick = toggleFullscreen;
   document.addEventListener('fullscreenchange', syncFsLabels);
   document.addEventListener('webkitfullscreenchange', syncFsLabels);
+
+  // 行動版精簡左上角 ☰ 選單按鈕 ＋ 暫停選單收合工具列綁定
+  const btnMobMenu = document.getElementById('btn-mobile-menu');
+  if (btnMobMenu) {
+    btnMobMenu.onclick = (e) => {
+      e.stopPropagation();
+      SoundFX.playSlash(580, 0.08);
+      openPauseModal();
+    };
+  }
+  const btnPauseAsc1 = document.getElementById('btn-pause-asc1');
+  if (btnPauseAsc1) {
+    btnPauseAsc1.onclick = () => {
+      closePauseModal();
+      switchAscension(1, true);
+    };
+  }
+  const btnPauseAsc3 = document.getElementById('btn-pause-asc3');
+  if (btnPauseAsc3) {
+    btnPauseAsc3.onclick = () => {
+      closePauseModal();
+      switchAscension(3, true);
+    };
+  }
+  const btnPauseTheme = document.getElementById('btn-pause-theme');
+  if (btnPauseTheme) {
+    btnPauseTheme.onclick = () => {
+      const origThemeBtn = document.getElementById('btn-cycle-theme');
+      if (origThemeBtn) origThemeBtn.click();
+      syncMobilePauseTools();
+    };
+  }
+  const btnPauseBgmNext = document.getElementById('btn-pause-bgm-next');
+  if (btnPauseBgmNext) {
+    btnPauseBgmNext.onclick = () => {
+      LocalBGM.next();
+      SoundFX.playSlash(640, 0.06);
+    };
+  }
+  const btnPauseTalents = document.getElementById('btn-pause-talents');
+  const pauseTalentDrawer = document.getElementById('pause-talent-drawer');
+  if (btnPauseTalents && pauseTalentDrawer) {
+    btnPauseTalents.onclick = () => {
+      syncMobilePauseTools();
+      pauseTalentDrawer.classList.toggle('open');
+      SoundFX.playSlash(600, 0.06);
+    };
+  }
+  const btnPauseReset = document.getElementById('btn-pause-reset');
+  if (btnPauseReset) {
+    btnPauseReset.onclick = () => {
+      closePauseModal();
+      const origReset = document.getElementById('btn-reset-save');
+      if (origReset) origReset.click();
+    };
+  }
 
   if (!IS_MOBILE_TOUCH) return;
 
@@ -2831,6 +2918,49 @@ window.addEventListener('keyup', e => {
   }, () => {
     releaseShiftControl();
   });
+
+  // 2.5 右側精簡鏡頭輔助鍵：自動鎖定／自由視角切換 ＋ ↻ 視角回正
+  const btnAutoLock = document.getElementById('touch-btn-autolock');
+  const lblAutoLock = document.getElementById('touch-lbl-autolock');
+  if (btnAutoLock) {
+    btnAutoLock.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      SoundFX.unlock();
+      btnAutoLock.classList.add('pressed');
+      mobileCamState.autoLockEnabled = !mobileCamState.autoLockEnabled;
+      btnAutoLock.classList.toggle('active', mobileCamState.autoLockEnabled);
+      if (lblAutoLock) lblAutoLock.textContent = mobileCamState.autoLockEnabled ? '鎖定' : '自由';
+      if (!mobileCamState.autoLockEnabled) {
+        player.lockedTarget = null;
+        SoundFX.playSlash(440, 0.06);
+        showBanner('自由視角模式', '已解除自動鎖定，方便跑圖探索與尋找樓梯', 1400, false);
+      } else {
+        mobileCamState.manualHoldTimer = 0;
+        SoundFX.playSkillChime(620, 1040);
+        showBanner('自動鎖定已開啟', '鏡頭將自動追蹤最近敵人或 BOSS', 1400, false);
+      }
+    }, { passive: false });
+    const endLockBtn = () => btnAutoLock.classList.remove('pressed');
+    btnAutoLock.addEventListener('touchend', endLockBtn, { passive: true });
+    btnAutoLock.addEventListener('touchcancel', endLockBtn, { passive: true });
+  }
+
+  const btnRecenter = document.getElementById('touch-btn-recenter');
+  if (btnRecenter) {
+    btnRecenter.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      SoundFX.unlock();
+      btnRecenter.classList.add('pressed');
+      mobileCamState.recenterTimer = 0.36;
+      mobileCamState.manualHoldTimer = 0.45;
+      SoundFX.playSlash(720, 0.06);
+    }, { passive: false });
+    const endRecenterBtn = () => btnRecenter.classList.remove('pressed');
+    btnRecenter.addEventListener('touchend', endRecenterBtn, { passive: true });
+    btnRecenter.addEventListener('touchcancel', endRecenterBtn, { passive: true });
+  }
 
   // 3. 螢幕空白處單指滑動微調視角（僅監聽畫布本身，不干擾搖桿與按鍵）
   renderer.domElement.addEventListener('touchstart', (e) => {
@@ -4097,6 +4227,8 @@ function updateHUD() {
   document.getElementById('np-text').textContent = `${Math.floor(player.np)}%`;
   document.getElementById('talent-count-text').textContent = `${getTotalTalentCount()} 項`;
   document.getElementById('shard-status').textContent = `${floorState.shardsCollected} / ${floorState.targetShards}`;
+  const killMobEl = document.getElementById('kill-val-mob');
+  if (killMobEl) killMobEl.textContent = player.kills;
   // 動態切換 F 技能名稱（靈基 1：完全流體 / 靈基 3：嗜虐體質）
   const nameF = document.getElementById('name-f');
   if (nameF) {
@@ -6942,29 +7074,48 @@ function animateFrame() {
     if (mobileCamState.manualHoldTimer > 0) {
       mobileCamState.manualHoldTimer = Math.max(0, mobileCamState.manualHoldTimer - dt);
     }
-    // 行動裝置預設自動鎖定最近存活敵人（優先鎖定 BOSS／中級 BOSS），解放雙手專注走位與技能
+    if (mobileCamState.recenterTimer > 0) {
+      mobileCamState.recenterTimer = Math.max(0, mobileCamState.recenterTimer - dt);
+      let dYaw = player.yaw - camState.yaw;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      camState.yaw += dYaw * Math.min(1, dt * 13.5);
+      camState.pitch += (DEFAULT_CAM_PITCH - camState.pitch) * Math.min(1, dt * 11.0);
+    }
+    // 行動裝置自動鎖定（僅在開啟「鎖定」模式時生效；切換為「自由」時解除鎖定方便跑圖找樓梯）
     if (IS_MOBILE_TOUCH && !camState.inspectMode && player.state !== 'npMeltout') {
-      const curLockInvalid = !player.lockedTarget || player.lockedTarget.hp <= 0 || player.lockedTarget.dyingTimer > 0 || !enemies.includes(player.lockedTarget);
-      if (curLockInvalid) {
-        let bestTarget = null;
-        let bestScore = Infinity;
-        for (let i = 0; i < enemies.length; i++) {
-          const en = enemies[i];
-          if (!en || en.hp <= 0 || en.dyingTimer > 0) continue;
-          const d = getEnemyDist(en, player.pos);
-          if (d > 26.0) continue;
-          const priorityBias = (en.isBoss || en.kind === 'kiaraBoss') ? 0.55 : (en.isMidBoss ? 0.72 : 1.0);
-          const score = d * priorityBias;
-          if (score < bestScore) {
-            bestScore = score;
-            bestTarget = en;
+      if (mobileCamState.autoLockEnabled) {
+        const curLockInvalid = !player.lockedTarget || player.lockedTarget.hp <= 0 || player.lockedTarget.dyingTimer > 0 || !enemies.includes(player.lockedTarget);
+        if (curLockInvalid) {
+          let bestTarget = null;
+          let bestScore = Infinity;
+          for (let i = 0; i < enemies.length; i++) {
+            const en = enemies[i];
+            if (!en || en.hp <= 0 || en.dyingTimer > 0) continue;
+            const d = getEnemyDist(en, player.pos);
+            if (d > 26.0) continue;
+            const priorityBias = (en.isBoss || en.kind === 'kiaraBoss') ? 0.55 : (en.isMidBoss ? 0.72 : 1.0);
+            const score = d * priorityBias;
+            if (score < bestScore) {
+              bestScore = score;
+              bestTarget = en;
+            }
           }
+          player.lockedTarget = bestTarget;
         }
-        player.lockedTarget = bestTarget;
+      } else {
+        if (player.lockedTarget) player.lockedTarget = null;
+        // 自由視角跑圖期間：未手動滑動且正在奔跑時，鏡頭極柔和地跟隨角色前方方向
+        if (mobileCamState.touchId === null && mobileCamState.manualHoldTimer <= 0 && mobileCamState.recenterTimer <= 0 && hasMoveInput) {
+          let freeDiff = player.yaw - camState.yaw;
+          while (freeDiff < -Math.PI) freeDiff += Math.PI * 2;
+          while (freeDiff > Math.PI) freeDiff -= Math.PI * 2;
+          camState.yaw += freeDiff * Math.min(1, dt * 1.45);
+        }
       }
     }
 
-    if (player.lockedTarget && player.lockedTarget.hp > 0 && !camState.inspectMode && !camState.isDragging && mobileCamState.touchId === null && mobileCamState.manualHoldTimer <= 0) {
+    if (player.lockedTarget && player.lockedTarget.hp > 0 && !camState.inspectMode && !camState.isDragging && mobileCamState.touchId === null && mobileCamState.manualHoldTimer <= 0 && mobileCamState.recenterTimer <= 0) {
       const desiredYaw = Math.atan2(
         player.lockedTarget.group.position.x - player.pos.x,
         player.lockedTarget.group.position.z - player.pos.z
