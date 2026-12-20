@@ -859,6 +859,24 @@
     }
     .tl-item.rarity-gold { border-left-color: #fbbf24; background: rgba(62, 42, 16, 0.45); }
     .tl-item.rarity-purple { border-left-color: #c084fc; background: rgba(50, 20, 78, 0.45); }
+    .tl-item.synergy-card {
+      border: 1px solid rgba(251, 191, 36, 0.72);
+      border-left: 3px solid #fde047;
+      background: linear-gradient(120deg, rgba(84, 52, 14, 0.62), rgba(22, 34, 76, 0.78));
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.24);
+    }
+    .synergy-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-family: monospace;
+      font-size: 9.5px;
+      font-weight: 900;
+      letter-spacing: 0.8px;
+      background: linear-gradient(90deg, #f59e0b, #fde047);
+      color: #1e1508;
+      box-shadow: 0 0 8px rgba(253, 224, 71, 0.65);
+    }
     .tl-item-top {
       display: flex;
       justify-content: space-between;
@@ -1269,6 +1287,30 @@
       background: linear-gradient(90deg, rgba(37, 56, 118, 0.95), rgba(88, 28, 102, 0.94));
       color: #fffbeb;
     }
+    .title-sub-pair {
+      display: flex;
+      gap: 6px;
+      width: 100%;
+      flex: 1;
+    }
+    .title-sub-pair .title-sub-btn {
+      flex: 1;
+      min-width: 0;
+      padding-left: 4px;
+      padding-right: 4px;
+      font-size: 12px;
+      letter-spacing: 0.3px;
+    }
+    .title-author-btn {
+      border-color: rgba(244, 114, 182, 0.62);
+      background: linear-gradient(90deg, rgba(64, 18, 56, 0.88), rgba(24, 34, 78, 0.90));
+      color: #fce7f3;
+    }
+    .title-author-btn:hover {
+      border-color: #fde047;
+      background: linear-gradient(90deg, rgba(102, 24, 82, 0.94), rgba(36, 54, 114, 0.94));
+      color: #fffbeb;
+    }
 
     @media (max-height: 760px), (max-width: 1280px) {
       .title-hub {
@@ -1289,10 +1331,10 @@
       .title-sub-btn { padding: 6px 8px; font-size: 12px; }
     }
 
-    #guide-modal, #patch-notes-modal {
+    #guide-modal, #patch-notes-modal, #author-modal {
       position: fixed;
       inset: 0;
-      z-index: 125;
+      z-index: 126;
       background: rgba(4, 10, 26, 0.86);
       backdrop-filter: blur(10px);
       display: none;
@@ -1301,7 +1343,7 @@
       padding: 20px;
     }
 
-    #guide-modal.show, #patch-notes-modal.show { display: flex; }
+    #guide-modal.show, #patch-notes-modal.show, #author-modal.show { display: flex; }
     .guide-box {
       width: 620px;
       max-width: 94vw;
@@ -1435,6 +1477,232 @@
     .patch-list li { margin-bottom: 6px; }
     .patch-list li:last-child { margin-bottom: 0; }
     .patch-list b { color: #fde68a; }
+
+    /* ================= 8 週年紀念「作者的話 / 謝誌」玻璃擬態彈窗 ================= */
+    .author-box {
+      width: min(780px, 94vw);
+      max-height: 88vh;
+      overflow-y: auto;
+      background: linear-gradient(150deg, rgba(12, 22, 54, 0.94) 0%, rgba(36, 14, 52, 0.95) 100%);
+      border: 1.5px solid rgba(253, 224, 71, 0.68);
+      border-radius: 16px;
+      padding: 22px 24px 20px;
+      box-shadow: 0 18px 52px rgba(0, 0, 0, 0.86), 0 0 34px rgba(251, 191, 36, 0.22), inset 0 0 24px rgba(244, 114, 182, 0.12);
+      color: #f8fafc;
+    }
+    .author-grid {
+      display: grid;
+      grid-template-columns: minmax(210px, 42%) 1fr;
+      gap: 20px;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .author-photo-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .author-photo-frame {
+      width: 100%;
+      border-radius: 12px;
+      padding: 4px;
+      background: linear-gradient(135deg, rgba(254, 240, 138, 0.92), rgba(245, 158, 11, 0.68), rgba(125, 211, 252, 0.72));
+      box-shadow: 0 0 28px rgba(251, 191, 36, 0.48), 0 8px 24px rgba(0, 0, 0, 0.65);
+    }
+    .author-photo-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 290px;
+      object-fit: cover;
+      border-radius: 9px;
+      background: #060d1f;
+    }
+    .author-photo-cap {
+      font-family: monospace;
+      font-size: 11px;
+      color: #fde68a;
+      letter-spacing: 1.4px;
+      text-shadow: 0 0 10px rgba(251, 191, 36, 0.55);
+    }
+    .author-copy h3 {
+      margin: 0 0 12px;
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: 1.6px;
+      color: #fde047;
+      text-shadow: 0 0 14px rgba(251, 191, 36, 0.45);
+    }
+    .author-copy p {
+      margin: 0 0 10px;
+      font-size: 13.5px;
+      line-height: 1.78;
+      color: #e2e8f0;
+    }
+    .author-copy .author-disclaimer {
+      font-size: 12px;
+      color: #94a3b8;
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: rgba(8, 16, 38, 0.65);
+      border-left: 2.5px solid #38bdf8;
+    }
+    .author-copy .author-quote {
+      margin-top: 12px;
+      margin-bottom: 0;
+      font-family: 'Noto Serif TC', 'PMingLiU', Georgia, serif;
+      font-size: 14.5px;
+      font-weight: 700;
+      color: #fef3c7;
+      text-shadow: 0 0 14px rgba(125, 249, 255, 0.45);
+    }
+    @media (max-width: 640px) {
+      .author-grid { grid-template-columns: 1fr; gap: 12px; }
+      .author-photo-frame img { max-height: 170px; }
+    }
+    body.mobile-touch .author-box {
+      padding: 14px 16px 12px;
+    }
+    body.mobile-touch .author-grid {
+      grid-template-columns: minmax(150px, 36%) 1fr;
+      gap: 14px;
+      margin-bottom: 10px;
+    }
+    body.mobile-touch .author-photo-frame img { max-height: 200px; }
+    body.mobile-touch .author-copy h3 { font-size: 15.5px; margin-bottom: 7px; }
+    body.mobile-touch .author-copy p { font-size: 11.5px; line-height: 1.56; margin-bottom: 6px; }
+    body.mobile-touch .author-copy .author-quote { font-size: 12.5px; margin-top: 6px; }
+
+    /* ================= 通關戰績結算卡（Run Summary Modal，適合截圖分享） ================= */
+    #run-summary-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 265;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: radial-gradient(circle at 50% 42%, rgba(16, 28, 66, 0.88) 0%, rgba(4, 8, 22, 0.94) 100%);
+      backdrop-filter: blur(10px);
+    }
+    #run-summary-modal.show { display: flex; }
+    .run-summary-card {
+      width: min(540px, 94vw);
+      max-height: 90vh;
+      overflow-y: auto;
+      background: linear-gradient(155deg, rgba(10, 22, 54, 0.96) 0%, rgba(28, 12, 46, 0.96) 100%);
+      border: 2px solid rgba(253, 224, 71, 0.78);
+      border-radius: 16px;
+      padding: 20px 24px 18px;
+      box-shadow: 0 0 48px rgba(56, 189, 248, 0.28), 0 0 36px rgba(251, 191, 36, 0.26), inset 0 0 24px rgba(125, 249, 255, 0.12);
+      color: #f8fafc;
+      text-align: center;
+    }
+    .rs-top-tag {
+      font-family: monospace;
+      font-size: 11px;
+      letter-spacing: 3px;
+      color: #7dd3fc;
+      margin-bottom: 4px;
+    }
+    .rs-title {
+      font-size: 23px;
+      font-weight: 900;
+      letter-spacing: 2px;
+      color: #fef08a;
+      text-shadow: 0 0 18px rgba(251, 191, 36, 0.65);
+      margin: 0 0 12px;
+    }
+    .rs-diff-badge {
+      display: inline-block;
+      padding: 4px 16px;
+      border-radius: 999px;
+      font-family: monospace;
+      font-size: 12.5px;
+      font-weight: 900;
+      letter-spacing: 1.8px;
+      margin-bottom: 14px;
+      border: 1.5px solid #fbbf24;
+      background: rgba(180, 83, 9, 0.35);
+      color: #fef08a;
+    }
+    .rs-diff-badge.casual { border-color: #38bdf8; background: rgba(14, 116, 144, 0.35); color: #bae6fd; }
+    .rs-diff-badge.seraph { border-color: #f43f5e; background: rgba(159, 18, 57, 0.45); color: #ffe4e6; box-shadow: 0 0 16px rgba(244, 63, 94, 0.55); }
+    .rs-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .rs-stat {
+      background: rgba(7, 18, 44, 0.78);
+      border: 1px solid rgba(92, 225, 230, 0.38);
+      border-radius: 10px;
+      padding: 10px 8px;
+    }
+    .rs-stat-label {
+      font-size: 10.5px;
+      color: #93c5fd;
+      letter-spacing: 0.6px;
+      margin-bottom: 4px;
+    }
+    .rs-stat-val {
+      font-family: monospace;
+      font-size: 20px;
+      font-weight: 900;
+      color: #ffffff;
+      text-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+    }
+    .rs-synergy-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      margin-bottom: 14px;
+      min-height: 22px;
+    }
+    .rs-footer-mark {
+      font-family: monospace;
+      font-size: 10px;
+      letter-spacing: 2px;
+      color: #94a3b8;
+      margin-bottom: 12px;
+    }
+    .rs-btn-row {
+      display: flex;
+      gap: 10px;
+    }
+    .rs-btn-row button {
+      flex: 1;
+      padding: 9px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .rs-btn-secondary {
+      border: 1px solid rgba(148, 163, 184, 0.48);
+      background: rgba(15, 23, 42, 0.85);
+      color: #e2e8f0;
+    }
+    body.mobile-touch .run-summary-card { padding: 12px 14px; }
+    body.mobile-touch .rs-title { font-size: 17px; margin-bottom: 6px; }
+    body.mobile-touch .rs-diff-badge { margin-bottom: 8px; padding: 2px 12px; font-size: 11px; }
+    body.mobile-touch .rs-grid { gap: 6px; margin-bottom: 8px; }
+    body.mobile-touch .rs-stat { padding: 6px 5px; }
+    body.mobile-touch .rs-stat-val { font-size: 16px; }
+    .gallery-summary-btn {
+      padding: 6px 12px;
+      border-radius: 7px;
+      border: 1px solid rgba(253, 224, 71, 0.72);
+      background: linear-gradient(90deg, rgba(120, 53, 15, 0.85), rgba(30, 58, 138, 0.85));
+      color: #fef08a;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .gallery-summary-btn:hover { filter: brightness(1.14); }
 
     /* ================= 一次性啟動標題畫面（Startup Splash Screen） ================= */
     #startup-splash {
@@ -3652,11 +3920,11 @@
       transform: scale(0.95);
     }
 
-    /* 2. 右上角小地圖縮小至 96×96、頂部整合 FLOOR - XX、下方精簡兩行不撞虛擬鍵 */
+    /* 2. 右上角小地圖縮小至 96×96、頂部整合 FLOOR - XX、下方精簡兩行完整收束在安全邊界內 */
     body.mobile-touch #hud-top-right {
       top: max(6px, env(safe-area-inset-top));
-      right: max(8px, env(safe-area-inset-right));
-      width: 106px;
+      right: max(12px, env(safe-area-inset-right));
+      width: 122px;
       display: flex;
       flex-direction: column;
       align-items: flex-end;
@@ -3686,14 +3954,15 @@
       display: block;
     }
     body.mobile-touch #objective-box {
-      width: 106px;
+      width: 122px;
       margin-top: 3px;
-      padding: 3px 5px;
-      font-size: 9.5px;
+      padding: 3px 10px 3px 6px;
+      font-size: 8.5px;
       line-height: 1.28;
       border-radius: 5px;
       border-right-width: 2px;
       text-align: left;
+      overflow: hidden;
     }
     body.mobile-touch #objective-box .obj-shard-row {
       display: flex;
@@ -3703,8 +3972,11 @@
       white-space: nowrap;
     }
     body.mobile-touch #objective-box .obj-shard-row svg {
-      width: 11px;
-      height: 11px;
+      width: 10px;
+      height: 10px;
+    }
+    body.mobile-touch #objective-box .mob-hide-word {
+      display: none;
     }
     body.mobile-touch #objective-box .obj-goal-line {
       white-space: nowrap;
@@ -4376,14 +4648,17 @@
           <button id="btn-game-start" class="start-main-btn">GAME START // 開始遊戲</button>
         </div>
 
-        <!-- 右欄（40%）：垂直排列記憶相簿 / 操作說明 / 更新日誌 / 切換背景圖，與左欄齊平 -->
+        <!-- 右欄（40%）：垂直排列記憶相簿 / 操作說明 / (更新日誌＋作者的話並排) / 切換背景圖，與左欄完全齊平 -->
         <div class="title-right-dock">
           <button id="btn-title-gallery" class="title-gallery-btn">
             <span>✦ 記憶相簿 (GALLERY)</span>
             <span class="gallery-prog-pill" id="gallery-progress-title">1 / 17</span>
           </button>
           <button id="btn-open-guide" class="title-sub-btn">📖 操作說明</button>
-          <button id="btn-open-patch-notes" class="title-sub-btn title-patch-btn">📜 更新日誌</button>
+          <div class="title-sub-pair">
+            <button id="btn-open-patch-notes" class="title-sub-btn title-patch-btn">📜 更新日誌</button>
+            <button id="btn-open-author" class="title-sub-btn title-author-btn">💌 作者的話</button>
+          </div>
           <button id="btn-toggle-title-bg" class="title-sub-btn">🖼 切換背景圖</button>
         </div>
       </div>
@@ -4448,6 +4723,69 @@
         </div>
       </div>
       <button id="btn-close-patch-notes" class="start-main-btn" style="padding:9px 0; font-size:14px; margin:0;">關閉日誌</button>
+    </div>
+  </div>
+
+  <!-- 8 週年紀念「作者的話 / 謝誌」玻璃擬態彈窗 -->
+  <div id="author-modal">
+    <div class="author-box">
+      <div class="author-grid">
+        <div class="author-photo-wrap">
+          <div class="author-photo-frame">
+            <img src="./assets/cg/author_melt_20181224.png" alt="2018/12/24 平安夜召喚 Meltryllis 紀念截圖" />
+          </div>
+          <div class="author-photo-cap">2018.12.24 ➔ 2026.12.24 // 8TH ANNIVERSARY</div>
+        </div>
+        <div class="author-copy">
+          <h3>ABOUT // 致 8 年前的平安夜</h3>
+          <p>2018 年 12 月 24 日，Meltryllis 在平安夜來到了我的迦勒底。</p>
+          <p>八年後的今天（2026/12/24），為了紀念這段珍貴的陪伴，我將心中的深海電腦樂土 SE.RA.PH 化作這部 3D 網頁 ARPG 同人作品。</p>
+          <p class="author-disclaimer">本作純屬非營利粉絲二次創作，角色、音樂與相關設定版權皆歸屬 TYPE-MOON / FGO Project。</p>
+          <p class="author-quote">感謝每一位前來遊玩的御主——<br />「總有一天，讓我們在電子之海再次相遇吧。」</p>
+        </div>
+      </div>
+      <button id="btn-close-author" class="start-main-btn" style="padding:8px 0; font-size:13.5px; margin:0;">關閉謝誌</button>
+    </div>
+  </div>
+
+  <!-- 通關戰績結算卡（Run Summary：適合玩家截圖分享） -->
+  <div id="run-summary-modal">
+    <div class="run-summary-card">
+      <div class="rs-top-tag">SE.RA.PH OPERATION COMPLETE // 戰鬥結算</div>
+      <h2 class="rs-title">✦ 終章通關戰績紀錄 ✦</h2>
+      <div class="rs-diff-badge" id="rs-diff-badge">STANDARD // 標準挑戰</div>
+      <div class="rs-grid">
+        <div class="rs-stat">
+          <div class="rs-stat-label">總耗時 (TIME)</div>
+          <div class="rs-stat-val" id="rs-time-val">00:00</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">總擊破數 (KILLS)</div>
+          <div class="rs-stat-val" id="rs-kills-val">0</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">極限迴避 (P.DODGE)</div>
+          <div class="rs-stat-val" id="rs-pdodge-val">0</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">最高連擊 (MAX HITS)</div>
+          <div class="rs-stat-val" id="rs-maxhits-val">0</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">習得靈基強化</div>
+          <div class="rs-stat-val" id="rs-talents-val">0 項</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">通關等級</div>
+          <div class="rs-stat-val" id="rs-level-val">LV.1</div>
+        </div>
+      </div>
+      <div class="rs-synergy-row" id="rs-synergy-row"></div>
+      <div class="rs-footer-mark">FATE/EXTRA CCC FAN ARPG // MELTRYLLIS · SE.RA.PH CLEAR RECORD</div>
+      <div class="rs-btn-row">
+        <button id="btn-rs-open-gallery" class="start-main-btn" style="padding:9px 10px; font-size:13px; margin:0;">✦ 前往記憶相簿</button>
+        <button id="btn-rs-close" class="rs-btn-secondary" type="button">關閉結算卡</button>
+      </div>
     </div>
   </div>
 
@@ -4612,7 +4950,7 @@
             <circle cx="0" cy="0" r="4.5" fill="#FFD1E3"/>
           </g>
         </svg>
-        <span>櫻花碎片：<span id="shard-status">0 / 4</span></span>
+        <span><span class="mob-hide-word">櫻花</span>碎片：<span id="shard-status">0 / 4</span></span>
         <span class="obj-kill-inline" style="display:none;">擊破 <b id="kill-val-mob">0</b></span>
       </div>
       <div class="obj-goal-line">目標：<span id="obj-status">擊敗守護敵人</span></div>
@@ -4695,6 +5033,7 @@
           <p>收集 SE.RA.PH 深海電腦樂土的記憶碎片與紀念主視覺（點擊已解鎖畫作進入全螢幕鑑賞）</p>
         </div>
         <div class="gallery-actions">
+          <button id="btn-gallery-summary" class="gallery-summary-btn" title="檢視最近一次通關戰績結算卡" style="display:none;">🏆 通關戰績</button>
           <button id="btn-gallery-epilogue" class="gallery-epilogue-btn" title="重溫已解鎖的通關後日談輪播演出">▶ 播放後日談輪播</button>
           <button id="btn-gallery-dev-toggle" class="gallery-dev-btn" title="測試快捷鍵：相簿內按 G">🛠 測試：一鍵全解鎖</button>
           <button id="btn-close-gallery" class="gallery-close-btn">✕ 關閉 [ESC]</button>

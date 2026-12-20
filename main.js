@@ -1000,6 +1000,9 @@ const player = {
   np: 100,
   kills: 0,
   comboCount: 0,
+  maxComboCount: 0,
+  perfectDodgeCount: 0,
+  runElapsedSec: 0,
   comboResetTimer: 0,
   state: 'idle',
   stateTimer: 0,
@@ -1217,6 +1220,9 @@ initGalleryUI({
       player.hp = player.maxHp;
       player.mp = player.maxMp;
       player.revivesRemaining = 1;
+      player.perfectDodgeCount = 0;
+      player.maxComboCount = 0;
+      player.runElapsedSec = 0;
       saveGameProgress();
       isGameStarted = false;
       resetHeldInputs(true);
@@ -1231,7 +1237,11 @@ initGalleryUI({
         pendingSeraphUnlockNotice = false;
         showBanner('最高難度解鎖！', '已永久解鎖 [ SE.RA.PH // 櫻之深淵 ] 難度（關閉相簿即可於標題畫面挑戰）', 3600, true);
       }
-      // 當 returnToGallery === true 時，gallery.js 會於此回呼後立即開啟記憶相簿，關閉相簿即回到標題畫面
+      // 謝幕輪播結束後開啟記憶相簿，並同步浮現適合截圖分享的「通關戰績結算卡」
+      syncGallerySummaryButton();
+      setTimeout(() => {
+        openRunSummaryModal(null, true);
+      }, 120);
       return;
     }
     if (!returnToGallery && isGameStarted) {
@@ -1763,9 +1773,156 @@ if (patchNotesModalEl) {
     if (e.target === patchNotesModalEl) patchNotesModalEl.classList.remove('show');
   });
 }
+
+// 8 週年紀念「作者的話 / 謝誌」彈窗互動（2018.12.24 ➔ 2026.12.24）
+const authorModalEl = document.getElementById('author-modal');
+const btnOpenAuthor = document.getElementById('btn-open-author');
+if (btnOpenAuthor && authorModalEl) {
+  btnOpenAuthor.onclick = () => {
+    SoundFX.playSkillChime(660, 1320);
+    authorModalEl.classList.add('show');
+  };
+}
+const btnCloseAuthor = document.getElementById('btn-close-author');
+if (btnCloseAuthor && authorModalEl) {
+  btnCloseAuthor.onclick = () => {
+    SoundFX.playSlash(580, 0.08);
+    authorModalEl.classList.remove('show');
+  };
+}
+if (authorModalEl) {
+  authorModalEl.addEventListener('click', (e) => {
+    if (e.target === authorModalEl) authorModalEl.classList.remove('show');
+  });
+}
+
+// =========================================================================
+// [RUN SUMMARY] 通關戰績結算卡（儲存最新通關紀錄、相簿入口重看、截圖分享）
+// =========================================================================
+const RUN_SUMMARY_STORAGE_KEY = 'meltryllis_ccc_last_run_summary';
+let lastRunSummary = null;
+try {
+  const rawSummary = localStorage.getItem(RUN_SUMMARY_STORAGE_KEY);
+  if (rawSummary) lastRunSummary = JSON.parse(rawSummary);
+} catch (e) {}
+
+function formatRunDuration(totalSec) {
+  const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function captureAndSaveRunSummary() {
+  const diff = getDifficultyConfig();
+  const synergies = getActiveSynergies();
+  const summary = {
+    diffId: diff ? diff.id : 'standard',
+    diffLabel: diff ? diff.label : 'STANDARD // 標準挑戰',
+    elapsedSec: Math.round(player.runElapsedSec || 0),
+    kills: player.kills || 0,
+    perfectDodges: player.perfectDodgeCount || 0,
+    maxHits: Math.max(player.maxComboCount || 0, player.comboCount || 0),
+    talentsCount: getTotalTalentCount(),
+    level: player.level || 1,
+    synergies: synergies.map(s => s.title)
+  };
+  lastRunSummary = summary;
+  try {
+    localStorage.setItem(RUN_SUMMARY_STORAGE_KEY, JSON.stringify(summary));
+  } catch (e) {}
+  syncGallerySummaryButton();
+  return summary;
+}
+
+function syncGallerySummaryButton() {
+  const btn = document.getElementById('btn-gallery-summary');
+  if (btn) {
+    btn.style.display = lastRunSummary ? 'inline-flex' : 'none';
+  }
+}
+
+function openRunSummaryModal(summaryData = null, fromClearFlow = false) {
+  const data = summaryData || lastRunSummary;
+  const modal = document.getElementById('run-summary-modal');
+  if (!modal || !data) return;
+
+  const badge = document.getElementById('rs-diff-badge');
+  if (badge) {
+    badge.className = `rs-diff-badge ${data.diffId || 'standard'}`;
+    badge.textContent = data.diffLabel || 'STANDARD // 標準挑戰';
+  }
+  const setText = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setText('rs-time-val', formatRunDuration(data.elapsedSec));
+  setText('rs-kills-val', String(data.kills ?? 0));
+  setText('rs-pdodge-val', String(data.perfectDodges ?? 0));
+  setText('rs-maxhits-val', String(data.maxHits ?? 0));
+  setText('rs-talents-val', `${data.talentsCount ?? 0} 項`);
+  setText('rs-level-val', `LV.${data.level ?? 1}`);
+
+  const synRow = document.getElementById('rs-synergy-row');
+  if (synRow) {
+    if (data.synergies && data.synergies.length > 0) {
+      synRow.innerHTML = data.synergies
+        .map(name => `<span class="synergy-pill">SYNERGY ACTIVE // ${name}</span>`)
+        .join('');
+    } else {
+      synRow.innerHTML = '';
+    }
+  }
+
+  const btnGoGal = document.getElementById('btn-rs-open-gallery');
+  if (btnGoGal) {
+    btnGoGal.style.display = fromClearFlow ? 'inline-block' : (isGalleryOpen() ? 'none' : 'inline-block');
+  }
+  modal.classList.add('show');
+}
+
+function closeRunSummaryModal() {
+  const modal = document.getElementById('run-summary-modal');
+  if (modal) modal.classList.remove('show');
+}
+
+const btnGallerySummary = document.getElementById('btn-gallery-summary');
+if (btnGallerySummary) {
+  btnGallerySummary.onclick = () => {
+    SoundFX.playSkillChime(660, 1280);
+    openRunSummaryModal(lastRunSummary, false);
+  };
+}
+const btnRsOpenGallery = document.getElementById('btn-rs-open-gallery');
+if (btnRsOpenGallery) {
+  btnRsOpenGallery.onclick = () => {
+    SoundFX.playSkillChime(580, 1080);
+    closeRunSummaryModal();
+    if (!isGalleryOpen()) openGalleryModal();
+  };
+}
+const btnRsClose = document.getElementById('btn-rs-close');
+if (btnRsClose) {
+  btnRsClose.onclick = () => {
+    SoundFX.playSlash(560, 0.08);
+    closeRunSummaryModal();
+  };
+}
+const runSummaryModalEl = document.getElementById('run-summary-modal');
+if (runSummaryModalEl) {
+  runSummaryModalEl.addEventListener('click', (e) => {
+    if (e.target === runSummaryModalEl) closeRunSummaryModal();
+  });
+}
+syncGallerySummaryButton();
+
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (patchNotesModalEl && patchNotesModalEl.classList.contains('show')) {
+    if (runSummaryModalEl && runSummaryModalEl.classList.contains('show')) {
+      closeRunSummaryModal();
+    } else if (authorModalEl && authorModalEl.classList.contains('show')) {
+      authorModalEl.classList.remove('show');
+    } else if (patchNotesModalEl && patchNotesModalEl.classList.contains('show')) {
       patchNotesModalEl.classList.remove('show');
     } else if (guideModalEl && guideModalEl.classList.contains('show')) {
       guideModalEl.classList.remove('show');
@@ -1813,6 +1970,32 @@ function getTotalTalentCount() {
   return Object.values(player.talents).reduce((sum, v) => sum + v, 0);
 }
 
+// =========================================================================
+// [SYNERGY] 輕量技能聯動加成（〈蒼藍連舞〉＆〈完美流體〉）
+// =========================================================================
+function getActiveSynergies() {
+  const list = [];
+  const hasAzureDance = (getTalentRank('skill_q_followup_evolve') > 0 || getTalentRank('skill_r_derive_evolve') > 0) && getTalentRank('cdr_haste') > 0;
+  if (hasAzureDance) {
+    list.push({
+      id: 'azure_dance',
+      icon: '💠',
+      title: '〈蒼藍連舞〉',
+      desc: '持有 Q追擊 / R四連影踢 ＋ 冷卻縮減：所有派生技傷害額外 +15%。'
+    });
+  }
+  const hasPerfectFluid = !!player.unlockedSkills.f && getTalentRank('dodge_swallow_evolve') > 0;
+  if (hasPerfectFluid) {
+    list.push({
+      id: 'perfect_fluid',
+      icon: '💧',
+      title: '〈完美流體〉',
+      desc: '持有 F技能 ＋ 飛燕蹴派生：觸發 PERFECT DODGE 額外回復 15 MP 與 8% NP。'
+    });
+  }
+  return list;
+}
+
 function getComputedStats() {
   const atkRank = getTalentRank('atk_boost');
   const reachRank = getTalentRank('blade_reach');
@@ -1822,6 +2005,8 @@ function getComputedStats() {
   const critRank = getTalentRank('crit_edge');
   const mpRank = getTalentRank('mp_flow');
   const defRank = getTalentRank('saint_graph');
+  const hasAzureDance = (getTalentRank('skill_q_followup_evolve') > 0 || getTalentRank('skill_r_derive_evolve') > 0) && cdrRank > 0;
+  const hasPerfectFluid = !!player.unlockedSkills.f && getTalentRank('dodge_swallow_evolve') > 0;
 
   return {
     atkBoostMult: 1 + atkRank * 0.18,
@@ -1838,7 +2023,9 @@ function getComputedStats() {
     dmgTakenMult: Math.pow(0.90, defRank),
     skillREvolved: getTalentRank('skill_r_evolve') > 0,
     skillFEvolved: getTalentRank('skill_f_evolve') > 0,
-    npOverdrive: getTalentRank('np_overdrive') > 0
+    npOverdrive: getTalentRank('np_overdrive') > 0,
+    deriveDmgMult: hasAzureDance ? 1.15 : 1.0,
+    perfectFluidSynergy: hasPerfectFluid
   };
 }
 
@@ -1849,13 +2036,24 @@ function updateAcquiredTalentsUI() {
   const owned = TALENT_POOL
     .filter(t => getTalentRank(t.id) > 0)
     .sort((a, b) => (rarityOrder[a.rarity] ?? 9) - (rarityOrder[b.rarity] ?? 9));
+  const activeSynergies = getActiveSynergies();
 
-  if (owned.length === 0) {
+  if (owned.length === 0 && activeSynergies.length === 0) {
     body.innerHTML = '<div class="tl-empty">尚未獲得強化（擊敗中級 BOSS 或魔神柱觸發 3 選 1）</div>';
     return;
   }
 
-  body.innerHTML = owned.map(t => {
+  const synergyHtml = activeSynergies.map(s => `
+    <div class="tl-item synergy-card">
+      <div class="tl-item-top">
+        <span>${s.icon} ${s.title}</span>
+        <span class="synergy-pill">SYNERGY ACTIVE</span>
+      </div>
+      <div class="tl-item-desc">${s.desc}</div>
+    </div>
+  `).join('');
+
+  const ownedHtml = owned.map(t => {
     const rank = getTalentRank(t.id);
     const rankTxt = t.maxRank === 1 ? '已習得' : `LV.${rank}`;
     const rarityCls = t.rarity === 'gold' ? 'rarity-gold' : (t.rarity === 'purple' ? 'rarity-purple' : '');
@@ -1869,6 +2067,8 @@ function updateAcquiredTalentsUI() {
       </div>
     `;
   }).join('');
+
+  body.innerHTML = synergyHtml + ownedHtml;
 }
 
 (function initTalentPopoverUI() {
@@ -3237,10 +3437,18 @@ function takePlayerDamage(amount, sourcePos = null, options = null) {
       player.bulletTimeTimer = 1.75;
       player.perfectDodgeCooldown = 0.8;
       player.canCounter = true;
+      player.perfectDodgeCount = (player.perfectDodgeCount || 0) + 1;
       player.np = Math.min(100, player.np + 18);
       SoundFX.playSkillChime(880, 1760);
       spawnShockwave(player.pos, 0x80f4ff, 7.5, 0.5);
       spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 18, 0x80f4ff, 8, 5);
+      // 技能聯動〈完美流體〉：同時持有 F 技能 ＋ 飛燕蹴派生時，PERFECT DODGE 額外回復 15 MP 與 8% NP
+      const pdStats = getComputedStats();
+      if (pdStats.perfectFluidSynergy) {
+        player.mp = Math.min(player.maxMp, player.mp + 15);
+        player.np = Math.min(100, player.np + 8);
+        spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 1.9, 0)), 'SYNERGY +15MP +8%NP', '#fde047', true);
+      }
       if (getTalentRank('dodge_reset_q') > 0) {
         player.cooldowns.q = 0;
         player.mp = Math.min(player.maxMp, player.mp + 35);
@@ -3358,11 +3566,20 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
     ? (1 + player.sadisticStacks * 0.04)
     : 1.0;
   const npOverdriveMult = (player.state === 'npMeltout' && stats.npOverdrive) ? 1.35 : 1.0;
+  // 技能聯動〈蒼藍連舞〉：持有 Q 追擊 / R 四連影踢 ＋ 冷卻縮減時，所有派生技傷害額外 +15%
+  const isDeriveAttackState = (
+    player.state === 'skillQ_follow' ||
+    player.state === 'skillE_follow' ||
+    player.state === 'skillE_follow_asc1' ||
+    player.state === 'skillR_follow' ||
+    player.state === 'dodgeBackflip'
+  );
+  const deriveSynergyMult = isDeriveAttackState ? (stats.deriveDmgMult || 1.0) : 1.0;
   const sakuraDefMult = (en.kind === 'sakuraBot' && en.buffTimer > 0) ? 0.70 : 1.0;
   const supportShieldMult = (en.supportBuffTimer > 0) ? 0.75 : 1.0;
   const kiaraBreakMult = (en.kind === 'kiaraBoss' && en.staggerTimer > 0) ? 1.50 : 1.0;
   const kiaraDefMult = (en.kind === 'kiaraBoss' && en.defBuffTimer > 0) ? 0.70 : 1.0;
-  const dmg = Math.max(1, Math.round(baseDmg * player.atkMult * stats.atkBoostMult * stanceAtkMult * sadisticMult * npOverdriveMult * critFactor * sakuraDefMult * supportShieldMult * kiaraBreakMult * kiaraDefMult));
+  const dmg = Math.max(1, Math.round(baseDmg * player.atkMult * stats.atkBoostMult * stanceAtkMult * sadisticMult * npOverdriveMult * deriveSynergyMult * critFactor * sakuraDefMult * supportShieldMult * kiaraBreakMult * kiaraDefMult));
 
   // 靈基 3 開啟「嗜虐體質」時，每次攻擊命中疊加攻擊力（上限 10 層 = +40%）
   if (player.buffTimer > 0 && player.buffType === 'sadistic' && player.sadisticStacks < 10) {
@@ -3390,6 +3607,9 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
   }
 
   player.comboCount++;
+  if (player.comboCount > (player.maxComboCount || 0)) {
+    player.maxComboCount = player.comboCount;
+  }
   player.comboResetTimer = 2.8;
   player.np = Math.min(100, player.np + npGain * stats.npGainMult);
 
@@ -4886,6 +5106,9 @@ window.__onKiaraBossDefeated = () => {
       pendingSeraphUnlockNotice = true;
     }
 
+    // 紀錄本次終章通關戰績（總耗時、擊破、極限迴避、最高連擊、靈基強化與聯動）
+    captureAndSaveRunSummary();
+
     // 先柔和淡出戰鬥 BGM，靜待殺生院 defeat 語音完整播畢後才啟動謝幕 BGM 與金色之海道別 CG
     LocalBGM.fadeOut(1500);
     updateBossHUD(null);
@@ -5049,6 +5272,9 @@ function animateFrame() {
   }
 
   const dt = rawDt;
+  if (player.dyingTimer <= 0 && player.respawnHoldTimer <= 0) {
+    player.runElapsedSec = (player.runElapsedSec || 0) + dt;
+  }
   const stats = getComputedStats();
   _prevPlayerPos.copy(player.pos);
 
