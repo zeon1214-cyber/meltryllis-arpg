@@ -1062,6 +1062,7 @@ const shiftState = {
   down: false,
   holdTime: 0,
   isSkating: false,
+  autoSlideActive: false,
   earlyDodgeTimer: 0
 };
 
@@ -1111,6 +1112,7 @@ function resetHeldInputs(clearKeyboard = false) {
   shiftState.down = false;
   shiftState.holdTime = 0;
   shiftState.isSkating = false;
+  shiftState.autoSlideActive = false;
   shiftState.earlyDodgeTimer = 0;
   touchMoveState.touchId = null;
   touchMoveState.inX = 0;
@@ -2586,7 +2588,9 @@ function pressShiftControl() {
   if (!shiftState.down) {
     shiftState.down = true;
     shiftState.holdTime = 0;
-    shiftState.isSkating = false;
+    if (!IS_MOBILE_TOUCH || !shiftState.autoSlideActive) {
+      shiftState.isSkating = false;
+    }
     // 按下瞬間即開啟極限閃避反應窗，確保點按閃避零延遲、長按轉滑冰不耗冷卻
     if (player.dashCooldown <= 0 && !isBusy(true)) {
       shiftState.earlyDodgeTimer = 0.20;
@@ -2597,9 +2601,19 @@ function pressShiftControl() {
 function releaseShiftControl() {
   if (!shiftState.down) return;
   const wasTap = shiftState.holdTime <= 0.18 && !shiftState.isSkating;
+  const joyMag = IS_MOBILE_TOUCH ? Math.hypot(touchMoveState.inX, touchMoveState.inZ) : 0;
   shiftState.down = false;
   shiftState.holdTime = 0;
-  shiftState.isSkating = false;
+  if (IS_MOBILE_TOUCH && joyMag > 0.15) {
+    // 行動版「自動維持滑行（Auto-Slide）」：放開 Shift 後只要左搖桿仍在推動（> 0.15），即自動維持滑行解放右手
+    shiftState.autoSlideActive = true;
+    if (!wasTap) {
+      shiftState.isSkating = true;
+    }
+  } else {
+    shiftState.isSkating = false;
+    shiftState.autoSlideActive = false;
+  }
   if (wasTap && isGameStarted && !isAnyOverlayModalOpen()) {
     startDash();
   }
@@ -2725,7 +2739,16 @@ window.addEventListener('keyup', e => {
   document.addEventListener('fullscreenchange', syncFsLabels);
   document.addEventListener('webkitfullscreenchange', syncFsLabels);
 
-  // 行動版精簡左上角 ☰ 選單按鈕 ＋ 暫停選單收合工具列綁定
+  // 行動版精簡左上角 ☰ 選單按鈕 ＋ 左上角「靈基 1 ⇄ 3」快捷膠囊切換鍵 ＋ 暫停選單收合工具列綁定
+  const btnMobAscToggle = document.getElementById('btn-mobile-asc-toggle');
+  if (btnMobAscToggle) {
+    btnMobAscToggle.onclick = (e) => {
+      e.stopPropagation();
+      SoundFX.unlock();
+      if (!isGameStarted || isAnyOverlayModalOpen()) return;
+      switchAscension(player.ascension === 1 ? 3 : 1, true);
+    };
+  }
   const btnMobMenu = document.getElementById('btn-mobile-menu');
   if (btnMobMenu) {
     btnMobMenu.onclick = (e) => {
@@ -3649,6 +3672,8 @@ function triggerNormalAttack() {
       (player.state === 'dash' && player.stateTimer >= player.stateDuration * 0.42)
     );
     if (inSkateTrigger || inDashFollowTrigger) {
+      shiftState.autoSlideActive = false;
+      shiftState.isSkating = false;
       triggerDodgeBackflipCombo(false);
       return;
     }
@@ -3659,6 +3684,8 @@ function triggerNormalAttack() {
     return;
   }
   if (isBusy()) return;
+  shiftState.autoSlideActive = false;
+  shiftState.isSkating = false;
   startAttackStep(1);
 }
 
@@ -4410,24 +4437,38 @@ function updateHUD() {
     });
 
     const tSubQ = document.getElementById('touch-sub-q');
-    if (tSubQ) tSubQ.textContent = player.ascension === 1 ? '蓄力' : '斬擊';
+    if (tSubQ) tSubQ.textContent = qFollowReady ? '追擊!' : (player.ascension === 1 ? '蓄力' : '斬擊');
     const tSubF = document.getElementById('touch-sub-f');
     if (tSubF) tSubF.textContent = player.ascension === 3 ? '嗜虐' : '流體';
 
+    // 行動版派生提示：按鈕本體切換為耀眼金色發光呼吸 ＋ 環狀遞減金色進度邊框（零重疊小字）
+    const applyDeriveGlow = (btnEl, active, ratio = 1) => {
+      if (!btnEl) return;
+      btnEl.classList.toggle('derive-glow', !!active);
+      if (active) {
+        const pct = Math.max(0, Math.min(100, ratio * 100));
+        btnEl.style.setProperty('--derive-pct', `${pct.toFixed(1)}%`);
+      } else {
+        btnEl.style.setProperty('--derive-pct', '0%');
+      }
+    };
+
     const tBtnQ = document.getElementById('touch-btn-q');
-    const tBadgeQ = document.getElementById('touch-badge-q');
-    if (tBtnQ) tBtnQ.classList.toggle('combo-gold', qFollowReady);
-    if (tBadgeQ && qFollowReady) tBadgeQ.textContent = `追擊 ${player.skillQFollowTimer.toFixed(1)}s`;
+    applyDeriveGlow(tBtnQ, qFollowReady, player.skillQFollowTimer / 1.5);
 
     const tBtnE = document.getElementById('touch-btn-e');
-    const tBadgeE = document.getElementById('touch-badge-e');
-    if (tBtnE) tBtnE.classList.toggle('combo-gold', eComboReady);
-    if (tBadgeE && eComboReady) tBadgeE.textContent = `派生 ${player.skillEComboTimer.toFixed(1)}s`;
+    applyDeriveGlow(tBtnE, eComboReady, player.skillEComboTimer / 2.5);
 
     const tBtnR = document.getElementById('touch-btn-r');
-    const tBadgeR = document.getElementById('touch-badge-r');
-    if (tBtnR) tBtnR.classList.toggle('combo-cyan', rComboReady);
-    if (tBadgeR && rComboReady) tBadgeR.textContent = `4連 ${player.skillRComboTimer.toFixed(1)}s`;
+    applyDeriveGlow(tBtnR, rComboReady, player.skillRComboTimer / 1.8);
+
+    const tBtnShift = document.getElementById('touch-btn-shift');
+    if (tBtnShift) {
+      const isAutoSliding = shiftState.autoSlideActive && (shiftState.isSkating || player.state === 'skate');
+      tBtnShift.classList.toggle('auto-sliding', isAutoSliding);
+      const shiftKeyLbl = tBtnShift.querySelector('.t-key');
+      if (shiftKeyLbl) shiftKeyLbl.textContent = isAutoSliding ? '滑行中' : '閃避';
+    }
 
     const tCdShift = document.getElementById('touch-cd-shift');
     if (tCdShift) {
@@ -4442,11 +4483,11 @@ function updateHUD() {
     const tSwPill = document.getElementById('touch-swallow-pill');
     const tSwCd = document.getElementById('touch-swallow-cd');
     const tSwLabel = document.getElementById('touch-swallow-label');
+    const swReady = swallowUnlocked && player.swallowCooldown <= 0;
+    const swWin = Math.max(player.perfectCounterFollowTimer, player.dodgeFollowTimer);
+    const swActive = swReady && (swWin > 0 || shiftState.isSkating || player.state === 'skate');
     if (tSwPill) {
       tSwPill.classList.toggle('unlocked', swallowUnlocked);
-      const swReady = swallowUnlocked && player.swallowCooldown <= 0;
-      const swWin = Math.max(player.perfectCounterFollowTimer, player.dodgeFollowTimer);
-      const swActive = swReady && (swWin > 0 || shiftState.isSkating || player.state === 'skate');
       tSwPill.classList.toggle('sw-ready', swReady && !swActive);
       tSwPill.classList.toggle('sw-window', swActive);
       if (tSwLabel) tSwLabel.textContent = swActive ? '派生!' : '飛燕蹴';
@@ -4459,6 +4500,10 @@ function updateHUD() {
         tSwCd.style.opacity = '0';
       }
     }
+    // 滑行或閃避後可接「旋空連舞・飛燕蹴」時，同步點亮主攻 ATK 鍵金色發光，右手一按即可觸發
+    const tBtnAtk = document.getElementById('touch-btn-atk');
+    const swPct = (shiftState.isSkating || player.state === 'skate') ? 1.0 : Math.min(1, swWin / 1.2);
+    applyDeriveGlow(tBtnAtk, swActive, swPct);
 
     const tBtnNp = document.getElementById('touch-btn-np');
     const tSubNp = document.getElementById('touch-sub-np');
@@ -4472,6 +4517,15 @@ function applyAscensionVisuals(stage) {
   melt.setAscension(stage);
   document.getElementById('btn-asc1').classList.toggle('active', stage === 1);
   document.getElementById('btn-asc3').classList.toggle('active', stage === 3);
+  const bPauseAsc1 = document.getElementById('btn-pause-asc1');
+  const bPauseAsc3 = document.getElementById('btn-pause-asc3');
+  if (bPauseAsc1) bPauseAsc1.classList.toggle('active', stage === 1);
+  if (bPauseAsc3) bPauseAsc3.classList.toggle('active', stage === 3);
+  const mobAscBtn = document.getElementById('btn-mobile-asc-toggle');
+  if (mobAscBtn) {
+    mobAscBtn.classList.toggle('asc3', stage === 3);
+    mobAscBtn.textContent = stage === 3 ? '✦ 靈基3 (白紗) ⇄ 靈基1' : '✦ 靈基1 (黑藍) ⇄ 靈基3';
+  }
   const portraitEl = document.getElementById('melt-portrait');
   if (portraitEl) {
     portraitEl.src = stage === 3 ? './melt_asc3.png' : './melt_asc1.png';
@@ -5190,13 +5244,24 @@ function animateFrame() {
   const hasMoveInput = (inX * inX + inZ * inZ) > 0.0004;
 
   // 長按 Shift 超過 0.18 秒不放 + 方向鍵移動 -> 進入花式滑冰高速奔跑模式（不消耗閃避冷卻）
+  // 行動版支援「自動維持滑行（Auto-Slide）」：只要左搖桿位移 > 0.15 即持續滑行，放開搖桿自動結束
+  const mobileJoyMag = IS_MOBILE_TOUCH ? Math.hypot(touchMoveState.inX, touchMoveState.inZ) : 0;
+  if (IS_MOBILE_TOUCH && shiftState.autoSlideActive && mobileJoyMag <= 0.15) {
+    shiftState.autoSlideActive = false;
+    shiftState.isSkating = false;
+  }
   if (shiftState.down && player.respawnHoldTimer <= 0 && player.stunTimer <= 0 && !isBusy()) {
     shiftState.holdTime += dt;
     if (shiftState.holdTime > 0.18 && hasMoveInput) {
       shiftState.isSkating = true;
+      if (IS_MOBILE_TOUCH && mobileJoyMag > 0.15) {
+        shiftState.autoSlideActive = true;
+      }
     } else if (!hasMoveInput) {
       shiftState.isSkating = false;
     }
+  } else if (IS_MOBILE_TOUCH && shiftState.autoSlideActive && mobileJoyMag > 0.15 && player.respawnHoldTimer <= 0 && player.stunTimer <= 0 && !isBusy()) {
+    shiftState.isSkating = true;
   } else if (!shiftState.down) {
     shiftState.isSkating = false;
   }
