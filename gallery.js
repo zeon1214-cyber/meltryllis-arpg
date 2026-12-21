@@ -38,10 +38,10 @@ export const GALLERY_CGS = [
     src: './assets/gallery/cg_03.jpg',
     category: 'story',
     chestDrop: true,
-    chapter: 'ACT 03 // CYBER SAKURA',
-    title: '霓虹花街的櫻瓣殘影',
+    chapter: 'ACT 03 // BOTTOM HEEL',
+    title: '廢棄之踵的回憶',
     unlockHint: '開啟戰利品數據寶箱獲得',
-    story: '虛構的和風電腦都市裡飄落著永不凋謝的電子櫻花。朱紅鳥居與摩天輪倒映在水面，她輕觸劃過臉龐的花瓣，壓抑著胸口逐漸清晰的痛覺。'
+    story: '在深海電腦樂土的最底層，冰冷的數據碎片與微光水泡環繞四周。獨自倒在廢棄之踵的少女拭去臉頰的淚痕，在無人知曉的寂靜中等待著重啟的契機。'
   },
   {
     id: 'cg_04',
@@ -50,10 +50,10 @@ export const GALLERY_CGS = [
     src: './assets/gallery/cg_04.jpg',
     category: 'story',
     chestDrop: true,
-    chapter: 'ACT 04 // MELT VIRUS',
-    title: '溶蝕記憶的甜蜜毒液',
+    chapter: 'ACT 04 // VIRGIN LASER PALLADION',
+    title: '撕裂時間的帕拉迪昂',
     unlockHint: '開啟戰利品數據寶箱獲得',
-    story: '「既然無法被理解，那就乾脆將一切溶解成我的模樣。」蜜汁般的魔力在指尖流轉，然而在那份傲慢笑容的背後，藏著比誰都脆弱的執念。'
+    story: '初次面對魔性菩薩而慘敗的絕境中，Meltryllis 與 Passionlip 賭上一切靈基，發動合體技「帕拉迪昂」撕裂因果與時間，逆轉回到最初的起點。'
   },
   {
     id: 'cg_05',
@@ -62,10 +62,10 @@ export const GALLERY_CGS = [
     src: './assets/gallery/cg_05.jpg',
     category: 'story',
     chestDrop: true,
-    chapter: 'ACT 05 // SAINT GRAPH III',
-    title: '白紗晶刃的再臨時刻',
+    chapter: 'ACT 05 // SOLITARY CHURCH',
+    title: '孤獨教堂的最終守望',
     unlockHint: '開啟戰利品數據寶箱獲得',
-    story: '褪去漆黑武裝、披上純白緞面與冰晶長刃的最終靈基。如新娘般聖潔卻又如黑天鵝般孤高，她將最後的魔力盡數傾注於此身。'
+    story: '空蕩斑駁的禮拜堂裡只剩下微弱的彩繪玻璃光影。雙足崩解的少女獨自坐在長椅上，靜靜地承受著消滅的倒數，沒有怨恨，只有化不開的孤獨與落寞。'
   },
   {
     id: 'cg_06',
@@ -766,7 +766,7 @@ export function initGalleryUI(callbacks = {}) {
       if (e.key === 'Escape') {
         e.preventDefault();
         closeGalleryModal();
-      } else if (e.key.toLowerCase() === 'g') {
+      } else if (e.key.toLowerCase() === 'g' && document.body.classList.contains('dev-mode-open')) {
         e.preventDefault();
         const { unlocked, total } = getGalleryProgress();
         if (unlocked >= total) resetGalleryProgress();

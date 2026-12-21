@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { CONFIG, SoundFX, showBanner, setBossMusicMode, setDifficulty, getDifficultyConfig, IS_MOBILE_TOUCH } from './config_audio.js';
 import {
   scene, camera, renderer, composer, dirLight, starField,
-  applyFloorTheme, cycleSceneTheme, getCurrentThemeInfo,
+  applyFloorTheme, applySceneThemeByIndex, cycleSceneTheme, getCurrentThemeInfo, getThemeIndexForFloor,
   isWorldWalkable, isCorridorRampCell, isPositionClearOfObstacles,
   getGroundHeightAt, getCurrentPlatformSpawnPos, resetDynamicStageWorld,
   moveEntitySafely, updateWorldChunks,
@@ -18,7 +18,9 @@ import {
   spawnDenseMistCloud, spawnAscensionTransformVFX, spawnSkillEFollowVFX,
   spawnSkillEFollowAsc1VFX, spawnIceSkateTrack, isPlayerInDebuffZone,
   dataChests, spawnDataChest, clearDataChests, updateDataChests,
-  preloadFemaleHandModel, activateKiaraPalmArena, palmArenaState
+  preloadFemaleHandModel, activateKiaraPalmArena, palmArenaState,
+  preloadMasterDefenseModel, setMasterDefenseRigActive, updateMasterDefenseVFX,
+  triggerMasterDefenseHitFlash, updateMasterDefenseHpBar
 } from './world_vfx.js';
 import {
   GALLERY_CGS, initGalleryUI, openGalleryModal, closeGalleryModal, isGalleryOpen,
@@ -999,10 +1001,14 @@ const player = {
   mp: 300, maxMp: 300,
   np: 100,
   kills: 0,
+  mobKills: 0,
   comboCount: 0,
   maxComboCount: 0,
   perfectDodgeCount: 0,
   runElapsedSec: 0,
+  npUsedCount: 0,
+  eSkillFollowUpHits: 0,
+  usedFreeRevive: false,
   comboResetTimer: 0,
   state: 'idle',
   stateTimer: 0,
@@ -1068,6 +1074,8 @@ const shiftState = {
   autoSlideActive: false,
   earlyDodgeTimer: 0
 };
+// 桌面鍵盤與行動觸控共用的 [Q] 長按狀態旗標（解決手機觸控與輸入法下未設 keys['q'] 導致 0.08s 提早中斷蓄力）
+let isHoldingQ = false;
 
 // 行動裝置多點觸控狀態（桌面版不會啟用，完全不干擾鍵盤滑鼠）
 const touchMoveState = {
@@ -1093,6 +1101,10 @@ let isPauseModalOpen = false;
 let isReviveModalOpen = false;
 let isDefeatModalOpen = false;
 let isEndingSequenceOpen = false;
+let isChapterCardOpen = false;
+let isBossRushClearModalOpen = false;
+let isCommandSealModalOpen = false;
+let isMasterDefenseResultOpen = false;
 let returnToTitleAfterEpilogue = false;
 let pendingSeraphUnlockNotice = false;
 let isGameStarted = false;
@@ -1106,8 +1118,126 @@ let floorBossRewardGranted = false;
 let wasPointerLockedBeforeModal = false;
 
 function isAnyOverlayModalOpen() {
-  return isTalentModalOpen || isAudioModalOpen || isPauseModalOpen || isReviveModalOpen || isDefeatModalOpen || isEndingSequenceOpen || isGalleryOpen();
+  return isTalentModalOpen || isAudioModalOpen || isPauseModalOpen || isReviveModalOpen || isDefeatModalOpen || isEndingSequenceOpen || isChapterCardOpen || isBossRushClearModalOpen || isCommandSealModalOpen || isMasterDefenseResultOpen || isGalleryOpen();
 }
+
+// =========================================================================
+// [CHAPTER TITLE CARD] FGO《Epic of Remnant / EXTRA》章節標題過場卡片系統
+// =========================================================================
+const CHAPTER_TITLE_CARDS = [
+  { themeIndex: 0, subtitle: 'Epic of Remnant / EXTRA', title: '第一幕：自廢棄之踵歸來', isFinal: false },
+  { themeIndex: 1, subtitle: 'Epic of Remnant / EXTRA', title: '第二幕：穿越天守物語', isFinal: false },
+  { themeIndex: 2, subtitle: 'Epic of Remnant / EXTRA', title: '第三幕：沉沒深海的睡美人', isFinal: false },
+  { themeIndex: 3, subtitle: 'Epic of Remnant / EXTRA', title: '終幕：守護時間的帕拉迪昂', isFinal: true }
+];
+const visitedThemes = new Set();
+let chapterCardHoldTimer = null;
+let chapterCardFadeTimer = null;
+let chapterCardOpenedAt = 0;
+let chapterCardClosing = false;
+let chapterCardOnComplete = null;
+let devChapterPreviewIdx = 0;
+
+function clearChapterCardTimers() {
+  if (chapterCardHoldTimer) { clearTimeout(chapterCardHoldTimer); chapterCardHoldTimer = null; }
+  if (chapterCardFadeTimer) { clearTimeout(chapterCardFadeTimer); chapterCardFadeTimer = null; }
+}
+
+function closeChapterTitleCard(fastSkip = false) {
+  const overlay = document.getElementById('chapter-title-card');
+  if (!isChapterCardOpen || chapterCardClosing) return;
+  chapterCardClosing = true;
+  clearChapterCardTimers();
+
+  const fadeMs = fastSkip ? 300 : 600;
+  if (overlay) {
+    if (fastSkip) overlay.classList.add('fast-skip');
+    overlay.classList.add('fading-out');
+  }
+
+  chapterCardFadeTimer = setTimeout(() => {
+    chapterCardFadeTimer = null;
+    if (overlay) {
+      overlay.classList.remove('active', 'fading-out', 'fast-skip', 'is-final');
+      overlay.setAttribute('aria-hidden', 'true');
+    }
+    isChapterCardOpen = false;
+    chapterCardClosing = false;
+    resetHeldInputs(true);
+    try { clock.getDelta(); } catch (e) {}
+    const cb = chapterCardOnComplete;
+    chapterCardOnComplete = null;
+    if (typeof cb === 'function') cb();
+  }, fadeMs);
+}
+
+export function playChapterTitleCard(themeIndex, { force = false, onComplete = null } = {}) {
+  const idx = Math.max(0, Math.min(CHAPTER_TITLE_CARDS.length - 1, Number(themeIndex) || 0));
+  if (!force && visitedThemes.has(idx)) {
+    if (typeof onComplete === 'function') onComplete();
+    return false;
+  }
+  if (!force) visitedThemes.add(idx);
+
+  const overlay = document.getElementById('chapter-title-card');
+  if (!overlay) {
+    if (typeof onComplete === 'function') onComplete();
+    return false;
+  }
+
+  const card = CHAPTER_TITLE_CARDS[idx];
+  const subEl = document.getElementById('ctc-subtitle');
+  const titleEl = document.getElementById('ctc-title');
+  if (subEl) subEl.textContent = card.subtitle;
+  if (titleEl) titleEl.textContent = card.title;
+
+  clearChapterCardTimers();
+  chapterCardClosing = false;
+  chapterCardOnComplete = onComplete;
+  isChapterCardOpen = true;
+  chapterCardOpenedAt = performance.now();
+  resetHeldInputs(true);
+
+  overlay.classList.remove('active', 'fading-out', 'fast-skip', 'is-final');
+  if (card.isFinal) overlay.classList.add('is-final');
+  overlay.setAttribute('aria-hidden', 'false');
+  void overlay.offsetWidth; // 強制回流，確保每次過場皆從初始淡入狀態啟動
+  overlay.classList.add('active');
+
+  SoundFX.playSkillChime(card.isFinal ? 293.66 : 329.63, card.isFinal ? 587.33 : 659.25);
+
+  // 淡入 0.5s → 停留展示 1.8s → 淡出 0.6s（總計 2.9s，期間點擊畫面可提前略過）
+  chapterCardHoldTimer = setTimeout(() => {
+    chapterCardHoldTimer = null;
+    closeChapterTitleCard(false);
+  }, 2300);
+
+  return true;
+}
+window.playChapterTitleCard = playChapterTitleCard;
+
+const chapterCardOverlayEl = document.getElementById('chapter-title-card');
+if (chapterCardOverlayEl) {
+  const handleChapterCardSkip = (e) => {
+    if (!isChapterCardOpen) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // 260ms 防誤觸保護，避免點下 GAME START 或進門瞬間立刻誤跳過過場
+    if (performance.now() - chapterCardOpenedAt < 260) return;
+    closeChapterTitleCard(true);
+  };
+  chapterCardOverlayEl.addEventListener('pointerdown', handleChapterCardSkip);
+  chapterCardOverlayEl.addEventListener('touchstart', (e) => {
+    if (!isChapterCardOpen) return;
+    e.stopPropagation();
+  }, { passive: true });
+}
+window.addEventListener('mousedown', (e) => {
+  if (!isChapterCardOpen) return;
+  if (performance.now() - chapterCardOpenedAt < 260) return;
+  e.stopPropagation();
+  closeChapterTitleCard(true);
+});
 
 function resetHeldInputs(clearKeyboard = false) {
   isLeftMouseDown = false;
@@ -1117,6 +1247,7 @@ function resetHeldInputs(clearKeyboard = false) {
   shiftState.isSkating = false;
   shiftState.autoSlideActive = false;
   shiftState.earlyDodgeTimer = 0;
+  isHoldingQ = false;
   touchMoveState.touchId = null;
   touchMoveState.inX = 0;
   touchMoveState.inZ = 0;
@@ -1153,6 +1284,7 @@ function syncMobilePauseTools() {
 
 function openPauseModal() {
   if (!isGameStarted || isTalentModalOpen || isGalleryOpen()) return;
+  if (!bossRushState.active && !masterDefenseState.active) saveGameProgress();
   isPauseModalOpen = true;
   resetHeldInputs();
   if (document.pointerLockElement === renderer.domElement) {
@@ -1211,6 +1343,7 @@ initGalleryUI({
       returnToTitleAfterEpilogue = false;
       // 通關後重置為第 1 層準備下輪冒險（保留已解鎖相簿 CG、角色等級與靈基進度並存檔）
       if (palmArenaState.active) activateKiaraPalmArena(false);
+      visitedThemes.clear();
       floorState.floor = 1;
       applyFloorTheme(1);
       syncThemeButtonLabel();
@@ -1220,9 +1353,17 @@ initGalleryUI({
       player.hp = player.maxHp;
       player.mp = player.maxMp;
       player.revivesRemaining = 1;
+      player.kills = 0;
+      player.mobKills = 0;
+      player.midBossKills = 0;
       player.perfectDodgeCount = 0;
       player.maxComboCount = 0;
       player.runElapsedSec = 0;
+      player.npUsedCount = 0;
+      player.eSkillFollowUpHits = 0;
+      player.usedFreeRevive = false;
+      const killResetEl = document.getElementById('kill-val');
+      if (killResetEl) killResetEl.textContent = '0';
       saveGameProgress();
       isGameStarted = false;
       resetHeldInputs(true);
@@ -1292,10 +1433,35 @@ if (btnPauseGuide) {
     document.getElementById('guide-modal').classList.add('show');
   };
 }
+const btnPauseBossRush = document.getElementById('btn-pause-boss-rush');
+if (btnPauseBossRush) {
+  btnPauseBossRush.onclick = () => {
+    closePauseModal();
+    SoundFX.playSkillChime(660, 1480);
+    startBossRushMode();
+  };
+}
+const btnPauseMasterDefense = document.getElementById('btn-pause-master-defense');
+if (btnPauseMasterDefense) {
+  btnPauseMasterDefense.onclick = () => {
+    closePauseModal();
+    SoundFX.playSkillChime(660, 1568);
+    startMasterDefenseMode();
+  };
+}
 const btnPauseTitle = document.getElementById('btn-pause-title');
 if (btnPauseTitle) {
   btnPauseTitle.onclick = () => {
     closePauseModal();
+    if (bossRushState.active) {
+      exitBossRushToTitle();
+      return;
+    }
+    if (masterDefenseState.active) {
+      exitMasterDefenseToTitle();
+      return;
+    }
+    saveGameProgress();
     isGameStarted = false;
     resetHeldInputs();
     document.getElementById('title-screen').classList.remove('hidden');
@@ -1477,7 +1643,14 @@ function openReviveModal() {
     try { document.exitPointerLock(); } catch (e) {}
   }
   const titleEl = document.getElementById('revive-modal-title');
-  if (titleEl) titleEl.textContent = `靈基修復 // 剩餘 ${player.revivesRemaining} 次`;
+  const confirmBtn = document.getElementById('btn-confirm-revive');
+  if (masterDefenseState.active && masterDefenseState.seals >= 3) {
+    if (titleEl) titleEl.textContent = '3 畫令咒完全再臨 // 滿血＋滿 NP 復活';
+    if (confirmBtn) confirmBtn.textContent = '✦ 消耗全部 3 畫令咒・滿血滿 NP 原地復活';
+  } else {
+    if (titleEl) titleEl.textContent = `靈基修復 // 剩餘 ${player.revivesRemaining} 次`;
+    if (confirmBtn) confirmBtn.textContent = '✦ 發動令咒・靈基修復繼續戰鬥';
+  }
   const modal = document.getElementById('revive-modal');
   if (modal) modal.classList.add('show');
 }
@@ -1489,12 +1662,55 @@ function closeReviveModal() {
 }
 
 function executeFreeRevive() {
+  // 孤挺花的誓言專屬被動復活：若 3 畫令咒全滿，消耗全部 3 畫令咒以滿血＋滿 NP 原地復活！
+  if (masterDefenseState.active && masterDefenseState.seals >= 3) {
+    masterDefenseState.seals = 0;
+    updateMasterDefenseHudUI();
+    closeReviveModal();
+
+    if (!isWorldWalkable(player.pos.x, player.pos.z)) {
+      player.pos.set(0, getGroundHeightAt(0, 3.8), 3.8);
+    }
+    player.hp = player.maxHp;
+    player.mp = player.maxMp;
+    player.np = 100;
+    player.dyingTimer = 0;
+    player.respawnHoldTimer = 0;
+    player.stunTimer = 0;
+    player.kiaraNpLockTimer = 0;
+    player.hurtFlashTimer = 0;
+    player.invulnTimer = 2.6;
+    player.state = 'idle';
+    player.stateTimer = 0;
+    player.comboStep = 0;
+    melt.setDissolveEffect(0);
+    melt.setHitFlash(0);
+    melt.tips.stunAura.visible = false;
+    melt.root.position.copy(player.pos);
+
+    SoundFX.playServantDissolve(true);
+    SoundFX.playNoblePhantasm();
+    spawnShockwave(player.pos, 0xff1e3c, 10.5, 0.78);
+    spawnShockwave(player.pos, 0xfde047, 7.6, 0.58);
+    spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), 32, 0xff6b8b, 8.2, 5.5);
+    showBanner('三畫令咒解放 // 完全靈基再臨！', '已消耗全部 3 畫令咒，Meltryllis 以 100% HP 與 100% NP 原地重返戰場！', 3000, true);
+    return;
+  }
+
   if (player.revivesRemaining <= 0) {
     closeReviveModal();
-    openDefeatModal();
+    if (masterDefenseState.active) {
+      endMasterDefenseMode('melt_fallen');
+    } else {
+      openDefeatModal();
+    }
     return;
   }
   player.revivesRemaining = Math.max(0, player.revivesRemaining - 1);
+  if (!bossRushState.active && !masterDefenseState.active) {
+    player.usedFreeRevive = true;
+    saveGameProgress();
+  }
   closeReviveModal();
 
   // 若處於掌上平台則維持於掌心安全位置；否則保持原平台安全立足點
@@ -1532,12 +1748,16 @@ function openDefeatModal() {
   if (document.pointerLockElement === renderer.domElement) {
     try { document.exitPointerLock(); } catch (e) {}
   }
-  const canRetreat = floorState.floor > 1;
+  const canRetreat = !bossRushState.active && floorState.floor > 1;
   const retreatBtn = document.getElementById('btn-defeat-retreat');
   const tipBox = document.getElementById('defeat-retreat-tip');
   const titleEl = document.getElementById('defeat-modal-title');
   if (titleEl) {
-    titleEl.textContent = floorState.floor >= 7 ? '魔性菩薩討伐受挫 // 靈基解體' : `FLOOR - ${String(floorState.floor).padStart(2, '0')} 挑戰失敗`;
+    if (bossRushState.active) {
+      titleEl.textContent = `BOSS RUSH // STAGE ${bossRushState.stage} / 7 挑戰失敗`;
+    } else {
+      titleEl.textContent = floorState.floor >= 7 ? '魔性菩薩討伐受挫 // 靈基解體' : `FLOOR - ${String(floorState.floor).padStart(2, '0')} 挑戰失敗`;
+    }
   }
   if (retreatBtn) {
     retreatBtn.style.display = canRetreat ? 'block' : 'none';
@@ -1547,9 +1767,13 @@ function openDefeatModal() {
     }
   }
   if (tipBox) {
-    tipBox.innerHTML = canRetreat
-      ? '💡 <b>作戰建議：</b>建議返回上一層累積靈基強化後再戰（將完整保留目前等級、已習得技能與強化天賦）。'
-      : '💡 <b>作戰提示：</b>目前位於第 1 層，點擊「重新挑戰本層」可保留目前等級與靈基強化再次出擊。';
+    if (bossRushState.active) {
+      tipBox.innerHTML = '⚔ <b>BOSS RUSH 提示：</b>點擊「重新挑戰」可立即重新配置 3 次靈基強化並再次衝刺 7 連戰（不會影響一般模式存檔）。';
+    } else {
+      tipBox.innerHTML = canRetreat
+        ? '💡 <b>作戰建議：</b>建議返回上一層累積靈基強化後再戰（將完整保留目前等級、已習得技能與強化天賦）。'
+        : '💡 <b>作戰提示：</b>目前位於第 1 層，點擊「重新挑戰本層」可保留目前等級與靈基強化再次出擊。';
+    }
   }
   const modal = document.getElementById('defeat-modal');
   if (modal) modal.classList.add('show');
@@ -1616,6 +1840,10 @@ function retreatToPreviousFloor() {
 
 function retryCurrentFloor() {
   closeDefeatModal();
+  if (bossRushState.active) {
+    startBossRushMode();
+    return;
+  }
   cleanupBattlefieldForReset();
   if (floorState.floor >= 7) {
     startFloor7FinalBattle();
@@ -1641,7 +1869,11 @@ if (btnDeclineRevive) {
   btnDeclineRevive.onclick = () => {
     SoundFX.playSlash(280, 0.08);
     closeReviveModal();
-    openDefeatModal();
+    if (masterDefenseState.active) {
+      endMasterDefenseMode('melt_fallen');
+    } else {
+      openDefeatModal();
+    }
   };
 }
 
@@ -1655,6 +1887,11 @@ const btnDefeatTitle = document.getElementById('btn-defeat-title');
 if (btnDefeatTitle) {
   btnDefeatTitle.onclick = () => {
     closeDefeatModal();
+    if (bossRushState.active) {
+      exitBossRushToTitle();
+      return;
+    }
+    saveGameProgress();
     cleanupBattlefieldForReset();
     isGameStarted = false;
     resetHeldInputs(true);
@@ -1839,8 +2076,12 @@ function captureAndSaveRunSummary() {
     diffLabel: getDifficultyDisplayLabel(diffId, diff && diff.name),
     elapsedSec: Math.round(player.runElapsedSec || 0),
     kills: player.kills || 0,
+    mobKills: player.mobKills || 0,
     perfectDodges: player.perfectDodgeCount || 0,
     maxHits: Math.max(player.maxComboCount || 0, player.comboCount || 0),
+    npUsedCount: player.npUsedCount || 0,
+    eSkillFollowUpHits: player.eSkillFollowUpHits || 0,
+    usedFreeRevive: !!player.usedFreeRevive,
     talentsCount: getTotalTalentCount(),
     level: player.level || 1,
     synergies: synergies.map(s => s.title)
@@ -2072,7 +2313,7 @@ function downloadRunSummaryPNG(summaryData = null) {
 }
 
 // =========================================================================
-// [ACHIEVEMENTS] 獨立成就系統（8 項成就，localStorage 持久化追蹤）
+// [ACHIEVEMENTS] 獨立成就系統（14 項成就，localStorage 持久化追蹤）
 // =========================================================================
 const ACHIEVEMENT_STORAGE_KEY = 'meltryllis_ccc_achievements_v1';
 const ACHIEVEMENT_DEFS = [
@@ -2083,7 +2324,13 @@ const ACHIEVEMENT_DEFS = [
   { id: 'syn_azure_dance', icon: '💠', title: '〈蒼藍連舞〉', desc: '單輪同時持有「Q 追擊下劈或 R 四連影踢」與「冷卻縮減」' },
   { id: 'pdodge_10', icon: '⚡', title: '極限舞步', desc: '單輪觸發 PERFECT DODGE 達 10 次以上' },
   { id: 'combo_30', icon: '🔥', title: '連擊大師', desc: '單輪最高連擊（MAX HITS）達 30 Hits 以上' },
-  { id: 'gallery_all', icon: '🖼', title: '記憶收藏家', desc: '解鎖全部記憶相簿 CG' }
+  { id: 'gallery_all', icon: '🖼', title: '記憶收藏家', desc: '解鎖全部記憶相簿 CG' },
+  { id: 'speedrun_12m', icon: '🩰', title: '罪惡芭蕾舞步', desc: '12 分鐘內（≤ 12:00）通關任意難度' },
+  { id: 'riding_b', icon: '👠', title: '騎乘 B', desc: '單輪使用靈基 1 [E] 技能派生追擊成功達 10 次' },
+  { id: 'melt_virus_210', icon: '🧬', title: '散播溶解病毒', desc: '單輪擊殺小怪達 210 隻以上' },
+  { id: 'good_master_np3', icon: '💎', title: 'FGO 的好御主', desc: '單輪通關內施放寶具次數 ≤ 3 次' },
+  { id: 'absolute_time_guardian', icon: '⏳', title: '絕對時間的守護者', desc: '在 SE.RA.PH 難度下，不消耗免費復活通關' },
+  { id: 'abyss_dancer_50', icon: '🌪', title: '深淵的舞姬', desc: '單輪最高連擊（MAX HITS）達 50 Hits 以上' }
 ];
 
 const unlockedAchievements = new Set();
@@ -2113,6 +2360,7 @@ function unlockAchievementById(id, silent = false) {
 
 function checkAndUnlockAchievements(opts = {}) {
   const silent = !!opts.silent;
+  const isJustCleared = !!opts.clearedDiffId;
   // 1~3. 通關難度相關成就（支援當次通關與既有紀錄追溯同步）
   const clearDiffId = opts.clearedDiffId || (lastRunSummary && lastRunSummary.diffId) || null;
   if (clearDiffId || isSeraphDifficultyUnlocked()) {
@@ -2130,11 +2378,12 @@ function checkAndUnlockAchievements(opts = {}) {
   if (syns.some(s => s.id === 'perfect_fluid')) unlockAchievementById('syn_perfect_fluid', silent);
   if (syns.some(s => s.id === 'azure_dance')) unlockAchievementById('syn_azure_dance', silent);
 
-  // 6~7. 單輪極限迴避 >= 10 / 最高連擊 >= 30
+  // 6~7 & 14. 單輪極限迴避 >= 10 / 最高連擊 >= 30 / 50
   const pdCount = Math.max(player.perfectDodgeCount || 0, (lastRunSummary && lastRunSummary.perfectDodges) || 0);
   if (pdCount >= 10) unlockAchievementById('pdodge_10', silent);
   const maxHits = Math.max(player.maxComboCount || 0, player.comboCount || 0, (lastRunSummary && lastRunSummary.maxHits) || 0);
   if (maxHits >= 30) unlockAchievementById('combo_30', silent);
+  if (maxHits >= 50) unlockAchievementById('abyss_dancer_50', silent);
 
   // 8. 解鎖全部記憶相簿 CG
   try {
@@ -2143,7 +2392,49 @@ function checkAndUnlockAchievements(opts = {}) {
       unlockAchievementById('gallery_all', silent);
     }
   } catch (e) {}
+
+  // 9. 罪惡芭蕾舞步：12 分鐘內（<= 720s）通關任意難度
+  if (
+    (isJustCleared && (player.runElapsedSec || 0) <= 720) ||
+    (lastRunSummary && typeof lastRunSummary.elapsedSec === 'number' && lastRunSummary.elapsedSec > 0 && lastRunSummary.elapsedSec <= 720)
+  ) {
+    unlockAchievementById('speedrun_12m', silent);
+  }
+
+  // 10. 騎乘 B：單輪靈基 1 [E] 技能派生追擊成功達 10 次
+  const eFollowCount = Math.max(player.eSkillFollowUpHits || 0, (lastRunSummary && lastRunSummary.eSkillFollowUpHits) || 0);
+  if (eFollowCount >= 10) unlockAchievementById('riding_b', silent);
+
+  // 11. 散播溶解病毒：單輪擊殺小怪達 210 隻以上
+  const mobKillCount = Math.max(player.mobKills || 0, (lastRunSummary && lastRunSummary.mobKills) || 0);
+  if (mobKillCount >= 210) unlockAchievementById('melt_virus_210', silent);
+
+  // 12. FGO 的好御主：單輪通關內施放寶具次數 <= 3 次
+  if (
+    (isJustCleared && (player.npUsedCount || 0) <= 3) ||
+    (lastRunSummary && typeof lastRunSummary.npUsedCount === 'number' && lastRunSummary.npUsedCount <= 3)
+  ) {
+    unlockAchievementById('good_master_np3', silent);
+  }
+
+  // 13. 絕對時間的守護者：在 SE.RA.PH 難度下不消耗免費復活通關
+  if (
+    (isJustCleared && opts.clearedDiffId === 'seraph' && !player.usedFreeRevive) ||
+    (lastRunSummary && lastRunSummary.diffId === 'seraph' && lastRunSummary.usedFreeRevive === false)
+  ) {
+    unlockAchievementById('absolute_time_guardian', silent);
+  }
 }
+
+window.__onPlayerKillMilestone = () => {
+  if (masterDefenseState.active) {
+    masterDefenseState.kills++;
+    return;
+  }
+  if (!bossRushState.active && (player.mobKills || 0) >= 210) {
+    checkAndUnlockAchievements();
+  }
+};
 
 function renderAchievementsModal() {
   checkAndUnlockAchievements({ silent: true });
@@ -2168,13 +2459,1363 @@ function renderAchievementsModal() {
   }).join('');
 }
 
+function renderAchievementsRunRecord() {
+  const wrap = document.getElementById('ach-record-body');
+  if (!wrap) return;
+  const data = lastRunSummary;
+  if (!data) {
+    wrap.innerHTML = `
+      <div class="ach-record-empty">
+        <b>✦ 尚未建立終章通關紀錄 ✦</b>
+        擊敗 Floor 7 魔性菩薩・殺生院祈荒後，系統將自動保存您的最新通關戰績，<br />
+        屆時可在此直接查閱數據、下載紀念戰績卡（PNG）與複製社群分享文案。
+      </div>
+    `;
+    return;
+  }
+
+  const diffClass = data.diffId === 'seraph' ? 'seraph' : (data.diffId === 'casual' ? 'casual' : '');
+  const diffText = getDifficultyDisplayLabel(data.diffId || 'standard', data.diffLabel);
+  const synHtml = (Array.isArray(data.synergies) && data.synergies.length > 0)
+    ? data.synergies.map(s => `<span class="rs-syn-chip">✦ SYNERGY: ${s}</span>`).join('')
+    : '<span class="rs-syn-chip" style="opacity:0.65;">SYNERGY: 本次未觸發額外聯動</span>';
+
+  wrap.innerHTML = `
+    <div class="rs-diff-badge ${diffClass}" style="margin-bottom:12px;">${diffText}</div>
+    <div class="rs-grid" style="width:100%; margin-bottom:10px;">
+      <div class="rs-stat">
+        <div class="rs-stat-label">總耗時 (TIME)</div>
+        <div class="rs-stat-val">${formatRunDuration(data.elapsedSec)}</div>
+      </div>
+      <div class="rs-stat">
+        <div class="rs-stat-label">總擊破數 (KILLS)</div>
+        <div class="rs-stat-val">${data.kills ?? 0}</div>
+      </div>
+      <div class="rs-stat">
+        <div class="rs-stat-label">極限迴避 (P.DODGE)</div>
+        <div class="rs-stat-val">${data.perfectDodges ?? 0}</div>
+      </div>
+      <div class="rs-stat">
+        <div class="rs-stat-label">最高連擊 (MAX HITS)</div>
+        <div class="rs-stat-val">${data.maxHits ?? 0}</div>
+      </div>
+      <div class="rs-stat">
+        <div class="rs-stat-label">習得靈基強化</div>
+        <div class="rs-stat-val">${data.talentsCount ?? 0} 項</div>
+      </div>
+      <div class="rs-stat">
+        <div class="rs-stat-label">通關等級</div>
+        <div class="rs-stat-val">LV.${data.level ?? 1}</div>
+      </div>
+    </div>
+    <div class="rs-synergy-row" style="width:100%; margin-bottom:4px;">${synHtml}</div>
+    <div class="ach-record-actions">
+      <button id="btn-ach-rs-download" class="rs-btn-download" type="button">⬇ 下載戰績卡 (PNG)</button>
+      <button id="btn-ach-rs-copy" class="rs-btn-copy" type="button">📋 複製戰績文案</button>
+    </div>
+  `;
+
+  const dlBtn = document.getElementById('btn-ach-rs-download');
+  if (dlBtn) {
+    dlBtn.onclick = () => downloadRunSummaryPNG(lastRunSummary);
+  }
+  const cpBtn = document.getElementById('btn-ach-rs-copy');
+  if (cpBtn) {
+    cpBtn.onclick = () => copyRunSummaryShareText(lastRunSummary, cpBtn);
+  }
+}
+
+// =========================================================================
+// [BOSS RUSH] 深海魔神連戰（Floor 1~6 六色魔神柱 -> Floor 7 殺生院 P1->P2）
+// =========================================================================
+const BOSS_RUSH_BEST_KEY = 'meltryllis_ccc_boss_rush_best_v1';
+let bossRushBest = { bestSec: null, bestDiffId: null, bestDiffLabel: '', clears: 0, byDiff: {} };
+try {
+  const rawBr = localStorage.getItem(BOSS_RUSH_BEST_KEY);
+  if (rawBr) {
+    const parsedBr = JSON.parse(rawBr);
+    if (parsedBr && typeof parsedBr === 'object') {
+      bossRushBest = {
+        bestSec: typeof parsedBr.bestSec === 'number' ? parsedBr.bestSec : null,
+        bestDiffId: parsedBr.bestDiffId || null,
+        bestDiffLabel: parsedBr.bestDiffLabel || '',
+        clears: Number(parsedBr.clears) || 0,
+        byDiff: (parsedBr.byDiff && typeof parsedBr.byDiff === 'object') ? parsedBr.byDiff : {}
+      };
+    }
+  }
+} catch (e) {}
+
+const bossRushState = {
+  active: false,
+  stage: 0,
+  elapsedSec: 0,
+  timerRunning: false,
+  nextStageTimer: 0,
+  pendingStage: 0,
+  perfectDodges: 0,
+  maxHits: 0,
+  diffId: 'standard'
+};
+window.__isBossRushActive = () => bossRushState.active;
+
+function formatBossRushTime(totalSec) {
+  if (typeof totalSec !== 'number' || !Number.isFinite(totalSec) || totalSec < 0) return '--:--.-';
+  const clamped = Math.max(0, totalSec);
+  const mins = Math.floor(clamped / 60);
+  const secs = Math.floor(clamped % 60);
+  const tenths = Math.floor((clamped * 10) % 10);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+function saveBossRushBest() {
+  try {
+    localStorage.setItem(BOSS_RUSH_BEST_KEY, JSON.stringify(bossRushBest));
+  } catch (e) {}
+}
+
+function updateBossRushHudUI() {
+  const hud = document.getElementById('boss-rush-hud');
+  if (!hud) return;
+  const visible = bossRushState.active && isGameStarted;
+  hud.classList.toggle('active', visible);
+  if (!visible) return;
+  const stEl = document.getElementById('br-hud-stage');
+  const tmEl = document.getElementById('br-hud-timer');
+  if (stEl) stEl.textContent = bossRushState.stage >= 7 ? 'FINAL // 殺生院祈荒' : `STAGE ${bossRushState.stage} / 7`;
+  if (tmEl) tmEl.textContent = formatBossRushTime(bossRushState.elapsedSec);
+}
+
+function buildModeDifficultySelectorHtml() {
+  const curId = getDifficultyConfig().id;
+  const seraphUnlocked = isSeraphDifficultyUnlocked();
+  const defs = [
+    { id: 'casual', label: 'CASUAL 輕鬆' },
+    { id: 'standard', label: 'STANDARD 標準' },
+    { id: 'seraph', label: seraphUnlocked ? 'SE.RA.PH 深淵' : '🔒 SE.RA.PH' }
+  ];
+  return `
+    <div class="mode-diff-row">
+      ${defs.map(d => {
+        const locked = d.id === 'seraph' && !seraphUnlocked;
+        const active = d.id === curId;
+        return `<button type="button" class="mode-diff-pill ${active ? 'active' : ''} ${locked ? 'locked' : ''}" data-mdiff="${d.id}">${d.label}</button>`;
+      }).join('')}
+    </div>
+  `;
+}
+
+function bindModeDifficultySelector(container, onUpdated) {
+  if (!container) return;
+  container.querySelectorAll('.mode-diff-pill').forEach(btn => {
+    btn.onclick = () => {
+      const targetId = btn.dataset.mdiff;
+      if (targetId === 'seraph' && !isSeraphDifficultyUnlocked()) {
+        SoundFX.playSlash(240, 0.08);
+        showBanner('難度尚未解鎖', '請先以 CASUAL 或 STANDARD 通關一次主線即可解鎖 [SE.RA.PH]', 2200, false);
+        return;
+      }
+      setDifficulty(targetId);
+      document.querySelectorAll('.diff-btn').forEach(b => b.classList.toggle('active', b.dataset.diff === targetId));
+      SoundFX.playSkillChime(580, 920);
+      if (typeof onUpdated === 'function') onUpdated();
+    };
+  });
+}
+
+function renderBossRushTab() {
+  const wrap = document.getElementById('ach-bossrush-body');
+  if (!wrap) return;
+  const curDiff = getDifficultyConfig();
+  const curDiffLabel = getDifficultyDisplayLabel(curDiff.id, curDiff.name);
+  const hasBest = typeof bossRushBest.bestSec === 'number';
+  const bestDiffText = bossRushBest.bestDiffId
+    ? getDifficultyDisplayLabel(bossRushBest.bestDiffId, bossRushBest.bestDiffLabel)
+    : '尚無紀錄';
+
+  wrap.innerHTML = `
+    <div class="br-panel-card">
+      <div class="br-panel-badge">CHALLENGE MODE // 7-BOSS GAUNTLET</div>
+      <h4 class="br-panel-title">⚔ BOSS RUSH // 深海魔神連戰</h4>
+      <p class="br-panel-desc">
+        連續挑戰 <b>Floor 1～6 六種不同色調與招牌技的魔神柱</b>，最終直面 <b>Floor 7 魔性菩薩・殺生院祈荒（Phase 1 → Phase 2）</b>！
+        此模式獨立計時與存檔，絕不覆蓋您的主線進度。
+      </p>
+      <div class="br-rules-grid">
+        <div class="br-rule-chip"><b>LV.7 開局</b><span>全主動技已解鎖</span></div>
+        <div class="br-rule-chip"><b>開戰前 3 連抽</b><span>靈基強化快速成型</span></div>
+        <div class="br-rule-chip"><b>擊破回血 +35%</b><span>無縫切換下位魔神</span></div>
+      </div>
+      <div class="br-best-box">
+        <div>
+          <div class="br-best-label">BEST CLEAR RECORD // 最佳速通紀錄（已制霸 ${bossRushBest.clears || 0} 次）</div>
+          <div style="font-size:11.5px; color:#cbd5e1; margin-top:2px;">難度：${bestDiffText}</div>
+        </div>
+        <div class="br-best-time">${hasBest ? formatBossRushTime(bossRushBest.bestSec) : '--:--.-'}</div>
+      </div>
+      ${buildModeDifficultySelectorHtml()}
+      <button id="btn-start-boss-rush-modal" class="br-start-btn" type="button">
+        ⚔ 以 [ ${curDiffLabel} ] 啟動 BOSS RUSH
+      </button>
+    </div>
+  `;
+
+  bindModeDifficultySelector(wrap, () => renderBossRushTab());
+  const startBtn = document.getElementById('btn-start-boss-rush-modal');
+  if (startBtn) {
+    startBtn.onclick = () => {
+      SoundFX.playNoblePhantasm();
+      startBossRushMode();
+    };
+  }
+}
+
+function prepareBossRushStage(stageNum, spawnBossNow = true) {
+  const s = Math.max(1, Math.min(7, stageNum));
+  bossRushState.stage = s;
+  floorState.floor = s;
+  clearBossWarnings(true);
+  clearBlackHoles();
+  clearSakuraShards();
+  clearDataChests();
+  if (palmArenaState.active) activateKiaraPalmArena(false);
+
+  for (const en of enemies) scene.remove(en.group);
+  enemies.length = 0;
+  updateBossHUD(null);
+
+  resetDynamicStageWorld();
+  updateWorldChunks(0, 0, null);
+  applyFloorTheme(s);
+  syncThemeButtonLabel();
+
+  floorState.shardsCollected = floorState.targetShards;
+  floorState.stageEnemiesUnlocked = false;
+  floorState.awaitingMidBossDefeat = false;
+  floorState.awaitingBridgeTraversal = false;
+  floorState.bossSpawned = true;
+  floorState.bossDefeated = false;
+  floorState.exitPortalPos = null;
+  exitPortalGroup.visible = false;
+  floorBossRewardGranted = false;
+
+  const spawnZ = s === 7 ? 4.5 : 6.0;
+  const gy = getGroundHeightAt(0, spawnZ);
+  player.pos.set(0, gy, spawnZ);
+  melt.root.position.copy(player.pos);
+  player.yaw = Math.PI;
+  camState.yaw = Math.PI;
+  player.lockedTarget = null;
+  player.invulnTimer = Math.max(player.invulnTimer, 1.5);
+
+  document.getElementById('floor-title').textContent = s === 7 ? 'BOSS RUSH // FINAL' : `BOSS RUSH // ${s}/7`;
+  document.getElementById('lv-text').textContent = `LV.${player.level}`;
+  updateBossRushHudUI();
+
+  if (spawnBossNow) {
+    spawnBossRushCurrentStageBoss();
+  }
+}
+
+function spawnBossRushCurrentStageBoss() {
+  const s = bossRushState.stage;
+  if (s >= 7) {
+    SoundFX.playNoblePhantasm();
+    spawnShockwave(player.pos, 0xfde047, 9.5, 0.65);
+    spawnKiaraBoss(0, -4.5, player.pos);
+    showBanner('BOSS RUSH // FINAL STAGE 7/7', '魔性菩薩・殺生院祈荒 降臨！擊敗兩階段即刻制霸連戰！', 2800, true);
+    return;
+  }
+  LocalBGM.playMode('boss', true);
+  setBossMusicMode(true);
+  spawnEnemy(0, -6.5, true, false);
+  showBanner(`BOSS RUSH // STAGE ${s} / 7`, `第 ${s} 柱魔神柱降臨！擊破後將回復 35% HP 並直接進入下一戰`, 2200, false);
+}
+
+function startBossRushMode() {
+  SoundFX.unlock();
+  if (isGameStarted && !bossRushState.active) {
+    saveGameProgress();
+  }
+  if (getDifficultyConfig().id === 'seraph' && !isSeraphDifficultyUnlocked()) {
+    setDifficulty('standard');
+    syncSeraphDifficultyLockUI();
+  }
+
+  closeAchievementsModal();
+  closePauseModal();
+  closeDefeatModal();
+  closeReviveModal();
+  closeBossRushClearModal();
+  clearInterval(titleCarouselTimer);
+  document.getElementById('title-screen').classList.add('hidden');
+
+  cleanupBattlefieldForReset();
+  masterDefenseState.active = false;
+  masterDefenseState.running = false;
+  setMasterDefenseRigActive(false);
+  updateMasterDefenseHudUI();
+  bossRushState.active = true;
+  bossRushState.stage = 1;
+  bossRushState.elapsedSec = 0;
+  bossRushState.timerRunning = false;
+  bossRushState.nextStageTimer = 0;
+  bossRushState.pendingStage = 0;
+  bossRushState.perfectDodges = 0;
+  bossRushState.maxHits = 0;
+  bossRushState.diffId = getDifficultyConfig().id;
+
+  // 開局配置：LV.7、完整主動技能、滿血滿魔滿 NP，並連續進行 3 次「靈基再臨三選一」快速成型 Build
+  player.level = 7;
+  player.atkMult = 1.0 + 6 * 0.24;
+  player.maxHp = 1200 + 6 * 250;
+  player.hp = player.maxHp;
+  player.maxMp = 300 + 6 * 40;
+  player.mp = player.maxMp;
+  player.np = 100;
+  player.revivesRemaining = 1;
+  player.talents = {};
+  player.unlockedSkills = { q: true, e: true, r: true, f: true };
+  player.comboCount = 0;
+  player.maxComboCount = 0;
+  player.perfectDodgeCount = 0;
+  updateAcquiredTalentsUI();
+
+  isGameStarted = true;
+  prepareBossRushStage(1, false);
+  LocalBGM.playMode('boss', true);
+
+  pendingTalentPicks = 3;
+  forceUnlockEOnNextModal = false;
+  showBanner('BOSS RUSH // 戰前靈基構築', 'LV.7 就緒！請先完成 3 次靈基再臨強化挑選，隨即展開 7 連戰！', 2800, false);
+  openTalentSelectionModal();
+}
+
+function closeBossRushClearModal() {
+  isBossRushClearModalOpen = false;
+  const el = document.getElementById('boss-rush-clear-modal');
+  if (el) el.classList.remove('show');
+}
+
+function handleBossRushClear() {
+  bossRushState.timerRunning = false;
+  bossRushState.nextStageTimer = 0;
+  updateBossRushHudUI();
+  if (palmArenaState.active) activateKiaraPalmArena(false);
+  updateBossHUD(null);
+  LocalBGM.fadeToMode('title', false, 900);
+  SoundFX.playNoblePhantasm();
+
+  const clearSec = Number((bossRushState.elapsedSec || 0).toFixed(1));
+  const diff = getDifficultyConfig();
+  const diffId = diff ? diff.id : (bossRushState.diffId || 'standard');
+  const diffLabel = getDifficultyDisplayLabel(diffId, diff && diff.name);
+
+  const prevBest = bossRushBest.bestSec;
+  const isNewRecord = (typeof prevBest !== 'number') || (clearSec < prevBest);
+  bossRushBest.clears = (bossRushBest.clears || 0) + 1;
+  if (isNewRecord) {
+    bossRushBest.bestSec = clearSec;
+    bossRushBest.bestDiffId = diffId;
+    bossRushBest.bestDiffLabel = diffLabel;
+  }
+  if (!bossRushBest.byDiff || typeof bossRushBest.byDiff !== 'object') bossRushBest.byDiff = {};
+  if (typeof bossRushBest.byDiff[diffId] !== 'number' || clearSec < bossRushBest.byDiff[diffId]) {
+    bossRushBest.byDiff[diffId] = clearSec;
+  }
+  saveBossRushBest();
+
+  const modal = document.getElementById('boss-rush-clear-modal');
+  const pill = document.getElementById('br-new-record-pill');
+  const diffBadge = document.getElementById('br-clear-diff-badge');
+  const timeEl = document.getElementById('br-clear-time-val');
+  const bestLineEl = document.getElementById('br-clear-best-line');
+  const pdEl = document.getElementById('br-clear-pdodge');
+  const mhEl = document.getElementById('br-clear-maxhits');
+
+  if (pill) pill.classList.toggle('show', isNewRecord);
+  if (diffBadge) {
+    diffBadge.className = `rs-diff-badge ${diffId}`;
+    diffBadge.textContent = diffLabel;
+  }
+  if (timeEl) timeEl.textContent = formatBossRushTime(clearSec);
+  if (bestLineEl) {
+    bestLineEl.textContent = `歷史最佳紀錄：${formatBossRushTime(bossRushBest.bestSec)}（累計制霸 ${bossRushBest.clears} 次）`;
+  }
+  if (pdEl) pdEl.textContent = String(bossRushState.perfectDodges || 0);
+  if (mhEl) mhEl.textContent = String(bossRushState.maxHits || 0);
+
+  isBossRushClearModalOpen = true;
+  resetHeldInputs(true);
+  if (document.pointerLockElement === renderer.domElement) {
+    try { document.exitPointerLock(); } catch (e) {}
+  }
+  if (modal) modal.classList.add('show');
+}
+
+function exitBossRushToTitle() {
+  closeBossRushClearModal();
+  closeDefeatModal();
+  closePauseModal();
+  bossRushState.active = false;
+  bossRushState.timerRunning = false;
+  bossRushState.nextStageTimer = 0;
+  bossRushState.pendingStage = 0;
+  updateBossRushHudUI();
+
+  cleanupBattlefieldForReset();
+  // 還原主線進度（Boss Rush 全程未覆寫 SAVE_STORAGE_KEY）
+  const restored = loadGameProgress();
+  if (!restored) {
+    floorState.floor = 1;
+    player.level = 1;
+    player.atkMult = 1.0;
+    player.maxHp = 1200;
+    player.hp = 1200;
+    player.maxMp = 300;
+    player.mp = 300;
+    player.np = 100;
+    player.kills = 0;
+    player.mobKills = 0;
+    player.talents = {};
+    player.unlockedSkills = { q: true, e: false, r: false, f: false };
+    applyFloorTheme(1);
+    syncThemeButtonLabel();
+    updateAcquiredTalentsUI();
+    document.getElementById('floor-title').textContent = 'FLOOR - 01';
+    document.getElementById('lv-text').textContent = 'LV.1';
+    document.getElementById('kill-val').textContent = '0';
+  }
+  player.pos.set(0, 0, 0);
+  melt.root.position.copy(player.pos);
+  initFloorStageState();
+  isGameStarted = false;
+  resetHeldInputs(true);
+  document.getElementById('title-screen').classList.remove('hidden');
+  syncSeraphDifficultyLockUI();
+  LocalBGM.playMode('title', false);
+  refreshGalleryBadges();
+}
+
+const btnBrClearRetry = document.getElementById('btn-br-clear-retry');
+if (btnBrClearRetry) {
+  btnBrClearRetry.onclick = () => {
+    SoundFX.playNoblePhantasm();
+    startBossRushMode();
+  };
+}
+const btnBrClearTitle = document.getElementById('btn-br-clear-title');
+if (btnBrClearTitle) {
+  btnBrClearTitle.onclick = () => {
+    SoundFX.playSlash(580, 0.08);
+    exitBossRushToTitle();
+  };
+}
+
+// =========================================================================
+// [MASTER DEFENSE] 孤挺花的誓言 // 御主守護戰（fujimaru_master.glb ＋ 12m 魔力紅線 ＋ 3 畫令咒）
+// =========================================================================
+const MASTER_DEFENSE_BEST_KEY = 'meltryllis_ccc_master_defense_best_v1';
+let masterDefenseBest = { bestWave: 0, bestSec: 0, bestKills: 0, bestDiffId: null, bestDiffLabel: '', plays: 0 };
+try {
+  const rawMd = localStorage.getItem(MASTER_DEFENSE_BEST_KEY);
+  if (rawMd) {
+    const parsedMd = JSON.parse(rawMd);
+    if (parsedMd && typeof parsedMd === 'object') {
+      masterDefenseBest = {
+        bestWave: Number(parsedMd.bestWave) || 0,
+        bestSec: Number(parsedMd.bestSec) || 0,
+        bestKills: Number(parsedMd.bestKills) || 0,
+        bestDiffId: parsedMd.bestDiffId || null,
+        bestDiffLabel: parsedMd.bestDiffLabel || '',
+        plays: Number(parsedMd.plays) || 0
+      };
+    }
+  }
+} catch (e) {}
+
+const masterDefenseState = {
+  active: false,
+  running: false,
+  wave: 0,
+  elapsedSec: 0,
+  breatherTimer: 0,
+  masterPos: new THREE.Vector3(0, 0, 0),
+  masterHp: 3000,
+  masterMaxHp: 3000,
+  masterInvulnTimer: 0,
+  seals: 3,
+  manaLinkActive: false,
+  manaLinkRadius: 12.0,
+  isFollowing: false,
+  walkYaw: 0,
+  lastUnlinkNoticeAt: 0,
+  kills: 0,
+  pillarCycle: 0,
+  startThemeIdx: 0,
+  currentThemeIdx: 0,
+  diffId: 'standard',
+  lastResultData: null
+};
+window.__isMasterDefenseActive = () => masterDefenseState.active;
+
+let mdThemeSwapTimer = null;
+let mdThemeVeilTimer = null;
+let mdSubBannerTimer = null;
+
+function clearMasterDefenseTransitionTimers() {
+  if (mdThemeSwapTimer) { clearTimeout(mdThemeSwapTimer); mdThemeSwapTimer = null; }
+  if (mdThemeVeilTimer) { clearTimeout(mdThemeVeilTimer); mdThemeVeilTimer = null; }
+  if (mdSubBannerTimer) { clearTimeout(mdSubBannerTimer); mdSubBannerTimer = null; }
+  const veil = document.getElementById('md-theme-transition-veil');
+  if (veil) veil.classList.remove('active', 'is-final');
+  const sb = document.getElementById('md-theme-subbanner');
+  if (sb) sb.classList.remove('show', 'is-final');
+}
+
+function showMasterDefenseThemeSubBanner(text, isFinal = false, durationMs = 2100) {
+  const sb = document.getElementById('md-theme-subbanner');
+  if (!sb) return;
+  if (mdSubBannerTimer) { clearTimeout(mdSubBannerTimer); mdSubBannerTimer = null; }
+  sb.textContent = text;
+  sb.classList.toggle('is-final', !!isFinal);
+  sb.classList.add('show');
+  mdSubBannerTimer = setTimeout(() => {
+    sb.classList.remove('show');
+    mdSubBannerTimer = null;
+  }, durationMs);
+}
+
+// 喘息期間執行 0.6s 柔和閃光無縫換景（絕不重置御主與 Meltryllis 座標、HP、令咒與魔力紅線）
+function triggerMasterDefenseThemeTransition(targetThemeIdx, noticeText, isFinal = false) {
+  if (!masterDefenseState.active) return;
+  if (mdThemeSwapTimer) { clearTimeout(mdThemeSwapTimer); mdThemeSwapTimer = null; }
+  if (mdThemeVeilTimer) { clearTimeout(mdThemeVeilTimer); mdThemeVeilTimer = null; }
+
+  const veil = document.getElementById('md-theme-transition-veil');
+  if (veil) {
+    veil.classList.remove('active', 'is-final');
+    if (isFinal) veil.classList.add('is-final');
+    void veil.offsetWidth;
+    veil.classList.add('active');
+    mdThemeVeilTimer = setTimeout(() => {
+      veil.classList.remove('active', 'is-final');
+      mdThemeVeilTimer = null;
+    }, 620);
+  }
+
+  SoundFX.playSkillChime(isFinal ? 523.25 : 440, isFinal ? 1046.5 : 880);
+  showMasterDefenseThemeSubBanner(noticeText, isFinal, 2200);
+
+  // 於 0.6s 光暈轉場最亮點（0.24s）無縫替換天空盒、霧氣、環境粒子（含柔邊櫻花／金色光粒）與地板色調
+  mdThemeSwapTimer = setTimeout(() => {
+    mdThemeSwapTimer = null;
+    if (!masterDefenseState.active) return;
+    applySceneThemeByIndex(targetThemeIdx);
+    masterDefenseState.currentThemeIdx = targetThemeIdx;
+    syncThemeButtonLabel();
+    // 僅貼齊新地形高度，絕不改變 X/Z 座標、血量、令咒與魔力紅線狀態
+    player.pos.y = getGroundHeightAt(player.pos.x, player.pos.z);
+    melt.root.position.y = player.pos.y;
+    masterDefenseState.masterPos.y = getGroundHeightAt(masterDefenseState.masterPos.x, masterDefenseState.masterPos.z);
+  }, 240);
+}
+
+function saveMasterDefenseBest() {
+  try {
+    localStorage.setItem(MASTER_DEFENSE_BEST_KEY, JSON.stringify(masterDefenseBest));
+  } catch (e) {}
+}
+
+function updateMasterDefenseHudUI() {
+  const waveHud = document.getElementById('master-defense-wave-hud');
+  const sideHud = document.getElementById('master-defense-hud');
+  const show = masterDefenseState.active && isGameStarted;
+  if (waveHud) waveHud.classList.toggle('active', show);
+  if (sideHud) sideHud.classList.toggle('active', show);
+  if (!show) return;
+
+  const wLbl = document.getElementById('md-wave-label');
+  const rLbl = document.getElementById('md-rem-label');
+  const tLbl = document.getElementById('md-timer-label');
+  if (wLbl) wLbl.textContent = `WAVE ${Math.max(1, masterDefenseState.wave)}`;
+  if (rLbl) {
+    if (masterDefenseState.breatherTimer > 0) {
+      rLbl.textContent = `喘息 ${Math.ceil(masterDefenseState.breatherTimer)}s`;
+    } else {
+      const aliveCnt = enemies.filter(e => e.hp > 0 && !(e.dyingTimer > 0) && e.kind !== 'demonScale').length;
+      rLbl.textContent = `剩餘 ${aliveCnt}`;
+    }
+  }
+  if (tLbl) tLbl.textContent = formatRunDuration(masterDefenseState.elapsedSec);
+
+  const hpPct = Math.max(0, Math.min(100, (masterDefenseState.masterHp / Math.max(1, masterDefenseState.masterMaxHp)) * 100));
+  const hpTxt = document.getElementById('md-hp-text');
+  const hpBar = document.getElementById('md-hp-bar');
+  if (hpTxt) hpTxt.textContent = `${Math.max(0, Math.ceil(masterDefenseState.masterHp))} / ${Math.ceil(masterDefenseState.masterMaxHp)}`;
+  if (hpBar) {
+    hpBar.style.width = `${hpPct.toFixed(1)}%`;
+    hpBar.classList.toggle('warn', hpPct <= 50 && hpPct > 25);
+    hpBar.classList.toggle('crit', hpPct <= 25);
+  }
+
+  const linkPill = document.getElementById('md-link-pill');
+  if (linkPill) {
+    linkPill.classList.toggle('linked', masterDefenseState.manaLinkActive);
+    linkPill.textContent = masterDefenseState.manaLinkActive
+      ? '魔力紅線 LINK // 攻+25% · CD-30% · 速+'
+      : '魔力供給中斷 // 返回 12m 光環';
+  }
+
+  const sealBtn = document.getElementById('md-seal-trigger');
+  const sealLbl = document.getElementById('md-seal-label');
+  if (sealBtn) sealBtn.classList.toggle('empty', masterDefenseState.seals <= 0);
+  if (sealLbl) sealLbl.textContent = `[G] 令咒 ${masterDefenseState.seals} / 3`;
+  for (let i = 1; i <= 3; i++) {
+    const p = document.getElementById(`md-seal-s${i}`);
+    if (p) p.classList.toggle('spent', i > masterDefenseState.seals);
+  }
+}
+
+function renderMasterDefenseTab() {
+  const wrap = document.getElementById('ach-defense-body');
+  if (!wrap) return;
+  const curDiff = getDifficultyConfig();
+  const curDiffLabel = getDifficultyDisplayLabel(curDiff.id, curDiff.name);
+  const bestDiffText = masterDefenseBest.bestDiffId
+    ? getDifficultyDisplayLabel(masterDefenseBest.bestDiffId, masterDefenseBest.bestDiffLabel)
+    : '尚無紀錄';
+
+  wrap.innerHTML = `
+    <div class="br-panel-card" style="border-color:rgba(125,249,255,0.52); background:linear-gradient(150deg, rgba(12,32,68,0.82), rgba(50,12,42,0.84));">
+      <div class="br-panel-badge" style="background:rgba(14,165,233,0.28); border-color:rgba(125,249,255,0.78); color:#e0f7ff;">MASTER DEFENSE // 孤挺花的誓言</div>
+      <h4 class="br-panel-title">🌺 孤挺花的誓言 // 御主守護戰</h4>
+      <p class="br-panel-desc">
+        御主駐守於場地中央青金魔術陣。在 <b>12m 光環內</b> 觸發「<b>赤紅魔力供給線</b>」（冷卻 -30%、攻擊 +25%、動作加速）；
+        善用攻擊拉回仇恨與 <b>3 畫令咒（[G] 鍵或點擊）</b>，擊退湧現的魔物與第 3 / 5 波魔神柱！
+      </p>
+      <div class="br-rules-grid">
+        <div class="br-rule-chip"><b>LV.7 ＋ 3 連抽</b><span>獨立開局不覆蓋主線</span></div>
+        <div class="br-rule-chip"><b>12m 魔力紅線</b><span>攻+25% · CD-30% · 速+</span></div>
+        <div class="br-rule-chip"><b>3 畫令咒 [G]</b><span>滿NP / 修復 / 3畫滿血復活</span></div>
+      </div>
+      <div class="br-best-box">
+        <div>
+          <div class="br-best-label">BEST RECORD // 歷史最高守護紀錄（難度：${bestDiffText}）</div>
+          <div style="font-size:11.5px; color:#cbd5e1; margin-top:2px;">
+            最長生存：${formatRunDuration(masterDefenseBest.bestSec)} ｜ 最高擊破：${masterDefenseBest.bestKills || 0} 隻
+          </div>
+        </div>
+        <div class="br-best-time" style="color:#7df9ff;">WAVE ${masterDefenseBest.bestWave || 0}</div>
+      </div>
+      ${buildModeDifficultySelectorHtml()}
+      <button id="btn-start-master-defense" class="br-start-btn" type="button" style="background:linear-gradient(90deg,#0284c7 0%,#9333ea 52%,#db2777 100%); border-color:#7df9ff;">
+        🌺 以 [ ${curDiffLabel} ] 啟動 孤挺花的誓言
+      </button>
+    </div>
+  `;
+
+  bindModeDifficultySelector(wrap, () => renderMasterDefenseTab());
+  const startBtn = document.getElementById('btn-start-master-defense');
+  if (startBtn) {
+    startBtn.onclick = () => {
+      SoundFX.playNoblePhantasm();
+      startMasterDefenseMode();
+    };
+  }
+}
+
+function openCommandSealModal() {
+  if (!masterDefenseState.active || !masterDefenseState.running) return;
+  if (masterDefenseState.seals <= 0) {
+    SoundFX.playSlash(260, 0.08);
+    showBanner('令咒已耗盡', '本場 3 畫令咒皆已使用完畢！', 1600, false);
+    return;
+  }
+  isCommandSealModalOpen = true;
+  resetHeldInputs(true);
+  if (document.pointerLockElement === renderer.domElement) {
+    try { document.exitPointerLock(); } catch (e) {}
+  }
+  const t = document.getElementById('cs-modal-title');
+  if (t) t.textContent = `COMMAND SEALS // 剩餘 ${masterDefenseState.seals} / 3 畫`;
+  const modal = document.getElementById('command-seal-modal');
+  if (modal) modal.classList.add('show');
+  SoundFX.playSkillChime(587, 1174);
+}
+
+function closeCommandSealModal() {
+  isCommandSealModalOpen = false;
+  const modal = document.getElementById('command-seal-modal');
+  if (modal) modal.classList.remove('show');
+}
+
+function useCommandSeal(mode) {
+  if (!masterDefenseState.active || masterDefenseState.seals <= 0) {
+    closeCommandSealModal();
+    return;
+  }
+  masterDefenseState.seals = Math.max(0, masterDefenseState.seals - 1);
+  closeCommandSealModal();
+  if (mode === 'np') {
+    player.np = 100;
+    SoundFX.playNoblePhantasm();
+    spawnShockwave(player.pos, 0xff1e3c, 8.0, 0.58);
+    spawnShockwave(masterDefenseState.masterPos, 0xfde047, 6.2, 0.48);
+    spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), 24, 0xff5c8a, 7.2, 4.5);
+    showBanner('令咒發動：魔力充填！', `已消耗 1 畫令咒（剩餘 ${masterDefenseState.seals} 畫）// Meltryllis NP 充滿至 100%！`, 2400, true);
+  } else if (mode === 'heal') {
+    player.hp = player.maxHp;
+    player.mp = Math.min(player.maxMp, player.mp + Math.round(player.maxMp * 0.4));
+    const masterHeal = Math.round(masterDefenseState.masterMaxHp * 0.20);
+    masterDefenseState.masterHp = Math.min(masterDefenseState.masterMaxHp, masterDefenseState.masterHp + masterHeal);
+    masterDefenseState.masterInvulnTimer = Math.max(masterDefenseState.masterInvulnTimer, 1.6);
+    SoundFX.playSkillChime(660, 1568);
+    spawnShockwave(player.pos, 0x34d399, 7.5, 0.55);
+    spawnShockwave(masterDefenseState.masterPos, 0x34d399, 9.0, 0.65);
+    spawnSparks(masterDefenseState.masterPos.clone().add(new THREE.Vector3(0, 1.1, 0)), 26, 0x6ee7b7, 7.0, 4.6);
+    showBanner('令咒發動：緊急修復！', `Meltryllis HP 全滿，御主回復 +${masterHeal} HP（剩餘 ${masterDefenseState.seals} 畫）！`, 2400, false);
+  }
+  updateMasterDefenseHudUI();
+  updateMasterDefenseHpBar(masterDefenseState.masterHp, masterDefenseState.masterMaxHp);
+}
+
+const mdSealTriggerBtn = document.getElementById('md-seal-trigger');
+if (mdSealTriggerBtn) {
+  mdSealTriggerBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (isCommandSealModalOpen) closeCommandSealModal();
+    else openCommandSealModal();
+  };
+}
+const btnCsNp = document.getElementById('btn-cs-np');
+if (btnCsNp) btnCsNp.onclick = () => useCommandSeal('np');
+const btnCsHeal = document.getElementById('btn-cs-heal');
+if (btnCsHeal) btnCsHeal.onclick = () => useCommandSeal('heal');
+const btnCsCancel = document.getElementById('btn-cs-cancel');
+if (btnCsCancel) btnCsCancel.onclick = () => closeCommandSealModal();
+
+function damageMaster(amount, sourcePos = null) {
+  if (!masterDefenseState.active || !masterDefenseState.running) return;
+  if (masterDefenseState.masterInvulnTimer > 0 || amount <= 0) return;
+  const dmg = Math.max(1, Math.round(amount * 0.72));
+  masterDefenseState.masterHp = Math.max(0, masterDefenseState.masterHp - dmg);
+  masterDefenseState.masterInvulnTimer = 0.42;
+  triggerMasterDefenseHitFlash();
+  SoundFX.playHit(false);
+  camState.shake = Math.max(camState.shake, 0.22);
+  const hitSpot = masterDefenseState.masterPos.clone().add(new THREE.Vector3(0, 1.15, 0));
+  spawnSparks(hitSpot, 10, 0xff3d6e, 5.2, 3.6);
+  spawnDamageNumber(hitSpot, `-${dmg}`, '#ff4d6d', false);
+  updateMasterDefenseHudUI();
+
+  if (masterDefenseState.masterHp <= 0) {
+    endMasterDefenseMode('master_fallen');
+  }
+}
+
+function findMasterDefenseSpawnSpot(angle, radiusMin = 13.0, radiusMax = 16.5) {
+  const cx = masterDefenseState.masterPos.x;
+  const cz = masterDefenseState.masterPos.z;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const a = angle + attempt * 0.34;
+    const r = radiusMin + Math.random() * (radiusMax - radiusMin);
+    const sx = cx + Math.cos(a) * r;
+    const sz = cz + Math.sin(a) * r;
+    if (isWorldWalkable(sx, sz) && isPositionClearOfObstacles(sx, sz, 1.15)) {
+      return { x: sx, z: sz };
+    }
+  }
+  const fallbackR = 11.2;
+  const fx = cx + Math.cos(angle) * fallbackR;
+  const fz = cz + Math.sin(angle) * fallbackR;
+  if (isWorldWalkable(fx, fz)) return { x: fx, z: fz };
+  return { x: Math.cos(angle) * fallbackR, z: Math.sin(angle) * fallbackR };
+}
+
+function startMasterDefenseWave(waveNum) {
+  masterDefenseState.wave = waveNum;
+  masterDefenseState.breatherTimer = 0;
+  floorState.bossSpawned = false;
+  floorState.bossDefeated = false;
+  floorBossRewardGranted = false;
+
+  // 依據波次組合外圍進攻魔物（優先進逼中央御主，受玩家攻擊可拉回仇恨）
+  const waveKinds = [];
+  if (waveNum === 1) {
+    waveKinds.push('eater', 'eater', 'eater', 'eater', 'shapeshifter', 'shapeshifter');
+  } else if (waveNum === 2) {
+    waveKinds.push('eater', 'eater', 'eater', 'shapeshifter', 'shapeshifter', 'shapeshifter', 'sakuraWorm', 'sakuraWorm');
+  } else if (waveNum === 3) {
+    waveKinds.push('shapeshifter', 'shapeshifter', 'shapeshifter', 'sakuraWorm', 'sakuraWorm', 'sakuraBot');
+  } else if (waveNum === 4) {
+    waveKinds.push('eater', 'eater', 'sakuraWorm', 'sakuraWorm', 'sakuraBot', 'sakuraBot', 'sakuraHand');
+  } else if (waveNum === 5) {
+    waveKinds.push('sakuraWorm', 'sakuraWorm', 'sakuraBot', 'sakuraBot', 'sakuraHand', 'sakuraHand');
+  } else {
+    const pool = ['eater', 'shapeshifter', 'sakuraWorm', 'sakuraBot', 'sakuraHand'];
+    const totalMobs = Math.min(11, 6 + Math.floor(waveNum * 0.7));
+    for (let i = 0; i < totalMobs; i++) {
+      waveKinds.push(pool[(i + waveNum) % pool.length]);
+    }
+  }
+
+  const baseAngle = Math.random() * Math.PI * 2;
+  for (let i = 0; i < waveKinds.length; i++) {
+    const ang = baseAngle + (i / waveKinds.length) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+    const spot = findMasterDefenseSpawnSpot(ang, 12.8, 16.5);
+    spawnEnemy(spot.x, spot.z, false, false, waveKinds[i]);
+  }
+
+  // 每第 3 波與第 5 波（含後續 3 / 5 的倍數波次）額外升起 1 根差異化魔神柱！
+  const hasPillar = (waveNum % 3 === 0) || (waveNum % 5 === 0);
+  if (hasPillar) {
+    masterDefenseState.pillarCycle = (masterDefenseState.pillarCycle % 6) + 1;
+    const pillarFloorVariant = masterDefenseState.pillarCycle;
+    const prevFloor = floorState.floor;
+    floorState.floor = pillarFloorVariant;
+    const pAng = baseAngle + Math.PI * 0.5;
+    const pSpot = findMasterDefenseSpawnSpot(pAng, 13.5, 15.8);
+    floorState.bossSpawned = true;
+    spawnEnemy(pSpot.x, pSpot.z, true, false);
+    floorState.floor = prevFloor;
+    LocalBGM.playMode('boss', true);
+    showBanner(
+      `WAVE ${waveNum} // 魔神柱來襲！`,
+      `第 ${pillarFloorVariant} 柱魔神柱與魔物群同時進逼！優先攔截保護中央御主！`,
+      2800,
+      true
+    );
+  } else {
+    LocalBGM.playMode('normal', true);
+    showBanner(
+      `WAVE ${waveNum} // 迎擊開始`,
+      `魔物群正朝中央御主推進！待在 12m 光環內可獲得魔力供給紅線強化！`,
+      2200,
+      false
+    );
+  }
+
+  document.getElementById('floor-title').textContent = `DEFENSE // WAVE ${waveNum}`;
+  updateMasterDefenseHudUI();
+}
+
+function closeMasterDefenseResultModal() {
+  isMasterDefenseResultOpen = false;
+  const el = document.getElementById('master-defense-result-modal');
+  if (el) el.classList.remove('show');
+}
+
+function endMasterDefenseMode(reason = 'master_fallen') {
+  if (!masterDefenseState.active || isMasterDefenseResultOpen) return;
+  masterDefenseState.running = false;
+  closeCommandSealModal();
+  closeReviveModal();
+  closeDefeatModal();
+  updateBossHUD(null);
+  LocalBGM.fadeToMode('title', false, 900);
+  SoundFX.playSlash(220, 0.35);
+
+  const reachedWave = Math.max(1, masterDefenseState.wave);
+  const survivedSec = Math.round(masterDefenseState.elapsedSec || 0);
+  const totalKills = masterDefenseState.kills || 0;
+  const sealsLeft = masterDefenseState.seals || 0;
+  const diff = getDifficultyConfig();
+  const diffId = diff ? diff.id : (masterDefenseState.diffId || 'standard');
+  const diffLabel = getDifficultyDisplayLabel(diffId, diff && diff.name);
+
+  const isNewBest =
+    reachedWave > (masterDefenseBest.bestWave || 0) ||
+    (reachedWave === (masterDefenseBest.bestWave || 0) && totalKills > (masterDefenseBest.bestKills || 0));
+  masterDefenseBest.plays = (masterDefenseBest.plays || 0) + 1;
+  if (reachedWave > (masterDefenseBest.bestWave || 0)) {
+    masterDefenseBest.bestWave = reachedWave;
+    masterDefenseBest.bestDiffId = diffId;
+    masterDefenseBest.bestDiffLabel = diffLabel;
+  }
+  if (survivedSec > (masterDefenseBest.bestSec || 0)) masterDefenseBest.bestSec = survivedSec;
+  if (totalKills > (masterDefenseBest.bestKills || 0)) masterDefenseBest.bestKills = totalKills;
+  saveMasterDefenseBest();
+
+  const pill = document.getElementById('md-new-record-pill');
+  const badge = document.getElementById('md-res-diff-badge');
+  const wEl = document.getElementById('md-res-wave');
+  const tEl = document.getElementById('md-res-time');
+  const kEl = document.getElementById('md-res-kills');
+  const sEl = document.getElementById('md-res-seals');
+  const bestEl = document.getElementById('md-res-best-line');
+
+  if (pill) pill.classList.toggle('show', isNewBest);
+  if (badge) {
+    badge.className = `rs-diff-badge ${diffId}`;
+    badge.textContent = diffLabel;
+  }
+  if (wEl) wEl.textContent = `WAVE ${reachedWave}`;
+  if (tEl) tEl.textContent = formatRunDuration(survivedSec);
+  if (kEl) kEl.textContent = String(totalKills);
+  if (sEl) sEl.textContent = `${sealsLeft} / 3`;
+  if (bestEl) {
+    const reasonTag = reason === 'master_fallen' ? '御主防線失守' : 'Meltryllis 靈基力竭';
+    bestEl.textContent = `${reasonTag} ｜ 歷史最高：WAVE ${masterDefenseBest.bestWave} ・ 最高擊破 ${masterDefenseBest.bestKills} 隻`;
+  }
+
+  masterDefenseState.lastResultData = {
+    wave: reachedWave,
+    elapsedSec: survivedSec,
+    kills: totalKills,
+    sealsLeft,
+    diffId,
+    diffLabel,
+    reason,
+    bestWave: masterDefenseBest.bestWave,
+    bestKills: masterDefenseBest.bestKills
+  };
+
+  isMasterDefenseResultOpen = true;
+  resetHeldInputs(true);
+  if (document.pointerLockElement === renderer.domElement) {
+    try { document.exitPointerLock(); } catch (e) {}
+  }
+  const modal = document.getElementById('master-defense-result-modal');
+  if (modal) modal.classList.add('show');
+}
+
+function startMasterDefenseMode() {
+  SoundFX.unlock();
+  if (isGameStarted && !bossRushState.active && !masterDefenseState.active) {
+    saveGameProgress();
+  }
+  if (getDifficultyConfig().id === 'seraph' && !isSeraphDifficultyUnlocked()) {
+    setDifficulty('standard');
+    syncSeraphDifficultyLockUI();
+  }
+
+  closeAchievementsModal();
+  closePauseModal();
+  closeDefeatModal();
+  closeReviveModal();
+  closeBossRushClearModal();
+  closeCommandSealModal();
+  closeMasterDefenseResultModal();
+  clearInterval(titleCarouselTimer);
+  document.getElementById('title-screen').classList.add('hidden');
+
+  // 確保關閉 Boss Rush 狀態避免雙模式衝突
+  bossRushState.active = false;
+  bossRushState.timerRunning = false;
+  updateBossRushHudUI();
+
+  cleanupBattlefieldForReset();
+  clearMasterDefenseTransitionTimers();
+  clearSakuraShards();
+  clearDataChests();
+  resetDynamicStageWorld();
+  updateWorldChunks(0, 0, null);
+
+  // 開場（WAVE 1）僅由場景 1（廢棄之踵）與場景 2（和風電腦都市）隨機抽選 1 張，排除場景 4 金色蓮花天國
+  const startThemeIdx = Math.random() < 0.5 ? 0 : 1;
+  applySceneThemeByIndex(startThemeIdx);
+  syncThemeButtonLabel();
+
+  floorState.floor = startThemeIdx === 0 ? 1 : 3;
+  floorState.shardsCollected = floorState.targetShards;
+  floorState.stageEnemiesUnlocked = false;
+  floorState.awaitingMidBossDefeat = false;
+  floorState.awaitingBridgeTraversal = false;
+  floorState.bossSpawned = false;
+  floorState.bossDefeated = false;
+  floorState.exitPortalPos = null;
+  exitPortalGroup.visible = false;
+  floorBossRewardGranted = false;
+
+  const centerGy = getGroundHeightAt(0, 0);
+  masterDefenseState.active = true;
+  masterDefenseState.running = false;
+  masterDefenseState.wave = 1;
+  masterDefenseState.elapsedSec = 0;
+  masterDefenseState.breatherTimer = 0;
+  masterDefenseState.masterPos.set(0, centerGy, 0);
+  masterDefenseState.masterMaxHp = 3000;
+  masterDefenseState.masterHp = 3000;
+  masterDefenseState.masterInvulnTimer = 0;
+  masterDefenseState.seals = 3;
+  masterDefenseState.manaLinkActive = true;
+  masterDefenseState.isFollowing = false;
+  masterDefenseState.walkYaw = 0;
+  masterDefenseState.lastUnlinkNoticeAt = 0;
+  masterDefenseState.kills = 0;
+  masterDefenseState.pillarCycle = 0;
+  masterDefenseState.startThemeIdx = startThemeIdx;
+  masterDefenseState.currentThemeIdx = startThemeIdx;
+  masterDefenseState.diffId = getDifficultyConfig().id;
+
+  setMasterDefenseRigActive(true, masterDefenseState.masterPos);
+  updateMasterDefenseHpBar(masterDefenseState.masterHp, masterDefenseState.masterMaxHp);
+
+  // 獨立開局：LV.7、全主動技能解鎖、開戰前連續 3 次靈基再臨三選一
+  player.level = 7;
+  player.atkMult = 1.0 + 6 * 0.24;
+  player.maxHp = 1200 + 6 * 250;
+  player.hp = player.maxHp;
+  player.maxMp = 300 + 6 * 40;
+  player.mp = player.maxMp;
+  player.np = 100;
+  player.revivesRemaining = 0; // 被動復活改由 3 畫令咒完全再臨接管
+  player.talents = {};
+  player.unlockedSkills = { q: true, e: true, r: true, f: true };
+  player.comboCount = 0;
+  player.maxComboCount = 0;
+  player.perfectDodgeCount = 0;
+  updateAcquiredTalentsUI();
+
+  const pGy = getGroundHeightAt(0, 4.2);
+  player.pos.set(0, pGy, 4.2);
+  melt.root.position.copy(player.pos);
+  player.yaw = Math.PI;
+  camState.yaw = Math.PI;
+  document.getElementById('floor-title').textContent = 'DEFENSE // PREPARE';
+  document.getElementById('lv-text').textContent = `LV.${player.level}`;
+
+  isGameStarted = true;
+  updateMasterDefenseHudUI();
+  LocalBGM.playMode('normal', true);
+
+  pendingTalentPicks = 3;
+  forceUnlockEOnNextModal = false;
+  showBanner('孤挺花的誓言 // 戰前靈基構築', 'LV.7 就緒！完成 3 次靈基強化三選一後，將立即展開御主守護戰！', 2800, false);
+  openTalentSelectionModal();
+}
+
+function exitMasterDefenseToTitle() {
+  closeMasterDefenseResultModal();
+  closeCommandSealModal();
+  closeDefeatModal();
+  closeReviveModal();
+  closePauseModal();
+  clearMasterDefenseTransitionTimers();
+  masterDefenseState.active = false;
+  masterDefenseState.running = false;
+  setMasterDefenseRigActive(false);
+  updateMasterDefenseHudUI();
+
+  cleanupBattlefieldForReset();
+  const restored = loadGameProgress();
+  if (!restored) {
+    floorState.floor = 1;
+    player.level = 1;
+    player.atkMult = 1.0;
+    player.maxHp = 1200;
+    player.hp = 1200;
+    player.maxMp = 300;
+    player.mp = 300;
+    player.np = 100;
+    player.kills = 0;
+    player.mobKills = 0;
+    player.talents = {};
+    player.unlockedSkills = { q: true, e: false, r: false, f: false };
+    applyFloorTheme(1);
+    syncThemeButtonLabel();
+    updateAcquiredTalentsUI();
+    document.getElementById('floor-title').textContent = 'FLOOR - 01';
+    document.getElementById('lv-text').textContent = 'LV.1';
+    document.getElementById('kill-val').textContent = '0';
+  }
+  player.pos.set(0, 0, 0);
+  melt.root.position.copy(player.pos);
+  initFloorStageState();
+  isGameStarted = false;
+  resetHeldInputs(true);
+  document.getElementById('title-screen').classList.remove('hidden');
+  syncSeraphDifficultyLockUI();
+  LocalBGM.playMode('title', false);
+  refreshGalleryBadges();
+}
+
+// 原生 Canvas 2D 繪製「孤挺花的誓言 // 御主守護戰」專屬紀念戰績卡（PNG 下載）
+function downloadMasterDefensePNG(resultData = null) {
+  const data = resultData || masterDefenseState.lastResultData;
+  if (!data) return;
+  try {
+    const W = 960, H = 560;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#07152e');
+    bg.addColorStop(0.55, '#190c2b');
+    bg.addColorStop(1, '#2a081d');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // 柔和青藍與赤紅光暈點綴
+    const g1 = ctx.createRadialGradient(160, 120, 10, 160, 120, 340);
+    g1.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
+    g1.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, W, H);
+    const g2 = ctx.createRadialGradient(800, 440, 10, 800, 440, 340);
+    g2.addColorStop(0, 'rgba(244, 63, 94, 0.24)');
+    g2.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, W, H);
+
+    // 外框雙線裝飾
+    ctx.strokeStyle = 'rgba(125, 249, 255, 0.72)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(20, 20, W - 40, H - 40);
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.42)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(28, 28, W - 56, H - 56);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#7df9ff';
+    ctx.font = '700 15px monospace';
+    ctx.fillText('SE.RA.PH // MASTER DEFENSE RECORD', W * 0.5, 64);
+
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '900 34px "Noto Serif TC", "Microsoft JhengHei", serif';
+    ctx.fillText('🌺 孤挺花的誓言 // 御主守護戰 🌺', W * 0.5, 112);
+
+    // 難度徽章
+    const diffId = data.diffId || 'standard';
+    const diffText = getDifficultyDisplayLabel(diffId, data.diffLabel);
+    const diffColors = diffId === 'seraph'
+      ? { bg: 'rgba(159, 18, 57, 0.85)', bd: '#fb7185', tx: '#ffe4e6' }
+      : (diffId === 'casual'
+        ? { bg: 'rgba(14, 116, 144, 0.85)', bd: '#38bdf8', tx: '#e0f7ff' }
+        : { bg: 'rgba(180, 83, 9, 0.85)', bd: '#fbbf24', tx: '#fef3c7' });
+    ctx.fillStyle = diffColors.bg;
+    ctx.strokeStyle = diffColors.bd;
+    ctx.lineWidth = 1.8;
+    const pillW = 320, pillH = 34, pillX = (W - pillW) * 0.5, pillY = 132;
+    ctx.fillRect(pillX, pillY, pillW, pillH);
+    ctx.strokeRect(pillX, pillY, pillW, pillH);
+    ctx.fillStyle = diffColors.tx;
+    ctx.font = '800 16px "Microsoft JhengHei", sans-serif';
+    ctx.fillText(diffText, W * 0.5, pillY + 23);
+
+    // 四格核心數據（守護波次 / 生存時間 / 總擊破數 / 剩餘令咒）
+    const statsList = [
+      { label: '守護波次 (WAVE)', val: `WAVE ${data.wave ?? 1}`, col: '#7df9ff' },
+      { label: '生存時間 (TIME)', val: formatRunDuration(data.elapsedSec), col: '#fef08a' },
+      { label: '總擊破數 (KILLS)', val: `${data.kills ?? 0} 隻`, col: '#fda4af' },
+      { label: '剩餘令咒 (SEALS)', val: `${data.sealsLeft ?? 0} / 3 畫`, col: '#ff6b8b' }
+    ];
+    const cardW = 410, cardH = 112, gapX = 24, gapY = 18;
+    const startX = (W - (cardW * 2 + gapX)) * 0.5;
+    const startY = 192;
+    statsList.forEach((st, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const x = startX + col * (cardW + gapX);
+      const y = startY + row * (cardH + gapY);
+      ctx.fillStyle = 'rgba(8, 18, 44, 0.78)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(x, y, cardW, cardH);
+      ctx.strokeRect(x, y, cardW, cardH);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 14px "Microsoft JhengHei", sans-serif';
+      ctx.fillText(st.label, x + cardW * 0.5, y + 36);
+      ctx.fillStyle = st.col;
+      ctx.font = '900 34px monospace, "Microsoft JhengHei", sans-serif';
+      ctx.fillText(st.val, x + cardW * 0.5, y + 84);
+    });
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '700 15px "Microsoft JhengHei", sans-serif';
+    ctx.fillText(
+      `歷史最高守護紀錄：WAVE ${data.bestWave ?? data.wave ?? 1} ｜ 最高擊破：${data.bestKills ?? data.kills ?? 0} 隻`,
+      W * 0.5,
+      476
+    );
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.85)';
+    ctx.font = '700 13px monospace';
+    ctx.fillText('2018.12.24 - 2026.12.24 // 8TH ANNIVERSARY — MELTRYLLIS CCC ARPG · by zeon1214', W * 0.5, 514);
+
+    const a = document.createElement('a');
+    a.download = 'meltryllis_master_defense_record.png';
+    a.href = canvas.toDataURL('image/png');
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    SoundFX.playSkillChime(784, 1568);
+  } catch (err) {
+    console.error('[downloadMasterDefensePNG] 匯出失敗：', err);
+  }
+}
+
+let copyMdResetTimer = null;
+function copyMasterDefenseShareText(resultData = null, targetBtn = null) {
+  const data = resultData || masterDefenseState.lastResultData;
+  if (!data) return;
+  const diffLabel = getDifficultyDisplayLabel(data.diffId || 'standard', data.diffLabel);
+  const curHref = (typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : '';
+  const shareUrl = /^https?:\/\//i.test(curHref) && !/localhost|127\.0\.0\.1/i.test(curHref)
+    ? curHref.split('#')[0]
+    : 'https://zeon1214-cyber.github.io/';
+
+  const text = [
+    '🌺【Meltryllis CCC // 孤挺花的誓言・御主守護戰】戰報！',
+    `挑戰難度：${diffLabel}`,
+    `守護波次：WAVE ${data.wave ?? 1} ｜ 生存時間：${formatRunDuration(data.elapsedSec)}`,
+    `總擊破數：${data.kills ?? 0} 隻 ｜ 剩餘令咒：${data.sealsLeft ?? 0} / 3 畫`,
+    `立即遊玩：${shareUrl}`,
+    '#Meltryllis #FGO #SERAPH #孤挺花的誓言 #8週年紀念'
+  ].join('\n');
+
+  const onCopied = () => {
+    SoundFX.playSkillChime(784, 1568);
+    const btn = targetBtn || document.getElementById('btn-md-res-copy');
+    if (btn) {
+      btn.textContent = '✓ 已複製！';
+      btn.classList.add('copied');
+      if (copyMdResetTimer) clearTimeout(copyMdResetTimer);
+      copyMdResetTimer = setTimeout(() => {
+        btn.textContent = '📋 複製戰績文案';
+        btn.classList.remove('copied');
+        copyMdResetTimer = null;
+      }, 2000);
+    }
+  };
+  const fallback = () => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      onCopied();
+    } catch (e) {}
+  };
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(text).then(onCopied).catch(fallback);
+  } else {
+    fallback();
+  }
+}
+
+const btnMdResDownload = document.getElementById('btn-md-res-download');
+if (btnMdResDownload) {
+  btnMdResDownload.onclick = () => downloadMasterDefensePNG(masterDefenseState.lastResultData);
+}
+const btnMdResCopy = document.getElementById('btn-md-res-copy');
+if (btnMdResCopy) {
+  btnMdResCopy.onclick = () => copyMasterDefenseShareText(masterDefenseState.lastResultData, btnMdResCopy);
+}
+const btnMdResRetry = document.getElementById('btn-md-res-retry');
+if (btnMdResRetry) {
+  btnMdResRetry.onclick = () => {
+    SoundFX.playNoblePhantasm();
+    startMasterDefenseMode();
+  };
+}
+const btnMdResTitle = document.getElementById('btn-md-res-title');
+if (btnMdResTitle) {
+  btnMdResTitle.onclick = () => {
+    SoundFX.playSlash(580, 0.08);
+    exitMasterDefenseToTitle();
+  };
+}
+
+// 首頁獨立特殊模式按鈕（直接沿用首頁已選難度啟動 BOSS RUSH / 孤挺花的誓言）
+const btnTitleBossRush = document.getElementById('btn-title-boss-rush');
+if (btnTitleBossRush) {
+  btnTitleBossRush.onclick = () => {
+    SoundFX.playNoblePhantasm();
+    startBossRushMode();
+  };
+}
+const btnTitleMasterDefense = document.getElementById('btn-title-master-defense');
+if (btnTitleMasterDefense) {
+  btnTitleMasterDefense.onclick = () => {
+    SoundFX.playNoblePhantasm();
+    startMasterDefenseMode();
+  };
+}
+
+function switchAchievementsTab(tabName = 'list') {
+  const isRecord = tabName === 'record';
+  const isBossRush = tabName === 'bossrush';
+  const isDefense = tabName === 'defense';
+  const isList = !isRecord && !isBossRush && !isDefense;
+  const tabList = document.getElementById('ach-tab-list');
+  const tabRecord = document.getElementById('ach-tab-record');
+  const tabBr = document.getElementById('ach-tab-bossrush');
+  const tabDef = document.getElementById('ach-tab-defense');
+  const panelList = document.getElementById('ach-panel-list');
+  const panelRecord = document.getElementById('ach-panel-record');
+  const panelBr = document.getElementById('ach-panel-bossrush');
+  const panelDef = document.getElementById('ach-panel-defense');
+  const heading = document.getElementById('ach-modal-heading');
+
+  if (tabList) { tabList.classList.toggle('active', isList); tabList.setAttribute('aria-selected', String(isList)); }
+  if (tabRecord) { tabRecord.classList.toggle('active', isRecord); tabRecord.setAttribute('aria-selected', String(isRecord)); }
+  if (tabBr) { tabBr.classList.toggle('active', isBossRush); tabBr.setAttribute('aria-selected', String(isBossRush)); }
+  if (tabDef) { tabDef.classList.toggle('active', isDefense); tabDef.setAttribute('aria-selected', String(isDefense)); }
+
+  if (panelList) panelList.classList.toggle('active', isList);
+  if (panelRecord) panelRecord.classList.toggle('active', isRecord);
+  if (panelBr) panelBr.classList.toggle('active', isBossRush);
+  if (panelDef) panelDef.classList.toggle('active', isDefense);
+
+  if (heading) {
+    heading.textContent = isDefense
+      ? 'MASTER DEFENSE // 孤挺花的誓言'
+      : (isBossRush ? 'BOSS RUSH // 深海魔神連戰' : (isRecord ? 'CLEAR RECORD // 通關戰績紀錄' : 'ACHIEVEMENTS // 成就系統'));
+  }
+  if (isRecord) renderAchievementsRunRecord();
+  if (isBossRush) renderBossRushTab();
+  if (isDefense) renderMasterDefenseTab();
+}
+
 const achievementsModalEl = document.getElementById('achievements-modal');
-function openAchievementsModal() {
+function openAchievementsModal(initialTab = 'list') {
   renderAchievementsModal();
+  renderAchievementsRunRecord();
+  renderBossRushTab();
+  renderMasterDefenseTab();
+  switchAchievementsTab(initialTab);
   if (achievementsModalEl) achievementsModalEl.classList.add('show');
 }
 function closeAchievementsModal() {
   if (achievementsModalEl) achievementsModalEl.classList.remove('show');
+}
+
+const achTabListBtn = document.getElementById('ach-tab-list');
+if (achTabListBtn) {
+  achTabListBtn.onclick = () => {
+    SoundFX.playSlash(620, 0.06);
+    switchAchievementsTab('list');
+  };
+}
+const achTabRecordBtn = document.getElementById('ach-tab-record');
+if (achTabRecordBtn) {
+  achTabRecordBtn.onclick = () => {
+    SoundFX.playSlash(700, 0.06);
+    switchAchievementsTab('record');
+  };
+}
+const achTabBossRushBtn = document.getElementById('ach-tab-bossrush');
+if (achTabBossRushBtn) {
+  achTabBossRushBtn.onclick = () => {
+    SoundFX.playSlash(780, 0.06);
+    switchAchievementsTab('bossrush');
+  };
+}
+const achTabDefenseBtn = document.getElementById('ach-tab-defense');
+if (achTabDefenseBtn) {
+  achTabDefenseBtn.onclick = () => {
+    SoundFX.playSlash(820, 0.06);
+    switchAchievementsTab('defense');
+  };
 }
 
 const btnOpenAchievements = document.getElementById('btn-open-achievements');
@@ -2208,6 +3849,82 @@ const btnRsDownload = document.getElementById('btn-rs-download');
 if (btnRsDownload) {
   btnRsDownload.onclick = () => {
     downloadRunSummaryPNG(lastRunSummary);
+  };
+}
+
+// 一鍵複製通關分享戰績文案（優先 Clipboard API，自動降級為 textarea fallback）
+let copySummaryResetTimer = null;
+function copyRunSummaryShareText(summaryData = null, targetBtnEl = null) {
+  const data = summaryData || lastRunSummary;
+  if (!data) return;
+  checkAndUnlockAchievements({ silent: true });
+
+  const diffLabel = getDifficultyDisplayLabel(data.diffId || 'standard', data.diffLabel);
+  const timeStr = formatRunDuration(data.elapsedSec);
+  const synText = (Array.isArray(data.synergies) && data.synergies.length > 0)
+    ? data.synergies.join('、')
+    : '無';
+  const curHref = (typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : '';
+  const shareUrl = /^https?:\/\//i.test(curHref) && !/localhost|127\.0\.0\.1/i.test(curHref)
+    ? curHref.split('#')[0]
+    : 'https://zeon1214-cyber.github.io/';
+  const achText = `${unlockedAchievements.size} / ${ACHIEVEMENT_DEFS.length}`;
+
+  const shareText = [
+    '✨【Meltryllis CCC // SE.RA.PH 3D 網頁 ARPG】通關戰報！',
+    `挑戰難度：${diffLabel}`,
+    `總耗時：${timeStr} ｜ 總擊破：${data.kills ?? 0} ｜ 極限迴避：${data.perfectDodges ?? 0}`,
+    `最高連擊：${data.maxHits ?? 0} Hits ｜ 靈基強化：${data.talentsCount ?? 0} 項 ｜ 通關等級：LV.${data.level ?? 1}`,
+    `成就進度：${achText} ｜ 觸發聯動：${synText}`,
+    `立即遊玩：${shareUrl}`,
+    '#Meltryllis #FGO #SERAPH #8週年紀念'
+  ].join('\n');
+
+  const onCopySuccess = () => {
+    SoundFX.playSkillChime(784, 1568);
+    const btn = targetBtnEl || document.getElementById('btn-rs-copy');
+    if (btn) {
+      btn.textContent = '✓ 已複製！';
+      btn.classList.add('copied');
+      if (copySummaryResetTimer) clearTimeout(copySummaryResetTimer);
+      copySummaryResetTimer = setTimeout(() => {
+        btn.textContent = '📋 複製戰績文案';
+        btn.classList.remove('copied');
+        copySummaryResetTimer = null;
+      }, 2000);
+    }
+  };
+
+  const fallbackCopy = () => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = shareText;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, shareText.length);
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      onCopySuccess();
+    } catch (e) {
+      console.error('[copyRunSummaryShareText] fallback 複製失敗：', e);
+    }
+  };
+
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(shareText).then(onCopySuccess).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+}
+
+const btnRsCopy = document.getElementById('btn-rs-copy');
+if (btnRsCopy) {
+  btnRsCopy.onclick = () => {
+    copyRunSummaryShareText(lastRunSummary);
   };
 }
 const btnRsAchievements = document.getElementById('btn-rs-achievements');
@@ -2272,18 +3989,26 @@ if (btnGameStart) {
     document.getElementById('title-screen').classList.add('hidden');
     SoundFX.playNoblePhantasm();
     if (floorState.floor >= 7) {
-      startFloor7FinalBattle();
-    } else {
-      LocalBGM.playMode('normal', true);
-      VoiceFX.play('battleStart');
-      showBanner('SE.RA.PH // 迷宮探索開始', '往平台深處探索前進，善用 Shift 完美閃避反擊！', 2400, false);
-    }
-    if (pendingTalentPicks > 0) {
-      setTimeout(() => {
+      startFloor7FinalBattle(() => {
         if (isGameStarted && !isTalentModalOpen && pendingTalentPicks > 0) {
           openTalentSelectionModal();
         }
-      }, 420);
+      });
+    } else {
+      LocalBGM.playMode('normal', true);
+      const startThemeIdx = getThemeIndexForFloor(floorState.floor);
+      const afterStartIntro = () => {
+        VoiceFX.play('battleStart');
+        showBanner('SE.RA.PH // 迷宮探索開始', '往平台深處探索前進，善用 Shift 完美閃避反擊！', 2400, false);
+        if (pendingTalentPicks > 0) {
+          setTimeout(() => {
+            if (isGameStarted && !isTalentModalOpen && pendingTalentPicks > 0) {
+              openTalentSelectionModal();
+            }
+          }, 320);
+        }
+      };
+      playChapterTitleCard(startThemeIdx, { onComplete: afterStartIntro });
     }
   };
 }
@@ -2334,13 +4059,14 @@ function getComputedStats() {
   const hasAzureDance = (getTalentRank('skill_q_followup_evolve') > 0 || getTalentRank('skill_r_derive_evolve') > 0) && cdrRank > 0;
   const hasPerfectFluid = !!player.unlockedSkills.f && getTalentRank('dodge_swallow_evolve') > 0;
 
+  const manaLinkOn = !!(masterDefenseState.active && masterDefenseState.manaLinkActive);
   return {
-    atkBoostMult: 1 + atkRank * 0.18,
+    atkBoostMult: (1 + atkRank * 0.18) * (manaLinkOn ? 1.25 : 1.0),
     reachMult: 1 + reachRank * 0.18,
-    cdrMult: Math.pow(0.85, cdrRank),
+    cdrMult: Math.pow(0.85, cdrRank) * (manaLinkOn ? 0.70 : 1.0),
     npGainMult: 1.0,
-    moveSpeedMult: 1 + balletRank * 0.12,
-    atkSpeedMult: Math.pow(0.90, balletRank),
+    moveSpeedMult: (1 + balletRank * 0.12) * (manaLinkOn ? 1.14 : 1.0),
+    atkSpeedMult: Math.pow(0.90, balletRank) * (manaLinkOn ? 0.82 : 1.0),
     lifestealHit: drainRank * 10,
     lifestealKill: drainRank * 50,
     critChance: 0.12 + critRank * 0.15,
@@ -2414,6 +4140,7 @@ function updateAcquiredTalentsUI() {
 })();
 
 function saveGameProgress() {
+  if ((bossRushState && bossRushState.active) || (masterDefenseState && masterDefenseState.active)) return;
   try {
     const payload = {
       floor: floorState.floor,
@@ -2426,7 +4153,15 @@ function saveGameProgress() {
       mp: player.mp,
       np: player.np,
       kills: player.kills,
+      totalKills: player.kills,
+      mobKills: player.mobKills || 0,
       midBossKills: player.midBossKills,
+      runElapsedSeconds: Number((player.runElapsedSec || 0).toFixed(2)),
+      perfectDodges: player.perfectDodgeCount || 0,
+      maxHits: Math.max(player.maxComboCount || 0, player.comboCount || 0),
+      npUsedCount: player.npUsedCount || 0,
+      eSkillFollowUpHits: player.eSkillFollowUpHits || 0,
+      usedFreeRevive: !!player.usedFreeRevive,
       unlockedSkills: player.unlockedSkills,
       talents: player.talents
     };
@@ -2453,8 +4188,17 @@ function loadGameProgress() {
     player.maxMp = data.maxMp || 300;
     player.mp = Math.min(player.maxMp, data.mp || player.maxMp);
     player.np = data.np !== undefined ? data.np : 100;
-    player.kills = data.kills || 0;
+    player.kills = data.totalKills !== undefined ? (Number(data.totalKills) || 0) : (Number(data.kills) || 0);
+    player.mobKills = data.mobKills !== undefined
+      ? (Number(data.mobKills) || 0)
+      : Math.max(0, player.kills - Math.max(0, floorState.floor - 1));
     player.midBossKills = data.midBossKills || 0;
+    player.runElapsedSec = Number(data.runElapsedSeconds ?? data.runElapsedSec ?? 0) || 0;
+    player.perfectDodgeCount = Number(data.perfectDodges ?? data.perfectDodgeCount ?? 0) || 0;
+    player.maxComboCount = Number(data.maxHits ?? data.maxComboCount ?? 0) || 0;
+    player.npUsedCount = Number(data.npUsedCount ?? 0) || 0;
+    player.eSkillFollowUpHits = Number(data.eSkillFollowUpHits ?? 0) || 0;
+    player.usedFreeRevive = !!data.usedFreeRevive;
     player.talents = data.talents || {};
     player.unlockedSkills = {
       q: true,
@@ -2475,6 +4219,13 @@ function loadGameProgress() {
     return false;
   }
 }
+
+window.addEventListener('beforeunload', () => {
+  if (isGameStarted && !bossRushState.active && !masterDefenseState.active) saveGameProgress();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && isGameStarted && !bossRushState.active && !masterDefenseState.active) saveGameProgress();
+});
 
 document.getElementById('btn-reset-save').onclick = () => {
   localStorage.removeItem(SAVE_STORAGE_KEY);
@@ -2690,6 +4441,19 @@ function selectTalent(talent) {
         const req = renderer.domElement.requestPointerLock();
         if (req && typeof req.catch === 'function') req.catch(() => {});
       } catch (e) {}
+    }
+    // Boss Rush 開戰前 3 連抽完成後，立刻啟動計時並召喚 STAGE 1 魔神柱！
+    if (bossRushState.active && !bossRushState.timerRunning && bossRushState.stage === 1) {
+      bossRushState.timerRunning = true;
+      updateBossRushHudUI();
+      spawnBossRushCurrentStageBoss();
+    }
+    // 孤挺花的誓言開戰前 3 連抽完成後，立即啟動御主守護戰 WAVE 1！
+    if (masterDefenseState.active && !masterDefenseState.running && masterDefenseState.wave === 1) {
+      masterDefenseState.running = true;
+      startMasterDefenseWave(1);
+      const initName = masterDefenseState.startThemeIdx === 0 ? '廢棄之踵' : '和風電腦都市';
+      showMasterDefenseThemeSubBanner(`初始戰場 // ${initName}`, false, 2000);
     }
   }
 }
@@ -2921,6 +4685,10 @@ function openDevFloorPanel() {
           style="flex:1; min-width:165px; padding:4px 8px; border-radius:4px; border:1px solid #f43f5e; background:linear-gradient(90deg,#3b0764,#881337); color:#ffe4e6; font-weight:800; cursor:pointer; font-size:12px;">
           🔓 切換：解鎖 SE.RA.PH 難度
         </button>
+        <button id="dev-preview-chapter-card"
+          style="flex:1; min-width:170px; padding:4px 8px; border-radius:4px; border:1px solid #38bdf8; background:linear-gradient(90deg,#08152e,#7f1d1d); color:#e0f7ff; font-weight:800; cursor:pointer; font-size:12px;">
+          📜 預覽章節標題過場（第1~終幕）
+        </button>
       </div>
       <div style="font-size:11px; color:#94a3b8;">
         提示：套用後自動補發對應樓層數之靈基強化 3 選 1 次數，按 GAME START 立即測試
@@ -3056,6 +4824,11 @@ function openDevFloorPanel() {
         false
       );
     };
+    document.getElementById('dev-preview-chapter-card').onclick = () => {
+      const idx = devChapterPreviewIdx;
+      devChapterPreviewIdx = (devChapterPreviewIdx + 1) % CHAPTER_TITLE_CARDS.length;
+      playChapterTitleCard(idx, { force: true });
+    };
     syncSeraphDifficultyLockUI();
 
     document.getElementById('dev-apply-floor').onclick = () => {
@@ -3074,8 +4847,13 @@ function openDevFloorPanel() {
         false
       );
       if (isGameStarted) {
-        if (targetFloor === 7) startFloor7FinalBattle();
-        if (!isTalentModalOpen) openTalentSelectionModal();
+        if (targetFloor === 7) {
+          startFloor7FinalBattle(() => {
+            if (!isTalentModalOpen && pendingTalentPicks > 0) openTalentSelectionModal();
+          });
+        } else if (!isTalentModalOpen) {
+          openTalentSelectionModal();
+        }
       }
     };
   }
@@ -3146,13 +4924,22 @@ function releaseShiftControl() {
   }
 }
 
+function applySkillQCooldownOnce(qd) {
+  if (qd && qd.cdApplied) return;
+  if (qd) qd.cdApplied = true;
+  const stats = getComputedStats();
+  player.cooldowns.q = 5.0 * stats.cdrMult;
+}
+
 function releaseSkillQStance() {
-  // 靈基 1 長按 [Q] 蓄力：放開 Q 立即收勢釋放「側踢 → 前翻下劈」兩段基礎斬擊
+  isHoldingQ = false;
+  // 靈基 1 長按 [Q] 蓄力：放開 Q 立即收勢釋放「側踢 → 前翻下劈」兩段基礎斬擊，並於此時才開始計算冷卻 CD
   if (
     player.state === 'skillQ' && player.ascension === 1 &&
     player.skillQ_data && player.skillQ_data.phase === 'stance'
   ) {
     const qd = player.skillQ_data;
+    applySkillQCooldownOnce(qd);
     qd.phase = 'attack';
     qd.attackTimer = 0;
     qd.attackDur = 1.50;
@@ -3163,6 +4950,14 @@ function releaseSkillQStance() {
 window.addEventListener('keydown', e => {
   if (isGalleryOpen()) return;
   if (e.key === 'Escape') {
+    if (isCommandSealModalOpen) {
+      closeCommandSealModal();
+      return;
+    }
+    if (isChapterCardOpen) {
+      if (performance.now() - chapterCardOpenedAt >= 260) closeChapterTitleCard(true);
+      return;
+    }
     if (document.pointerLockElement === renderer.domElement) return;
     if (isAudioModalOpen) {
       isAudioModalOpen = false;
@@ -3177,6 +4972,13 @@ window.addEventListener('keydown', e => {
       openPauseModal();
       return;
     }
+  }
+  if (isCommandSealModalOpen) {
+    const ck = e.key.toLowerCase();
+    if (ck === '1') { e.preventDefault(); useCommandSeal('np'); }
+    else if (ck === '2') { e.preventDefault(); useCommandSeal('heal'); }
+    else if (ck === 'g') { e.preventDefault(); closeCommandSealModal(); }
+    return;
   }
   if (isTalentModalOpen) {
     if (e.key === '1' || e.key === '2' || e.key === '3') {
@@ -3195,17 +4997,29 @@ window.addEventListener('keydown', e => {
     return;
   }
   const k = e.key.toLowerCase();
+  const isQKey = k === 'q' || e.code === 'KeyQ';
   keys[k] = true;
+  if (isQKey) keys['q'] = true;
   if (k === 'shift' && !e.repeat) {
     pressShiftControl();
   }
-  if (k === 'q' && !e.repeat) triggerSkillQ();
+  if (isQKey && !e.repeat) {
+    isHoldingQ = true;
+    triggerSkillQ();
+  }
   if (k === 'e') triggerSkillE();
   if (k === 'r') triggerSkillR();
   if (k === 'f') triggerSkillF();
   if (k === 'c') toggleInspectCamera();
   if (k === 'v') toggleFreeMouseLook();
-  if (k === 'g') { SoundFX.playSkillChime(580, 1080); openGalleryModal(); }
+  if (k === 'g') {
+    if (masterDefenseState.active) {
+      openCommandSealModal();
+    } else {
+      SoundFX.playSkillChime(580, 1080);
+      openGalleryModal();
+    }
+  }
   if (e.code === 'Space') { e.preventDefault(); triggerNoblePhantasm(); }
   if (k === '1') switchAscension(1, true);
   if (k === '3') switchAscension(3, true);
@@ -3213,8 +5027,12 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => {
   const k = e.key.toLowerCase();
+  const isQKey = k === 'q' || e.code === 'KeyQ';
   keys[k] = false;
-  if (k === 'q') releaseSkillQStance();
+  if (isQKey) {
+    keys['q'] = false;
+    releaseSkillQStance();
+  }
   if (k === 'shift') releaseShiftControl();
 });
 
@@ -3450,8 +5268,9 @@ window.addEventListener('keyup', e => {
     isLeftMouseDown = false;
   });
 
-  // Q 技能：支援長按蓄力（touchstart 開始靈基 1 蓄力架勢、touchend 放開釋放斬擊）
+  // Q 技能：支援長按蓄力（touchstart 設定共用 isHoldingQ 開始靈基 1 蓄力架勢、touchend/touchcancel 放開釋放斬擊並結算 CD）
   bindTouchButton('touch-btn-q', () => {
+    isHoldingQ = true;
     triggerSkillQ();
   }, () => {
     releaseSkillQStance();
@@ -3672,6 +5491,7 @@ function takePlayerDamage(amount, sourcePos = null, options = null) {
   ) {
     const qd = player.skillQ_data;
     const ratio = Math.max(0, Math.min(1, qd.chargeRatio));
+    applySkillQCooldownOnce(qd);
     qd.phase = 'attack';
     qd.countered = true;
     qd.counterMult = 1.0 + 0.8 * ratio;
@@ -3765,7 +5585,11 @@ function takePlayerDamage(amount, sourcePos = null, options = null) {
       player.perfectDodgeCooldown = 0.8;
       player.canCounter = true;
       player.perfectDodgeCount = (player.perfectDodgeCount || 0) + 1;
-      if (player.perfectDodgeCount >= 10) checkAndUnlockAchievements();
+      if (bossRushState.active) {
+        bossRushState.perfectDodges++;
+      } else if (player.perfectDodgeCount >= 10) {
+        checkAndUnlockAchievements();
+      }
       player.np = Math.min(100, player.np + 18);
       SoundFX.playSkillChime(880, 1760);
       spawnShockwave(player.pos, 0x80f4ff, 7.5, 0.5);
@@ -3933,11 +5757,20 @@ function damageEnemy(en, baseDmg, pushVec, color = '#80f4ff', forceCrit = false,
     en.hitFlash = 0.14;
     if (pushVec && !en.isBoss && !en.isMidBoss) en.knockback.copy(pushVec);
   }
+  // 孤挺花的誓言：Meltryllis 攻擊命中敵人時立刻吸引仇恨 5.5 秒，將攻勢由中央御主拉回自己身上！
+  if (masterDefenseState.active) {
+    en.aggroPlayerTimer = 5.5;
+  }
 
   player.comboCount++;
+  if (bossRushState.active && player.comboCount > bossRushState.maxHits) {
+    bossRushState.maxHits = player.comboCount;
+  }
   if (player.comboCount > (player.maxComboCount || 0)) {
     player.maxComboCount = player.comboCount;
-    if (player.maxComboCount >= 30) checkAndUnlockAchievements();
+    if (!bossRushState.active && (player.maxComboCount >= 30 || player.maxComboCount >= 50)) {
+      checkAndUnlockAchievements();
+    }
   }
   player.comboResetTimer = 2.8;
   player.np = Math.min(100, player.np + npGain * stats.npGainMult);
@@ -4030,7 +5863,8 @@ function triggerSkillEFollow() {
       startPos: player.pos.clone(),
       targetPos: target ? getEnemyHitPos(target, player.pos, new THREE.Vector3()) : fallbackPos,
       stomps: [false, false, false, false],
-      finalSlam: false
+      finalSlam: false,
+      countedFollowUp: false
     };
     SoundFX.playSkillChime(580, 1320);
     showBanner('凌空躍頂・交替重踩！', '一破專屬處決派生 // 4 連刃足重踩 ➔ 雙足下墜衝擊波', 1600, false);
@@ -4187,6 +6021,16 @@ function triggerNormalAttack() {
     return;
   }
 
+  // 1.5 靈基 1 [Q] 魔劍反擊成功後的追擊派生窗口內按下滑鼠左鍵（須習得「Q 技能進化：魔劍反擊・追擊下劈」）-> 銜接高速跳躍重擊下劈！
+  if (
+    player.ascension === 1 && player.skillQFollowTimer > 0 &&
+    getTalentRank('skill_q_followup_evolve') > 0 && !isBusy(true)
+  ) {
+    isHoldingQ = false;
+    triggerSkillQFollow();
+    return;
+  }
+
   // 2. 靈基 3 [R] 黑天鵝派生窗口內按下左鍵（須於強化池習得「R 技能進化：黑天鵝・四連影踢」）-> 銜接高速 4 連穿梭踢擊！
   if (
     player.ascension === 3 && player.skillRComboTimer > 0 &&
@@ -4275,16 +6119,17 @@ function startDash() {
 }
 
 function triggerSkillQ() {
-  // 靈基 1 反擊成功後的 1.5s 追擊派生窗口內再次按下 [Q]（須習得「Q 技能進化：魔劍反擊・追擊下劈」）-> 高速跳躍追擊重擊下劈！
+  // 優先序 1：靈基 1 反擊成功後的 1.5s 追擊派生窗口內再次按下 [Q]（須習得「Q 技能進化：魔劍反擊・追擊下劈」）-> 高速跳躍追擊重擊下劈！
   if (player.ascension === 1 && player.skillQFollowTimer > 0 && getTalentRank('skill_q_followup_evolve') > 0 && !isBusy(true)) {
+    isHoldingQ = false;
     triggerSkillQFollow();
     return;
   }
+  // 優先序 2：未在派生窗口內且不在冷卻中 -> 無論是否持有追擊派生強化，靈基 1 一律先進入「長按蓄力反擊架勢」，於放開或反擊時才開始計算 CD
   const stats = getComputedStats();
   if (isBusy(true) || player.cooldowns.q > 0 || player.mp < 35) return;
   VoiceFX.play('skillQ');
   player.mp -= 35;
-  player.cooldowns.q = 5.0 * stats.cdrMult;
   player.state = 'skillQ';
   player.stateTimer = 0;
   if (player.ascension === 1) {
@@ -4294,6 +6139,7 @@ function triggerSkillQ() {
       stanceTime: 0,
       maxStance: 2.50,
       chargeRatio: 0,
+      cdApplied: false,
       countered: false,
       perfectCounter: false,
       counterMult: 1.0,
@@ -4306,9 +6152,11 @@ function triggerSkillQ() {
     melt.tips.shieldAura.visible = true;
     spawnShockwave(player.pos, 0x38bdf8, 4.2, 0.35);
   } else {
+    player.cooldowns.q = 5.0 * stats.cdrMult;
     player.stateDuration = 1.70;
     player.skillQ_data = {
       phase: 'asc3',
+      cdApplied: true,
       countered: false,
       sweepDone: false,
       slamDone: false
@@ -4509,6 +6357,10 @@ function triggerNoblePhantasm() {
     player.np < 100
   ) return;
   player.np = 0;
+  if (!bossRushState.active) {
+    player.npUsedCount = (player.npUsedCount || 0) + 1;
+    saveGameProgress();
+  }
   player.state = 'npMeltout';
   player.stateTimer = 0;
   player.stateDuration = 18.5;
@@ -4603,8 +6455,8 @@ function initFloorStageState() {
   updateWorldChunks(0, 0, spawnEnemiesInChunk);
 }
 
-// 第 7 層（最終決戰層）：直接切換「金色之海」主題、不刷一般小怪，立刻召喚殺生院祈荒（Phase 1 人類惡變生 -> Phase 2 巨型手掌決戰）
-function startFloor7FinalBattle() {
+// 第 7 層（最終決戰層）：直接切換「金色之海」主題、不刷一般小怪，先播放終幕章節標題（首次進入），再召喚殺生院祈荒（Phase 1 人類惡變生 -> Phase 2 巨型手掌決戰）
+function startFloor7FinalBattle(onAfterChapterCard = null) {
   floorState.floor = 7;
   clearBossWarnings(true);
   clearBlackHoles();
@@ -4648,9 +6500,15 @@ function startFloor7FinalBattle() {
   spawnShockwave(player.pos, 0xfde047, 9.5, 0.65);
   saveGameProgress();
 
-  // 直接觸發殺生院祈荒 Phase 1（自動播放「人類惡 變生」過場與專屬 BGM，血量 50% 自動轉入 Phase 2 巨型手掌決戰）
-  spawnKiaraBoss(0, -4.5, player.pos);
-  showBanner('FINAL FLOOR // 金色蓮花天國', '魔性菩薩・殺生院祈荒 降臨！決戰 SE.RA.PH 最深處！', 2800, true);
+  const launchKiaraFinal = () => {
+    // 直接觸發殺生院祈荒 Phase 1（自動播放「人類惡 變生」過場與專屬 BGM，血量 50% 自動轉入 Phase 2 巨型手掌決戰）
+    spawnKiaraBoss(0, -4.5, player.pos);
+    showBanner('FINAL FLOOR // 金色蓮花天國', '魔性菩薩・殺生院祈荒 降臨！決戰 SE.RA.PH 最深處！', 2800, true);
+    if (typeof onAfterChapterCard === 'function') onAfterChapterCard();
+  };
+
+  // 首次進入主題 4（Floor 7 最終決戰層）時先播放「終幕：守護時間的帕拉迪昂」過場卡片
+  playChapterTitleCard(3, { onComplete: launchKiaraFinal });
 }
 
 function advanceToNextFloor() {
@@ -4677,10 +6535,8 @@ function advanceToNextFloor() {
   LocalBGM.playMode('normal', true);
   const prevThemeIdx = getCurrentThemeInfo().index;
   const newTheme = applyFloorTheme(floorState.floor);
+  const newThemeIdx = getThemeIndexForFloor(floorState.floor);
   syncThemeButtonLabel();
-  if (getCurrentThemeInfo().index !== prevThemeIdx && newTheme) {
-    showBanner(newTheme.name, newTheme.sub, 2600, false);
-  }
 
   for (const en of enemies) scene.remove(en.group);
   enemies.length = 0;
@@ -4696,7 +6552,15 @@ function advanceToNextFloor() {
   spawnShockwave(player.pos, 0x5ce1e6, 9.0, 0.6);
   saveGameProgress();
 
-  VoiceFX.play('battleStart');
+  // 首次通過傳送門進入新主題地圖時，播放對應章節標題過場卡片；已看過的主題不重複打斷
+  playChapterTitleCard(newThemeIdx, {
+    onComplete: () => {
+      if (newThemeIdx !== prevThemeIdx && newTheme) {
+        showBanner(newTheme.name, newTheme.sub, 2600, false);
+      }
+      VoiceFX.play('battleStart');
+    }
+  });
 }
 
 const minimapCanvas = document.getElementById('minimap');
@@ -5422,6 +7286,10 @@ function playSeraphEndingSequence(onComplete) {
 // 殺生院祈荒擊敗回呼：先淡出戰鬥 BGM 並等待擊敗語音完全播畢 -> 切入謝幕曲 bgm_ending_farewell.mp3 ＋ 金色之海道別 -> 靈子轉移 -> 後日談輪播 -> 直達記憶相簿
 window.__onKiaraBossDefeated = () => {
   try {
+    if (bossRushState.active) {
+      handleBossRushClear();
+      return;
+    }
     if (player.pos.y > 25) {
       const safePos = getCurrentPlatformSpawnPos();
       player.pos.copy(safePos);
@@ -5604,7 +7472,125 @@ function animateFrame() {
 
   const dt = rawDt;
   if (player.dyingTimer <= 0 && player.respawnHoldTimer <= 0) {
-    player.runElapsedSec = (player.runElapsedSec || 0) + dt;
+    if (bossRushState.active) {
+      if (bossRushState.timerRunning) {
+        bossRushState.elapsedSec += dt;
+      }
+      updateBossRushHudUI();
+    } else if (masterDefenseState.active) {
+      if (masterDefenseState.running) {
+        masterDefenseState.elapsedSec += dt;
+        if (masterDefenseState.masterInvulnTimer > 0) {
+          masterDefenseState.masterInvulnTimer = Math.max(0, masterDefenseState.masterInvulnTimer - dt);
+        }
+        // 緩慢跟隨邏輯：當 Meltryllis 距離御主超過 14m 時，御主緩慢朝玩家方向移動並保持於約 9.5m 停止
+        const dxM = player.pos.x - masterDefenseState.masterPos.x;
+        const dzM = player.pos.z - masterDefenseState.masterPos.z;
+        let distToMaster = Math.hypot(dxM, dzM);
+        if (distToMaster > 14.0) {
+          masterDefenseState.isFollowing = true;
+        } else if (distToMaster <= 9.5) {
+          masterDefenseState.isFollowing = false;
+        }
+        if (masterDefenseState.isFollowing && distToMaster > 0.25) {
+          const followSpd = 3.45;
+          const stepX = (dxM / distToMaster) * followSpd * dt;
+          const stepZ = (dzM / distToMaster) * followSpd * dt;
+          moveEntitySafely(masterDefenseState.masterPos, stepX, stepZ, 0.72);
+          masterDefenseState.masterPos.y = getGroundHeightAt(masterDefenseState.masterPos.x, masterDefenseState.masterPos.z);
+          masterDefenseState.walkYaw = Math.atan2(dxM, dzM);
+          distToMaster = Math.hypot(
+            player.pos.x - masterDefenseState.masterPos.x,
+            player.pos.z - masterDefenseState.masterPos.z
+          );
+        }
+
+        // 偵測周圍是否有魔物逼近御主（8.5m 內觸發警戒站姿與認真表情）
+        let enemyNearMaster = false;
+        for (let ei = 0; ei < enemies.length; ei++) {
+          const en = enemies[ei];
+          if (!en || en.hp <= 0 || en.dyingTimer > 0) continue;
+          const ed = Math.hypot(en.group.position.x - masterDefenseState.masterPos.x, en.group.position.z - masterDefenseState.masterPos.z);
+          if (ed < 8.5) { enemyNearMaster = true; break; }
+        }
+
+        // 判定 Meltryllis 是否處於御主 12m 魔力供給光環內
+        const nowLinked = distToMaster <= masterDefenseState.manaLinkRadius;
+        if (masterDefenseState.manaLinkActive && !nowLinked) {
+          const nowMs = performance.now();
+          if (nowMs - masterDefenseState.lastUnlinkNoticeAt > 6000) {
+            masterDefenseState.lastUnlinkNoticeAt = nowMs;
+            showBanner('魔力供給中斷', '已離開御主 12m 光環，紅線斷開！請返回協防恢復 Buff！', 2000, false);
+          }
+        }
+        masterDefenseState.manaLinkActive = nowLinked;
+        updateMasterDefenseVFX(
+          dt,
+          clock.elapsedTime,
+          player.pos,
+          nowLinked,
+          masterDefenseState.masterHp,
+          masterDefenseState.masterMaxHp,
+          {
+            masterPos: masterDefenseState.masterPos,
+            isWalking: masterDefenseState.isFollowing,
+            walkYaw: masterDefenseState.walkYaw,
+            enemyNear: enemyNearMaster
+          }
+        );
+
+        // 波次清除檢測與 3 秒喘息回復
+        if (masterDefenseState.breatherTimer > 0) {
+          masterDefenseState.breatherTimer = Math.max(0, masterDefenseState.breatherTimer - dt);
+          if (masterDefenseState.breatherTimer <= 0) {
+            startMasterDefenseWave(masterDefenseState.wave + 1);
+          }
+        } else {
+          const remaining = enemies.filter(e => e.hp > 0 && !(e.dyingTimer > 0) && e.kind !== 'demonScale').length;
+          if (remaining === 0) {
+            masterDefenseState.breatherTimer = 3.0;
+            const meltHeal = Math.round(player.maxHp * 0.18);
+            const masterHeal = Math.round(masterDefenseState.masterMaxHp * 0.08);
+            player.hp = Math.min(player.maxHp, player.hp + meltHeal);
+            player.mp = Math.min(player.maxMp, player.mp + Math.round(player.maxMp * 0.25));
+            masterDefenseState.masterHp = Math.min(masterDefenseState.masterMaxHp, masterDefenseState.masterHp + masterHeal);
+            SoundFX.playSkillChime(660, 1320);
+            spawnShockwave(masterDefenseState.masterPos, 0x34d399, 7.2, 0.55);
+            showBanner(
+              `WAVE ${masterDefenseState.wave} 防守成功！`,
+              `喘息 3 秒並小幅回復（Melt +${meltHeal} HP / 御主 +${masterHeal} HP）`,
+              2600,
+              false
+            );
+
+            // 波次推進自動換景（於 3 秒喘息期間平滑轉場：WAVE 4 切另一前段場景 -> WAVE 7 深海核心 -> WAVE 11 金色蓮花天國）
+            const upcomingWave = masterDefenseState.wave + 1;
+            if (upcomingWave === 4) {
+              const otherEarlyIdx = masterDefenseState.startThemeIdx === 0 ? 1 : 0;
+              const otherName = otherEarlyIdx === 1 ? '和風電腦都市' : '廢棄之踵';
+              triggerMasterDefenseThemeTransition(otherEarlyIdx, `領域潛行 // 進入深層：${otherName}`, false);
+            } else if (upcomingWave === 7) {
+              triggerMasterDefenseThemeTransition(2, '領域潛行 // 進入深層：深海核心', false);
+            } else if (upcomingWave === 11) {
+              triggerMasterDefenseThemeTransition(3, '終局領域 // 魔性菩薩・金色蓮花天國', true);
+            }
+          }
+        }
+      } else {
+        updateMasterDefenseVFX(dt, clock.elapsedTime, player.pos, true, masterDefenseState.masterHp, masterDefenseState.masterMaxHp);
+      }
+      updateMasterDefenseHudUI();
+    } else {
+      player.runElapsedSec = (player.runElapsedSec || 0) + dt;
+    }
+  }
+  if (bossRushState.active && bossRushState.nextStageTimer > 0) {
+    bossRushState.nextStageTimer = Math.max(0, bossRushState.nextStageTimer - dt);
+    if (bossRushState.nextStageTimer <= 0 && bossRushState.pendingStage > 0) {
+      const nextSt = bossRushState.pendingStage;
+      bossRushState.pendingStage = 0;
+      prepareBossRushStage(nextSt, true);
+    }
   }
   const stats = getComputedStats();
   _prevPlayerPos.copy(player.pos);
@@ -5647,7 +7633,13 @@ function animateFrame() {
       player.dyingTimer = 0;
       player.state = 'idle';
       melt.setDissolveEffect(1.0);
-      if (player.revivesRemaining > 0) {
+      if (masterDefenseState.active) {
+        if (masterDefenseState.seals >= 3) {
+          openReviveModal();
+        } else {
+          endMasterDefenseMode('melt_fallen');
+        }
+      } else if (player.revivesRemaining > 0) {
         openReviveModal();
       } else {
         openDefeatModal();
@@ -5726,7 +7718,14 @@ function animateFrame() {
       }
       lastMidBossDefeatPos = null;
       queueTalentPick(1, forceUnlockEOnNextModal);
-      if (isTalentModalOpen) {
+      if (isCommandSealModalOpen) {
+    const ck = e.key.toLowerCase();
+    if (ck === '1') { e.preventDefault(); useCommandSeal('np'); }
+    else if (ck === '2') { e.preventDefault(); useCommandSeal('heal'); }
+    else if (ck === 'g') { e.preventDefault(); closeCommandSealModal(); }
+    return;
+  }
+  if (isTalentModalOpen) {
         updateHUD();
         composer.render();
         return;
@@ -5735,29 +7734,70 @@ function animateFrame() {
   }
   if (floorState.bossDefeated && !floorBossRewardGranted) {
     floorBossRewardGranted = true;
-    // 擊敗關卡 BOSS 時於場地戰利品處生成 SE.RA.PH 數據寶箱（避開玩家與傳送門）
-    try {
-      let bossChestPreferred = player.pos.clone().add(new THREE.Vector3(Math.sin(player.yaw) * 4.0, 0, Math.cos(player.yaw) * 4.0));
-      if (floorState.exitPortalPos && bossChestPreferred.distanceTo(floorState.exitPortalPos) < 3.6) {
-        bossChestPreferred = player.pos.clone().add(new THREE.Vector3(-Math.sin(player.yaw) * 3.8, 0, -Math.cos(player.yaw) * 3.8));
-      }
-      spawnDataChest(findLootChestSpot(bossChestPreferred, 3.6));
-
-      // 通關最終章（Floor 7+ 魔性菩薩・金色蓮花天國）自動解鎖紀念主視覺〈純白誓約的謝幕〉
-      if (floorState.floor >= 7) {
-        const finaleRes = unlockCG('cg_title_2');
-        if (finaleRes.newlyUnlocked && finaleRes.cg) {
-          showMemoryUnlockToast(finaleRes.cg, '終章魔性菩薩討伐紀念 // 已收錄至記憶相簿');
+    if (masterDefenseState.active) {
+      // 孤挺花的誓言：擊破第 3 / 5 波魔神柱時自動回復少量 HP 並交由波次迴圈判定清波
+      const pillarHeal = Math.round(player.maxHp * 0.20);
+      player.hp = Math.min(player.maxHp, player.hp + pillarHeal);
+      SoundFX.playSkillChime(784, 1568);
+      spawnShockwave(player.pos, 0x38bdf8, 7.5, 0.52);
+      showBanner('魔神柱擊破！', `成功排除威脅！回復 +${pillarHeal} HP，清除剩餘敵人即可完成本波！`, 2200, false);
+    } else if (bossRushState.active) {
+      if (bossRushState.stage < 7) {
+        const healAmt = Math.round(player.maxHp * 0.35);
+        const mpAmt = Math.round(player.maxMp * 0.35);
+        player.hp = Math.min(player.maxHp, player.hp + healAmt);
+        player.mp = Math.min(player.maxMp, player.mp + mpAmt);
+        player.np = Math.min(100, player.np + 30);
+        // 清理該柱殘留召喚小怪，準備無縫進入下一位魔神柱或最終殺生院
+        for (let i = enemies.length - 1; i >= 0; i--) {
+          scene.remove(enemies[i].group);
+          enemies.splice(i, 1);
         }
+        SoundFX.playSkillChime(660, 1320);
+        spawnShockwave(player.pos, 0x34d399, 8.0, 0.58);
+        spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), 22, 0x6ee7b7, 6.5, 4.5);
+        const nextSt = bossRushState.stage + 1;
+        bossRushState.pendingStage = nextSt;
+        bossRushState.nextStageTimer = 1.85;
+        showBanner(
+          `BOSS RUSH // STAGE ${bossRushState.stage} 擊破！`,
+          `靈基回復 +35% HP（+${healAmt}）！1.8 秒後切入 ${nextSt >= 7 ? 'FINAL：殺生院祈荒' : `STAGE ${nextSt} / 7 魔神柱`}...`,
+          1850,
+          false
+        );
       }
-    } catch (err) {
-      console.error('[bossChest] 生成或解鎖異常：', err);
-    }
-    queueTalentPick(1, false);
-    if (isTalentModalOpen) {
-      updateHUD();
-      composer.render();
-      return;
+    } else {
+      // 擊敗關卡 BOSS 時於場地戰利品處生成 SE.RA.PH 數據寶箱（避開玩家與傳送門）
+      try {
+        let bossChestPreferred = player.pos.clone().add(new THREE.Vector3(Math.sin(player.yaw) * 4.0, 0, Math.cos(player.yaw) * 4.0));
+        if (floorState.exitPortalPos && bossChestPreferred.distanceTo(floorState.exitPortalPos) < 3.6) {
+          bossChestPreferred = player.pos.clone().add(new THREE.Vector3(-Math.sin(player.yaw) * 3.8, 0, -Math.cos(player.yaw) * 3.8));
+        }
+        spawnDataChest(findLootChestSpot(bossChestPreferred, 3.6));
+
+        // 通關最終章（Floor 7+ 魔性菩薩・金色蓮花天國）自動解鎖紀念主視覺〈純白誓約的謝幕〉
+        if (floorState.floor >= 7) {
+          const finaleRes = unlockCG('cg_title_2');
+          if (finaleRes.newlyUnlocked && finaleRes.cg) {
+            showMemoryUnlockToast(finaleRes.cg, '終章魔性菩薩討伐紀念 // 已收錄至記憶相簿');
+          }
+        }
+      } catch (err) {
+        console.error('[bossChest] 生成或解鎖異常：', err);
+      }
+      queueTalentPick(1, false);
+      if (isCommandSealModalOpen) {
+    const ck = e.key.toLowerCase();
+    if (ck === '1') { e.preventDefault(); useCommandSeal('np'); }
+    else if (ck === '2') { e.preventDefault(); useCommandSeal('heal'); }
+    else if (ck === 'g') { e.preventDefault(); closeCommandSealModal(); }
+    return;
+  }
+  if (isTalentModalOpen) {
+        updateHUD();
+        composer.render();
+        return;
+      }
     }
   }
   if (player.hurtFlashTimer > 0) {
@@ -6131,7 +8171,10 @@ function animateFrame() {
         spawnSparks(player.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 6, ringColor, 4, 4);
       }
 
-      if (qd.stanceTime >= qd.maxStance || (!keys['q'] && qd.stanceTime >= 0.08)) {
+      // 同時支援桌面鍵盤（keys['q'] / isHoldingQ）與行動觸控（isHoldingQ）長按蓄力；期滿 2.5s 或放開時才進入斬擊並結算 CD
+      if (qd.stanceTime >= qd.maxStance || (!isHoldingQ && !keys['q'] && qd.stanceTime >= 0.08)) {
+        isHoldingQ = false;
+        applySkillQCooldownOnce(qd);
         qd.phase = 'attack';
         qd.attackTimer = 0;
         qd.attackDur = 1.50;
@@ -6445,15 +8488,23 @@ function animateFrame() {
 
             // 單體處決主目標高額爆發，並對緊鄰敵人造成輕量濺射
             const hitColor = i % 2 === 0 ? '#7dd3fc' : '#e879f9';
+            let landedAsc1EFollow = false;
             if (aliveTarget) {
               damageEnemy(d1.target, 185, null, hitColor, true, 6);
+              landedAsc1EFollow = true;
             }
             for (const en of [...enemies]) {
               if (en.dyingTimer > 0 || en === d1.target) continue;
               const d = getEnemyDist2D(en, player.pos);
               if (d < (en.isBoss ? 4.2 : 2.9) * stats.reachMult) {
                 damageEnemy(en, aliveTarget ? 115 : 185, null, hitColor, !aliveTarget, 4);
+                landedAsc1EFollow = true;
               }
+            }
+            if (landedAsc1EFollow && !d1.countedFollowUp && !bossRushState.active) {
+              d1.countedFollowUp = true;
+              player.eSkillFollowUpHits = (player.eSkillFollowUpHits || 0) + 1;
+              if (player.eSkillFollowUpHits >= 10) checkAndUnlockAchievements();
             }
           }
         }
@@ -6472,6 +8523,7 @@ function animateFrame() {
           player.hitStopTimer = 0.068;
           SoundFX.playHit(true);
           spawnSkillEFollowAsc1VFX(player.pos, 'slam', 4);
+          let landedSlamAsc1E = false;
           for (const en of [...enemies]) {
             if (en.dyingTimer > 0) continue;
             const hp = getEnemyHitPos(en, player.pos);
@@ -6481,7 +8533,13 @@ function animateFrame() {
               const pushDir = toEn.lengthSq() > 0.01 ? toEn.normalize() : new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
               const isPrimary = (en === d1.target);
               damageEnemy(en, isPrimary ? 460 : 340, pushDir.multiplyScalar(16.5), '#c084fc', true, 18);
+              landedSlamAsc1E = true;
             }
+          }
+          if (landedSlamAsc1E && !d1.countedFollowUp && !bossRushState.active) {
+            d1.countedFollowUp = true;
+            player.eSkillFollowUpHits = (player.eSkillFollowUpHits || 0) + 1;
+            if (player.eSkillFollowUpHits >= 10) checkAndUnlockAchievements();
           }
         }
       }
@@ -7569,7 +9627,8 @@ function animateFrame() {
       animProgress = Math.min(1, (0.55 + player.skillQ_data.attackTimer) / 2.05);
     }
   }
-  melt.updateAnimation(player.npFreezeTimer > 0 ? 0 : dt, animState, animProgress);
+  const actionSpeedBoost = (masterDefenseState.active && masterDefenseState.manaLinkActive) ? 1.18 : 1.0;
+  melt.updateAnimation(player.npFreezeTimer > 0 ? 0 : dt * actionSpeedBoost, animState, animProgress);
 
   const activeTrail = player.respawnHoldTimer <= 0 && player.stunTimer <= 0 && player.state !== 'hurt' && isBusy();
   trailR.update(melt.tips.bladeTipR, melt.tips.bladeMidR, activeTrail);
@@ -7580,7 +9639,7 @@ function animateFrame() {
     spawnSparks(_pTip, 1, 0x80f4ff, 2.5, 2.0);
   }
 
-  if (floorState.floor < 7 && floorState.stageEnemiesUnlocked && enemies.length < 4 && !floorState.bossDefeated && !floorState.awaitingMidBossDefeat) {
+  if (!bossRushState.active && !masterDefenseState.active && floorState.floor < 7 && floorState.stageEnemiesUnlocked && enemies.length < 4 && !floorState.bossDefeated && !floorState.awaitingMidBossDefeat) {
     const angle = Math.random() * Math.PI * 2;
     const dist = 12 + Math.random() * 10;
     const sx = player.pos.x + Math.cos(angle) * dist;
@@ -7594,7 +9653,10 @@ function animateFrame() {
     }
   }
 
-  updateEnemiesAndBoss(worldDt, clock.elapsedTime, player, takePlayerDamage, (s) => { camState.shake = s; }, applyPlayerStun);
+  const masterDefenseCtx = masterDefenseState.active && masterDefenseState.running
+    ? { active: true, masterPos: masterDefenseState.masterPos, onMasterHit: damageMaster }
+    : null;
+  updateEnemiesAndBoss(worldDt, clock.elapsedTime, player, takePlayerDamage, (s) => { camState.shake = s; }, applyPlayerStun, masterDefenseCtx);
 
   // 放在這裡才會正常即時偵測並切換迷宮 / 一般 Boss / 殺生院 Phase 1 & Phase 2 專屬 BGM（後日談與終章謝幕期間絕不干擾 bgm_ending_farewell）
   if (!isEpilogueOpen() && !isEndingSequenceOpen && LocalBGM.mode !== 'ending') {
@@ -7671,14 +9733,14 @@ function animateFrame() {
       waterWaves.splice(i, 1);
     }
   }
-  updateVFXAndProjectiles(worldDt, clock.elapsedTime, player.pos, takePlayerDamage, healPlayerFromFountain, onSakuraShardMissed);
+  updateVFXAndProjectiles(worldDt, clock.elapsedTime, player.pos, takePlayerDamage, healPlayerFromFountain, onSakuraShardMissed, masterDefenseCtx);
   try {
     updateDataChests(worldDt, clock.elapsedTime, player.pos, handleDataChestOpened);
   } catch (err) {
     console.error('[animate:updateDataChests]', err);
   }
 
-  updateWorldChunks(player.pos.x, player.pos.z, spawnEnemiesInChunk);
+  updateWorldChunks(player.pos.x, player.pos.z, (bossRushState.active || masterDefenseState.active) ? null : spawnEnemiesInChunk);
   starField.position.set(player.pos.x, player.pos.y, player.pos.z);
   dirLight.position.set(player.pos.x + 12, player.pos.y + 28, player.pos.z + 16);
   dirLight.target.position.copy(player.pos);

@@ -1546,7 +1546,58 @@ function buildHeel3DProps() {
 }
 buildHeel3DProps();
 
-// Theme 2 & Theme 4 共用漂浮花瓣粒子（Theme 2 粉櫻花瓣 / Theme 4 金粉蓮瓣）
+// 程式化生成 64×64 柔邊櫻花花瓣貼圖（場景 2 和風電腦都市）＆ 柔和徑向光球 Bokeh 貼圖（場景 4 金粉與全場景光點）
+const sakuraPetalPointTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.save();
+  ctx.translate(32, 32);
+  ctx.rotate(-0.35);
+  // 繪製經典櫻花單瓣（頂端帶微缺口、柔和粉白漸層與發光羽化邊緣）
+  ctx.shadowColor = 'rgba(255, 168, 214, 0.85)';
+  ctx.shadowBlur = 7;
+  const grad = ctx.createRadialGradient(0, 6, 3, 0, -2, 24);
+  grad.addColorStop(0.0, 'rgba(255, 245, 250, 0.98)');
+  grad.addColorStop(0.45, 'rgba(255, 192, 224, 0.92)');
+  grad.addColorStop(0.85, 'rgba(255, 130, 194, 0.72)');
+  grad.addColorStop(1.0, 'rgba(255, 120, 185, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(0, 22);
+  ctx.bezierCurveTo(-17, 14, -20, -10, -7, -21);
+  ctx.quadraticCurveTo(-2, -16, 0, -13);
+  ctx.quadraticCurveTo(2, -16, 7, -21);
+  ctx.bezierCurveTo(20, -10, 17, 14, 0, 22);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+})();
+
+const softGlowBokehTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.24, 'rgba(255, 255, 255, 0.90)');
+  grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.34)');
+  grad.addColorStop(0.82, 'rgba(255, 255, 255, 0.08)');
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+})();
+
+// Theme 2 & Theme 4 共用環境粒子（Theme 2 柔邊粉櫻花瓣飄落 / Theme 4 溫暖電子金粉 Bokeh 緩升）
 const petalCount = IS_MOBILE_TOUCH ? 85 : 180;
 const petalGeo = new THREE.BufferGeometry();
 const petalPos = new Float32Array(petalCount * 3);
@@ -1559,12 +1610,14 @@ for (let i = 0; i < petalCount; i++) {
 }
 petalGeo.setAttribute('position', new THREE.BufferAttribute(petalPos, 3));
 const sakuraPetalMat = new THREE.PointsMaterial({
-  color: 0xffa8d6,
-  size: 0.48,
+  map: sakuraPetalPointTex,
+  color: 0xffc4e1,
+  size: 0.82,
   transparent: true,
-  opacity: 0.88,
+  opacity: 0.86,
+  alphaTest: 0.01,
   depthWrite: false,
-  blending: THREE.AdditiveBlending
+  blending: THREE.NormalBlending
 });
 const sakuraPetalField = new THREE.Points(petalGeo, sakuraPetalMat);
 sakuraPetalField.visible = false;
@@ -1935,8 +1988,22 @@ export function applySceneThemeByIndex(themeIdx) {
   }
 
   sakuraPetalField.visible = (idx === 1 || idx === 3);
-  sakuraPetalMat.color.setHex(idx === 3 ? 0xfde047 : 0xffa8d6);
-  sakuraPetalMat.size = idx === 3 ? 0.56 : 0.48;
+  if (idx === 3) {
+    // Theme 4：魔性菩薩・金色蓮花天國 — 柔和金色徑向光球（AdditiveBlending）緩緩上升
+    sakuraPetalMat.map = softGlowBokehTex;
+    sakuraPetalMat.color.setHex(0xfde047);
+    sakuraPetalMat.size = 0.78;
+    sakuraPetalMat.opacity = 0.72;
+    sakuraPetalMat.blending = THREE.AdditiveBlending;
+  } else {
+    // Theme 2：和風電腦都市 — 柔邊淡粉櫻花花瓣飄落
+    sakuraPetalMat.map = sakuraPetalPointTex;
+    sakuraPetalMat.color.setHex(0xffc4e1);
+    sakuraPetalMat.size = 0.84;
+    sakuraPetalMat.opacity = 0.88;
+    sakuraPetalMat.blending = THREE.NormalBlending;
+  }
+  sakuraPetalMat.needsUpdate = true;
 
   // 同步空洞深淵警戒框線與波紋色調
   const voidEdgeColors = [0x38bdf8, 0xff4d94, 0xe879f9, 0xf59e0b];
@@ -2854,7 +2921,12 @@ export function applyKiaraPhase2Atmosphere(enable = true) {
   coreTorsoPropsGroup.visible = false;
   lotusPerimeterGroup.visible = true;
   sakuraPetalField.visible = true;
+  sakuraPetalMat.map = softGlowBokehTex;
   sakuraPetalMat.color.setHex(0xfde047);
+  sakuraPetalMat.size = 0.82;
+  sakuraPetalMat.opacity = 0.74;
+  sakuraPetalMat.blending = THREE.AdditiveBlending;
+  sakuraPetalMat.needsUpdate = true;
 }
 
 const starCount = IS_MOBILE_TOUCH ? 170 : 340;
@@ -2868,7 +2940,15 @@ for (let i = 0; i < starCount; i++) {
 starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
 export const starField = new THREE.Points(
   starGeo,
-  new THREE.PointsMaterial({ color: 0x80f4ff, size: 0.16, transparent: true, opacity: 0.72 })
+  new THREE.PointsMaterial({
+    map: softGlowBokehTex,
+    color: 0x80f4ff,
+    size: 0.42,
+    transparent: true,
+    opacity: 0.76,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  })
 );
 scene.add(starField);
 
@@ -7945,7 +8025,8 @@ export function spawnDamageNumber(worldPos, amount, color = '#80f4ff', isCrit = 
 // =========================================================================
 // [9] 每幀動態更新
 // =========================================================================
-export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit, onPlayerHeal, onShardExpired) {
+const _vfxMasterHeadTarget = new THREE.Vector3();
+export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit, onPlayerHeal, onShardExpired, masterHitCtx = null) {
   VFXTextures.scrollingPlasma.offset.y -= dt * 7.5;
   VFXTextures.ribbonRune.offset.y -= dt * 3.8;
 
@@ -8077,14 +8158,30 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
   }
   if (sakuraPetalField.visible) {
     const pAttr = petalGeo.attributes.position;
+    const isGoldenDust = (currentThemeIndex === 3 || palmArenaState.active);
     for (let i = 0; i < petalCount; i++) {
-      let py = pAttr.getY(i) - petalSpeeds[i] * dt;
-      if (py < 0.2) py = 23.5;
-      const px = pAttr.getX(i) + Math.sin(elapsedTime * 1.8 + i * 0.7) * 1.15 * dt;
-      const pz = pAttr.getZ(i) + Math.cos(elapsedTime * 1.4 + i * 0.5) * 0.85 * dt;
+      let py;
+      if (isGoldenDust) {
+        // 場景 4 金色蓮花天國：柔和電子金粉緩緩向上升起並微幅搖曳
+        py = pAttr.getY(i) + petalSpeeds[i] * 0.55 * dt;
+        if (py > 24.0) py = 0.3;
+      } else {
+        // 場景 2 和風電腦都市：淡粉櫻花花瓣左右搖曳緩慢飄落
+        py = pAttr.getY(i) - petalSpeeds[i] * 0.85 * dt;
+        if (py < 0.2) py = 23.5;
+      }
+      const swayAmp = isGoldenDust ? 0.65 : 1.45;
+      const px = pAttr.getX(i) + Math.sin(elapsedTime * 1.65 + i * 0.73) * swayAmp * dt;
+      const pz = pAttr.getZ(i) + Math.cos(elapsedTime * 1.35 + i * 0.57) * (swayAmp * 0.78) * dt;
       pAttr.setXYZ(i, px, py, pz);
     }
     pAttr.needsUpdate = true;
+    // 場景 2 花瓣群極緩慢旋轉，增添風吹旋舞飄落層次
+    if (!isGoldenDust) {
+      sakuraPetalField.rotation.y += dt * 0.04;
+    } else {
+      sakuraPetalField.rotation.y += dt * 0.015;
+    }
   }
 
   for (const f of healingFountains) {
@@ -8290,6 +8387,17 @@ export function updateVFXAndProjectiles(dt, elapsedTime, playerPos, onPlayerHit,
       p.active = false;
       p.group.visible = false;
       continue;
+    }
+    if (masterHitCtx && masterHitCtx.active && masterHitCtx.masterPos) {
+      _vfxMasterHeadTarget.set(masterHitCtx.masterPos.x, masterHitCtx.masterPos.y + 1.05, masterHitCtx.masterPos.z);
+      if (p.group.position.distanceTo(_vfxMasterHeadTarget) < 1.12) {
+        spawnShockwave(p.group.position, 0xff2a55, 2.8, 0.28);
+        spawnSparks(p.group.position, 8, 0xfde047, 5, 3);
+        if (masterHitCtx.onMasterHit) masterHitCtx.onMasterHit(p.damage, p.group.position);
+        p.active = false;
+        p.group.visible = false;
+        continue;
+      }
     }
     if (p.life <= 0) {
       p.active = false;
@@ -9198,6 +9306,930 @@ export function updateDataChests(dt, elapsedTime, playerPos, onChestOpened) {
       }
     } catch (err) {
       console.error('[updateDataChests] 寶箱更新異常：', err);
+    }
+  }
+}
+
+// =========================================================================
+// [10] 「孤挺花的誓言 // 御主守護戰」中央御主 3D 模組、青金魔術陣、12m 光環、3D 血條與魔力供給紅線
+// =========================================================================
+function createMasterMagicCircleTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  const cx = 256, cy = 256;
+  ctx.clearRect(0, 0, 512, 512);
+
+  // 柔和青金核心發光底暈
+  const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, 245);
+  grad.addColorStop(0, 'rgba(253, 224, 71, 0.32)');
+  grad.addColorStop(0.42, 'rgba(56, 189, 248, 0.24)');
+  grad.addColorStop(0.78, 'rgba(14, 165, 233, 0.14)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 245, 0, Math.PI * 2);
+  ctx.fill();
+
+  const drawRing = (r, color, lw, dash = []) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  };
+  drawRing(236, '#7df9ff', 4.0);
+  drawRing(222, '#fde047', 2.2, [14, 8]);
+  drawRing(186, '#38bdf8', 3.0);
+  drawRing(142, '#fef08a', 2.0, [6, 10]);
+  drawRing(86, '#7df9ff', 2.5);
+
+  // 迦勒底風格八芒星幾何陣紋
+  ctx.save();
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+  ctx.lineWidth = 2.6;
+  for (let rot = 0; rot < 2; rot++) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot * Math.PI * 0.25);
+    ctx.strokeRect(-130, -130, 260, 260);
+    ctx.restore();
+  }
+  ctx.strokeStyle = 'rgba(125, 249, 255, 0.85)';
+  ctx.lineWidth = 2.2;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 186, cy + Math.sin(a) * 186);
+    ctx.lineTo(cx + Math.cos(a) * 236, cy + Math.sin(a) * 236);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const MASTER_MANA_TETHER_SEGMENTS = 28;
+const _masterTetherPos = new Float32Array((MASTER_MANA_TETHER_SEGMENTS + 1) * 3);
+const _masterTetherGlowPos = new Float32Array((MASTER_MANA_TETHER_SEGMENTS + 1) * 3);
+const MASTER_DUST_COUNT = 18;
+const _masterDustPos = new Float32Array(MASTER_DUST_COUNT * 3);
+const _tetherYAxis = new THREE.Vector3(0, 1, 0);
+const _tetherTangent = new THREE.Vector3();
+const _tetherP0 = new THREE.Vector3();
+const _tetherP1 = new THREE.Vector3();
+const _mAxisX = new THREE.Vector3(1, 0, 0);
+const _mAxisY = new THREE.Vector3(0, 1, 0);
+const _mAxisZ = new THREE.Vector3(0, 0, 1);
+const _mDeltaQ = new THREE.Quaternion();
+const _mTmpQ1 = new THREE.Quaternion();
+const _mTmpQ2 = new THREE.Quaternion();
+const _mTmpQ3 = new THREE.Quaternion();
+let _masterSealTexCache = null;
+
+function getMasterCommandSealTexture() {
+  if (!_masterSealTexCache) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 256, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = false; // 對齊 GLTF 原始 UV 座標（V=0 在頂端，令呪區塊位於 U[0.08..0.46] V[0.08..0.52]）
+    const img = new Image();
+    img.onload = () => {
+      ctx.clearRect(0, 0, 256, 256);
+      ctx.drawImage(img, 24, 24, 92, 102);
+      tex.needsUpdate = true;
+    };
+    img.src = './assets/ui/command_seal.png';
+    _masterSealTexCache = tex;
+  }
+  return _masterSealTexCache;
+}
+
+function resolveMasterSkeletonBones(root) {
+  const exactBones = {};
+  const restQuats = {};
+  let skeletonBones = null;
+
+  root.traverse((obj) => {
+    if (!skeletonBones && obj.isSkinnedMesh && obj.skeleton && Array.isArray(obj.skeleton.bones) && obj.skeleton.bones.length > 0) {
+      skeletonBones = obj.skeleton.bones;
+    }
+  });
+
+  if (!skeletonBones) {
+    skeletonBones = [];
+    root.traverse((obj) => {
+      if (obj.isBone) skeletonBones.push(obj);
+    });
+  }
+
+  const allNames = skeletonBones.map(b => b.name);
+  console.log('[MasterDefense] SkinnedMesh.skeleton.bones 總數:', skeletonBones.length, '前 40 根:', allNames.slice(0, 40).join(', '));
+
+  const saveBone = (key, bone) => {
+    if (!bone || exactBones[key]) return;
+    exactBones[key] = bone;
+    restQuats[key] = bone.quaternion.clone();
+  };
+
+  for (let i = 0; i < skeletonBones.length; i++) {
+    const b = skeletonBones[i];
+    const n = b.name || '';
+    const low = n.toLowerCase();
+    // 嚴格排除 _shadow_ 與 _dummy_ 與 キャンセル 輔助節點
+    if (low.includes('shadow') || low.includes('dummy') || n.includes('キャンセル')) continue;
+
+    // 軀幹與頭部
+    if (n === '上半身') saveBone('上半身', b);
+    else if (n === '上半身2') saveBone('上半身2', b);
+    else if (n === '頭') saveBone('頭', b);
+    // 左／右大臂（相容 GLTFLoader 移除點號後的 腕L / 腕_L / 腕.L，排除 捩）
+    else if (n.includes('腕') && !n.includes('捩') && /L$/i.test(n)) saveBone('腕.L', b);
+    else if (n.includes('腕') && !n.includes('捩') && /R$/i.test(n)) saveBone('腕.R', b);
+    // 左／右手肘（ひじL / ひじ.L）
+    else if (n.includes('ひじ') && /L$/i.test(n)) saveBone('ひじ.L', b);
+    else if (n.includes('ひじ') && /R$/i.test(n)) saveBone('ひじ.R', b);
+    // 右手首（手首R / 手首.R）
+    else if (n.includes('手首') && /R$/i.test(n)) saveBone('手首.R', b);
+    // 左／右大腿（同時分別收錄 FK 控骨 足L/R 與實際權重骨 足DL/DR，排除 先 / 首 / IK）
+    else if (n.includes('足') && !n.includes('先') && !n.includes('首') && !low.includes('ik') && !n.includes('ＩＫ')) {
+      if (n.includes('D')) {
+        if (/L$/i.test(n)) saveBone('足D.L', b);
+        else if (/R$/i.test(n)) saveBone('足D.R', b);
+      } else {
+        if (/L$/i.test(n)) saveBone('足.L', b);
+        else if (/R$/i.test(n)) saveBone('足.R', b);
+      }
+    }
+    // 左／右膝蓋（同時分別收錄 ひざL/R 與實際權重骨 ひざDL/DR）
+    else if (n.includes('ひざ') && !n.includes('先')) {
+      if (n.includes('D')) {
+        if (/L$/i.test(n)) saveBone('ひざD.L', b);
+        else if (/R$/i.test(n)) saveBone('ひざD.R', b);
+      } else {
+        if (/L$/i.test(n)) saveBone('ひざ.L', b);
+        else if (/R$/i.test(n)) saveBone('ひざ.R', b);
+      }
+    }
+  }
+
+  return { exactBones, restQuats };
+}
+
+function applyMasterBoneLocalDelta(rig, boneName, rx = 0, ry = 0, rz = 0) {
+  const b = rig.exactBones && rig.exactBones[boneName];
+  const rq = rig.restQuats && rig.restQuats[boneName];
+  if (!b || !rq) return;
+  _mDeltaQ.identity();
+  if (rx !== 0) {
+    _mTmpQ1.setFromAxisAngle(_mAxisX, rx);
+    _mDeltaQ.multiply(_mTmpQ1);
+  }
+  if (ry !== 0) {
+    _mTmpQ1.setFromAxisAngle(_mAxisY, ry);
+    _mDeltaQ.multiply(_mTmpQ1);
+  }
+  if (rz !== 0) {
+    _mTmpQ1.setFromAxisAngle(_mAxisZ, rz);
+    _mDeltaQ.multiply(_mTmpQ1);
+  }
+  // 嚴格以初始 restQuat 為基準再右乘相對旋轉量 deltaQuat（無 AnimationMixer 覆蓋）
+  b.quaternion.copy(rq).multiply(_mDeltaQ);
+}
+
+function createMasterDefenseRig() {
+  const group = new THREE.Group();
+  group.visible = false;
+
+  // 1. 中央青金色發光魔術陣
+  const circleTex = createMasterMagicCircleTexture();
+  const circleMat = new THREE.MeshBasicMaterial({
+    map: circleTex,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const magicCircleMesh = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 5.6), circleMat);
+  magicCircleMesh.rotation.x = -Math.PI / 2;
+  magicCircleMesh.position.y = 0.05;
+  group.add(magicCircleMesh);
+
+  // 2. 半徑 12m 的柔和魔力支援光環（明顯界定魔力供給紅線生效範圍）
+  const auraRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const auraRingMesh = new THREE.Mesh(new THREE.RingGeometry(11.72, 12.06, 80), auraRingMat);
+  auraRingMesh.rotation.x = -Math.PI / 2;
+  auraRingMesh.position.y = 0.045;
+  group.add(auraRingMesh);
+
+  const auraInnerRingMat = new THREE.MeshBasicMaterial({
+    color: 0xf43f5e,
+    transparent: true,
+    opacity: 0.16,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const auraInnerRingMesh = new THREE.Mesh(new THREE.RingGeometry(11.15, 11.72, 80), auraInnerRingMat);
+  auraInnerRingMesh.rotation.x = -Math.PI / 2;
+  auraInnerRingMesh.position.y = 0.04;
+  group.add(auraInnerRingMesh);
+
+  // 3. 御主 3D 模型容器（載入 fujimaru_master.glb 後掛入）＋ 載入期間的輕量青金全息佔位
+  const modelHolder = new THREE.Group();
+  group.add(modelHolder);
+
+  const placeholderGroup = new THREE.Group();
+  const phMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.42,
+    wireframe: true
+  });
+  const phBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 1.32, 12), phMat);
+  phBody.position.y = 0.66;
+  const phHead = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), phMat);
+  phHead.position.y = 1.52;
+  placeholderGroup.add(phBody, phHead);
+  modelHolder.add(placeholderGroup);
+
+  // 4. 御主頭頂精簡 3D 血條 Sprite
+  const hpCanvas = document.createElement('canvas');
+  hpCanvas.width = 256;
+  hpCanvas.height = 48;
+  const hpCtx = hpCanvas.getContext('2d');
+  const hpTex = new THREE.CanvasTexture(hpCanvas);
+  hpTex.colorSpace = THREE.SRGBColorSpace;
+  const hpSpriteMat = new THREE.SpriteMaterial({ map: hpTex, transparent: true, depthTest: false, depthWrite: false });
+  const hpSprite = new THREE.Sprite(hpSpriteMat);
+  hpSprite.position.set(0, 2.28, 0);
+  hpSprite.scale.set(1.9, 0.36, 1);
+  hpSprite.renderOrder = 20;
+  group.add(hpSprite);
+
+  // 5. 精緻雙股赤紅／粉金魔力供給細線 ＋ 單向流動長條光梭 ＋ 微光塵粒（移除突兀大圓球，零 PointLight）
+  const tetherGeo = new THREE.BufferGeometry();
+  tetherGeo.setAttribute('position', new THREE.BufferAttribute(_masterTetherPos, 3));
+  const tetherMat = new THREE.LineBasicMaterial({
+    color: 0xff2a55,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const tetherLine = new THREE.Line(tetherGeo, tetherMat);
+  tetherLine.frustumCulled = false;
+  tetherLine.visible = false;
+  scene.add(tetherLine);
+
+  const tetherGlowGeo = new THREE.BufferGeometry();
+  tetherGlowGeo.setAttribute('position', new THREE.BufferAttribute(_masterTetherGlowPos, 3));
+  const tetherGlowMat = new THREE.LineBasicMaterial({
+    color: 0xffc299,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const tetherGlowLine = new THREE.Line(tetherGlowGeo, tetherGlowMat);
+  tetherGlowLine.frustumCulled = false;
+  tetherGlowLine.visible = false;
+  scene.add(tetherGlowLine);
+
+  // 6 條極細長條光梭（由御主單向流向 Meltryllis，依曲線切線即時對齊）
+  const shuttleGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.38, 5);
+  const shuttleCrimsonMat = new THREE.MeshBasicMaterial({
+    color: 0xff4d79,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const shuttleGoldMat = new THREE.MeshBasicMaterial({
+    color: 0xffdfb3,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const tetherShuttles = [];
+  for (let i = 0; i < 6; i++) {
+    const sh = new THREE.Mesh(shuttleGeo, i % 2 === 0 ? shuttleCrimsonMat : shuttleGoldMat);
+    sh.frustumCulled = false;
+    sh.visible = false;
+    scene.add(sh);
+    tetherShuttles.push(sh);
+  }
+
+  // 18 顆微光塵粒（共用柔邊散景貼圖，沿魔力細線由御主單向飄向 Meltryllis）
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(_masterDustPos, 3));
+  const dustMat = new THREE.PointsMaterial({
+    color: 0xff9eb5,
+    map: softGlowBokehTex,
+    size: 0.16,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const tetherDust = new THREE.Points(dustGeo, dustMat);
+  tetherDust.frustumCulled = false;
+  tetherDust.visible = false;
+  scene.add(tetherDust);
+
+  scene.add(group);
+
+  return {
+    group,
+    modelHolder,
+    placeholderGroup,
+    magicCircleMesh,
+    auraRingMesh,
+    auraRingMat,
+    auraInnerRingMat,
+    hpCanvas,
+    hpCtx,
+    hpTex,
+    hpSprite,
+    tetherGeo,
+    tetherMat,
+    tetherLine,
+    tetherGlowGeo,
+    tetherGlowMat,
+    tetherGlowLine,
+    tetherShuttles,
+    shuttleCrimsonMat,
+    shuttleGoldMat,
+    dustGeo,
+    dustMat,
+    tetherDust,
+    tetherOpacity: 0,
+    lastHpDrawn: -1,
+    hitFlashTimer: 0,
+    modelLoaded: false,
+    modelLoading: false,
+    exactBones: {},
+    restQuats: {},
+    modelRoot: null,
+    blinkMeshes: [],
+    blinkCountdown: 3.6,
+    blinkTimer: -1,
+    wasLinked: false,
+    linkBlend: 0,
+    alertBlend: 0,
+    walkBlend: 0,
+    walkPhase: 0,
+    cheerTimer: 0,
+    facingYaw: 0
+  };
+}
+
+export const masterDefenseRig = createMasterDefenseRig();
+
+export function updateMasterDefenseHpBar(hp, maxHp) {
+  const ratio = Math.max(0, Math.min(1, maxHp > 0 ? hp / maxHp : 0));
+  const quantized = Math.round(ratio * 200);
+  if (masterDefenseRig.lastHpDrawn === quantized) return;
+  masterDefenseRig.lastHpDrawn = quantized;
+
+  const ctx = masterDefenseRig.hpCtx;
+  const w = masterDefenseRig.hpCanvas.width;
+  const h = masterDefenseRig.hpCanvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(6, 14, 34, 0.84)';
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.fillRect(6, 18, w - 12, 18);
+  ctx.strokeRect(6, 18, w - 12, 18);
+
+  const barCol = ratio > 0.5 ? '#38bdf8' : (ratio > 0.25 ? '#fbbf24' : '#f43f5e');
+  ctx.fillStyle = barCol;
+  ctx.fillRect(9, 21, Math.max(0, (w - 18) * ratio), 12);
+
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText(`MASTER  ${Math.max(0, Math.ceil(hp))} / ${Math.ceil(maxHp)}`, w * 0.5, 13);
+  masterDefenseRig.hpTex.needsUpdate = true;
+}
+
+function applyFujimaruMaterialPalette(mat) {
+  if (!mat) return;
+  const name = (mat.name || '').trim();
+  const lowName = name.toLowerCase();
+
+  // 隱藏 MMD 預設不可見的表情覆蓋片與隱藏手部
+  if (/^(体null|手非表示|照れ|青ざめ|星目|ハート目)$/.test(name)) {
+    mat.visible = false;
+    mat.transparent = true;
+    mat.opacity = 0;
+    mat.depthWrite = false;
+    return;
+  }
+  mat.side = THREE.DoubleSide;
+
+  // 令呪／手背貼片（Command_Seals / seal / 令呪）：套用透明底 command_seal.png ＋ 極微弱暗紅發光，徹底消除手背實心亮紅方塊
+  if (name === '令呪' || lowName.includes('seal') || lowName.includes('command_seal')) {
+    if (!mat.map) {
+      mat.map = getMasterCommandSealTexture();
+    }
+    mat.color.setHex(0xffffff);
+    mat.transparent = true;
+    mat.alphaTest = 0.14;
+    mat.depthWrite = false;
+    mat.roughness = 0.55;
+    mat.metalness = 0.0;
+    mat.emissive = new THREE.Color(0x7f1d1d);
+    mat.emissiveIntensity = 0.12;
+    mat.needsUpdate = true;
+    return;
+  }
+
+  // 無貼圖的「ハイライト」覆蓋片會把整個眼球遮成實心白片 -> 隱藏它讓深藍瞳孔完整顯現！
+  if (name === 'ハイライト' && !mat.map) {
+    mat.visible = false;
+    mat.transparent = true;
+    mat.opacity = 0;
+    mat.depthWrite = false;
+    return;
+  }
+
+  // 眼部／瞳孔材質（無論是否自帶貼圖皆歸零過亮 emissive 並加深對比，避免強光下發白）
+  if (name === '瞳' || lowName.includes('eye') || name.includes('瞳')) {
+    if (!mat.map) {
+      mat.color.setHex(0x0b2a56);
+    } else {
+      mat.color.setHex(0xcbd5e1);
+    }
+    mat.roughness = 0.16;
+    mat.metalness = 0.05;
+    mat.emissive = new THREE.Color(0x000000);
+    mat.emissiveIntensity = 0.0;
+    return;
+  }
+  if (name === '白目' || (name.includes('目') && !name.includes('星') && !name.includes('ハート'))) {
+    if (!mat.map) mat.color.setHex(0xd2dae4);
+    mat.roughness = 0.58;
+    mat.metalness = 0.0;
+    mat.emissive = new THREE.Color(0x000000);
+    mat.emissiveIntensity = 0.0;
+    return;
+  }
+
+  if (mat.map) {
+    if (/^(肌|体)$/.test(name)) {
+      mat.roughness = 0.74;
+      mat.metalness = 0.0;
+      mat.emissive = new THREE.Color(0xffdfd3);
+      mat.emissiveIntensity = 0.18;
+    } else if (lowName.includes('glove') || name === '手袋') {
+      mat.emissive = new THREE.Color(0x000000);
+      mat.emissiveIntensity = 0.0;
+    }
+    return;
+  }
+
+  // 無內嵌貼圖時，依日文材質名稱套用迦勒底黑禮裝配色
+  mat.metalness = 0.08;
+  mat.roughness = 0.62;
+  if (/^(髪|左前髪|右前髪)/.test(name)) {
+    mat.color.setHex(0x1e1a24);
+    mat.roughness = 0.58;
+    mat.emissive = new THREE.Color(0x090d16);
+    mat.emissiveIntensity = 0.08;
+  } else if (name === 'アイライン' || name === '眉') {
+    mat.color.setHex(0x110e16);
+    mat.roughness = 0.55;
+    mat.metalness = 0.0;
+    mat.emissive = new THREE.Color(0x000000);
+    mat.emissiveIntensity = 0.0;
+  } else if (/^(肌|体)$/.test(name)) {
+    mat.color.setHex(0xf6d5c1);
+    mat.roughness = 0.76;
+    mat.metalness = 0.0;
+    mat.emissive = new THREE.Color(0xffd7c4);
+    mat.emissiveIntensity = 0.18;
+  } else if (name === '歯') {
+    mat.color.setHex(0xe2e8f0);
+    mat.roughness = 0.45;
+    mat.emissive = new THREE.Color(0x000000);
+    mat.emissiveIntensity = 0.0;
+  } else if (name === '口' || name === '舌') {
+    mat.color.setHex(0xd4777d);
+    mat.roughness = 0.65;
+  } else if (name === 'ジャケット') {
+    mat.color.setHex(0x1f2430);
+    mat.roughness = 0.54;
+    mat.emissive = new THREE.Color(0x0b1220);
+    mat.emissiveIntensity = 0.10;
+  } else if (name === 'ズボン' || name === '手袋' || name === '靴' || lowName.includes('glove')) {
+    mat.color.setHex(0x171b25);
+    mat.roughness = 0.58;
+    mat.emissive = new THREE.Color(0x000000);
+    mat.emissiveIntensity = 0.0;
+  } else if (name === 'ベルト' || name === 'ベルトポシェット' || name === '靴紐') {
+    mat.color.setHex(0x6c7480);
+    mat.roughness = 0.48;
+  } else if (name === 'ロゴ' || name === 'ポシェット金具' || name === 'ブーツ靴止め') {
+    mat.color.setHex(0xdbe4ee);
+    mat.metalness = 0.65;
+    mat.roughness = 0.28;
+    mat.emissive = new THREE.Color(0x38bdf8);
+    mat.emissiveIntensity = 0.14;
+  } else {
+    mat.color.setHex(0x283040);
+  }
+}
+
+export function preloadMasterDefenseModel() {
+  if (masterDefenseRig.modelLoaded || masterDefenseRig.modelLoading) return;
+  masterDefenseRig.modelLoading = true;
+  try {
+    const loader = new GLTFLoader();
+    loader.load(
+      './assets/models/fujimaru_master.glb',
+      (gltf) => {
+        try {
+          const root = gltf.scene;
+          const blinkMeshes = [];
+
+          root.traverse((obj) => {
+            if (obj.isMesh) {
+              obj.castShadow = false;
+              obj.receiveShadow = false;
+              obj.frustumCulled = false;
+              // 收集所有拆分出的 SkinnedMesh 中含有「まばたき」眨眼 Morph 的網格，確保眼皮／睫毛／眼白同步眨眼
+              if (obj.morphTargetDictionary && obj.morphTargetInfluences && obj.morphTargetDictionary['まばたき'] !== undefined) {
+                const dict = obj.morphTargetDictionary;
+                blinkMeshes.push({
+                  mesh: obj,
+                  blinkIdx: dict['まばたき'],
+                  seriousIdx: dict['真面目'] !== undefined ? dict['真面目'] : -1,
+                  smileIdx: dict['口角上げ'] !== undefined ? dict['口角上げ'] : (dict['にこり'] !== undefined ? dict['にこり'] : -1),
+                  angryIdx: dict['怒り'] !== undefined ? dict['怒り'] : -1
+                });
+              }
+              if (Array.isArray(obj.material)) {
+                obj.material.forEach(applyFujimaruMaterialPalette);
+              } else {
+                applyFujimaruMaterialPalette(obj.material);
+              }
+            }
+          });
+
+          // 從 SkinnedMesh.skeleton.bones 遍歷並相容 GLTFLoader 點號清理規則（如 腕L / 腕_L / 腕.L）抓取主骨骼
+          const { exactBones, restQuats } = resolveMasterSkeletonBones(root);
+
+          // 歸一化身高至 ~1.74 單位並精準貼齊地面 y = 0（保留與高跟義肢 Meltryllis 的合理身高差）
+          root.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(root);
+          const sizeY = Math.max(0.1, box.max.y - box.min.y);
+          const scale = 1.74 / sizeY;
+          root.scale.setScalar(scale);
+          root.updateMatrixWorld(true);
+          const box2 = new THREE.Box3().setFromObject(root);
+          root.position.y -= box2.min.y;
+
+          masterDefenseRig.placeholderGroup.visible = false;
+          masterDefenseRig.modelHolder.add(root);
+          masterDefenseRig.modelRoot = root;
+          masterDefenseRig.exactBones = exactBones;
+          masterDefenseRig.restQuats = restQuats;
+          masterDefenseRig.blinkMeshes = blinkMeshes;
+          masterDefenseRig.blinkCountdown = 3.5 + Math.random() * 1.5;
+          masterDefenseRig.blinkTimer = -1;
+          masterDefenseRig.modelLoaded = true;
+          masterDefenseRig.modelLoading = false;
+
+          // 載入後立即以 restQuat * deltaQuat 將 A-Pose 雙臂自然放下並微彎雙肘（約 12°）
+          applyMasterBoneLocalDelta(masterDefenseRig, '腕.L', -0.78, 0, 0);
+          applyMasterBoneLocalDelta(masterDefenseRig, '腕.R', 0.78, 0, 0);
+          applyMasterBoneLocalDelta(masterDefenseRig, 'ひじ.L', 0, 0, -0.21);
+          applyMasterBoneLocalDelta(masterDefenseRig, 'ひじ.R', 0, 0, -0.21);
+          const matchedSummary = Object.keys(exactBones).map(k => `${k}=>${exactBones[k].name}`).join(', ');
+          console.log(`[MasterDefense] 已載入 fujimaru_master.glb｜眨眼同步網格：${blinkMeshes.length} 個｜匹配主骨骼(${Object.keys(exactBones).length})：${matchedSummary}`);
+        } catch (err) {
+          masterDefenseRig.modelLoading = false;
+          console.error('[MasterDefense] 解析 fujimaru_master.glb 異常：', err);
+        }
+      },
+      undefined,
+      (err) => {
+        masterDefenseRig.modelLoading = false;
+        console.warn('[MasterDefense] 無法載入 assets/models/fujimaru_master.glb，保留全息佔位模型：', err);
+      }
+    );
+  } catch (err) {
+    masterDefenseRig.modelLoading = false;
+  }
+}
+
+export function setMasterDefenseRigActive(active, centerPos = null) {
+  masterDefenseRig.group.visible = !!active;
+  if (active && centerPos) {
+    masterDefenseRig.group.position.copy(centerPos);
+  }
+  if (active) {
+    preloadMasterDefenseModel();
+    masterDefenseRig.wasLinked = false;
+    masterDefenseRig.cheerTimer = 1.4;
+    masterDefenseRig.walkPhase = 0;
+  } else {
+    masterDefenseRig.tetherOpacity = 0;
+    masterDefenseRig.tetherLine.visible = false;
+    masterDefenseRig.tetherGlowLine.visible = false;
+    masterDefenseRig.tetherDust.visible = false;
+    for (let i = 0; i < masterDefenseRig.tetherShuttles.length; i++) {
+      masterDefenseRig.tetherShuttles[i].visible = false;
+    }
+  }
+}
+
+export function triggerMasterDefenseHitFlash() {
+  masterDefenseRig.hitFlashTimer = 0.28;
+}
+
+function evalMasterTetherPoint(u, elapsedTime, sx, sy, sz, mx, my, mz, ex, ey, ez, waveSign, out) {
+  const inv = 1 - u;
+  const env = Math.sin(u * Math.PI);
+  const wY = Math.sin(u * Math.PI * 3.0 - elapsedTime * 6.8 + waveSign * 1.4) * 0.085 * env;
+  const wX = Math.cos(u * Math.PI * 2.2 - elapsedTime * 5.2 + waveSign * 1.9) * 0.048 * env * waveSign;
+  out.set(
+    inv * inv * sx + 2 * inv * u * mx + u * u * ex + wX,
+    inv * inv * sy + 2 * inv * u * my + u * u * ey + wY,
+    inv * inv * sz + 2 * inv * u * mz + u * u * ez - wX * 0.5
+  );
+  return out;
+}
+
+export function updateMasterDefenseVFX(dt, elapsedTime, meltPos, isLinked, hp, maxHp, motionInfo = null) {
+  if (!masterDefenseRig.group.visible) return;
+
+  const isWalking = !!(motionInfo && motionInfo.isWalking);
+  const enemyNear = !!(motionInfo && motionInfo.enemyNear);
+
+  if (motionInfo && motionInfo.masterPos) {
+    masterDefenseRig.group.position.copy(motionInfo.masterPos);
+  }
+
+  // 平滑旋轉御主面向（行走時面朝移動方向，待機時面朝 Meltryllis）
+  if (meltPos) {
+    const desiredYaw = (isWalking && typeof motionInfo.walkYaw === 'number')
+      ? motionInfo.walkYaw
+      : Math.atan2(meltPos.x - masterDefenseRig.group.position.x, meltPos.z - masterDefenseRig.group.position.z);
+    let diffYaw = desiredYaw - masterDefenseRig.facingYaw;
+    while (diffYaw > Math.PI) diffYaw -= Math.PI * 2;
+    while (diffYaw < -Math.PI) diffYaw += Math.PI * 2;
+    masterDefenseRig.facingYaw += diffYaw * Math.min(1, dt * 6.0);
+    masterDefenseRig.modelHolder.rotation.y = masterDefenseRig.facingYaw;
+  }
+
+  // 1. 旋轉中央青金魔術陣與 12m 光環呼吸
+  masterDefenseRig.magicCircleMesh.rotation.z += dt * 0.28;
+  const ringPulse = 0.5 + 0.5 * Math.sin(elapsedTime * 2.6);
+  if (isLinked) {
+    masterDefenseRig.auraRingMat.color.setHex(0xff3d6e);
+    masterDefenseRig.auraRingMat.opacity = 0.42 + ringPulse * 0.22;
+    masterDefenseRig.auraInnerRingMat.color.setHex(0xfde047);
+    masterDefenseRig.auraInnerRingMat.opacity = 0.16 + ringPulse * 0.12;
+  } else {
+    masterDefenseRig.auraRingMat.color.setHex(0x38bdf8);
+    masterDefenseRig.auraRingMat.opacity = 0.28 + ringPulse * 0.14;
+    masterDefenseRig.auraInnerRingMat.color.setHex(0x0ea5e9);
+    masterDefenseRig.auraInnerRingMat.opacity = 0.10 + ringPulse * 0.06;
+  }
+
+  // 2. 御主動態骨架驅動（待機呼吸 / 魔力供給舉右手應援 / 警戒站姿 / 緩慢跟隨步伐）
+  if (isLinked && !masterDefenseRig.wasLinked) {
+    masterDefenseRig.cheerTimer = 1.45; // 剛進入 12m 光環時短暫揮手／舉手應援
+  }
+  masterDefenseRig.wasLinked = !!isLinked;
+  if (masterDefenseRig.cheerTimer > 0) {
+    masterDefenseRig.cheerTimer = Math.max(0, masterDefenseRig.cheerTimer - dt);
+  }
+
+  const lerpSpd = Math.min(1, dt * 6.5);
+  masterDefenseRig.linkBlend += ((isLinked && !isWalking ? 1 : 0) - masterDefenseRig.linkBlend) * lerpSpd;
+  masterDefenseRig.alertBlend += (((enemyNear || !isLinked) && !isWalking ? 1 : 0) - masterDefenseRig.alertBlend) * lerpSpd;
+  masterDefenseRig.walkBlend += ((isWalking ? 1 : 0) - masterDefenseRig.walkBlend) * lerpSpd;
+  if (isWalking) {
+    masterDefenseRig.walkPhase += dt * 5.8;
+  }
+
+  const lb = masterDefenseRig.linkBlend;
+  const ab = masterDefenseRig.alertBlend;
+  const wb = masterDefenseRig.walkBlend;
+  const breath = Math.sin(elapsedTime * 2.15);
+  const wSin = Math.sin(masterDefenseRig.walkPhase);
+  // 剛進入魔力紅線範圍時（1.45s 內），右手短暫微舉 ~25°（0.44 rad）示意應援與供給魔力
+  const cheerFactor = masterDefenseRig.cheerTimer > 0
+    ? Math.sin(Math.min(1, masterDefenseRig.cheerTimer / 1.45) * Math.PI)
+    : 0;
+
+  // 以 restQuat * deltaQuat 精準驅動 MMD 真實主骨骼（依據 GLB inverseBindMatrices 實測局部軸向）
+  // 上半身／胸部／頭：輕微呼吸起伏與自然微轉首
+  applyMasterBoneLocalDelta(masterDefenseRig, '上半身', breath * 0.026 + ab * 0.04 + wb * 0.05, wb * wSin * 0.05, 0);
+  applyMasterBoneLocalDelta(masterDefenseRig, '上半身2', breath * 0.02 + ab * 0.025, 0, 0);
+  applyMasterBoneLocalDelta(
+    masterDefenseRig,
+    '頭',
+    -breath * 0.015 - cheerFactor * 0.03,
+    Math.sin(elapsedTime * 0.72) * 0.07 * (1 - wb * 0.6),
+    0
+  );
+
+  // 左大臂 腕.L（localX=世界+Z：-0.78 rad 自然放下貼近身側；localZ：前後擺臂，負值向前）
+  applyMasterBoneLocalDelta(
+    masterDefenseRig,
+    '腕.L',
+    -0.78 + ab * 0.08,
+    0,
+    -ab * 0.12 - wb * wSin * 0.26
+  );
+  // 左手肘 ひじ.L（localZ：-0.21 rad ≈ 12° 自然微彎）
+  applyMasterBoneLocalDelta(masterDefenseRig, 'ひじ.L', 0, 0, -0.21 - ab * 0.16 - wb * 0.08);
+
+  // 右大臂 腕.R（localX=世界+Z：+0.78 rad 自然放下貼近身側；剛進紅線時微舉 ~25° 應援；行走前後擺臂）
+  applyMasterBoneLocalDelta(
+    masterDefenseRig,
+    '腕.R',
+    0.78 - cheerFactor * 0.14 - ab * 0.08,
+    0,
+    -cheerFactor * 0.44 - lb * 0.12 - ab * 0.12 + wb * wSin * 0.26
+  );
+  // 右手肘 ひじ.R（自然微彎 12°，應援微舉時自然屈肘）
+  applyMasterBoneLocalDelta(masterDefenseRig, 'ひじ.R', 0, 0, -0.21 - cheerFactor * 0.34 - lb * 0.10 - ab * 0.16 - wb * 0.08);
+  applyMasterBoneLocalDelta(masterDefenseRig, '手首.R', 0, 0, cheerFactor * Math.sin(elapsedTime * 11.0) * 0.14);
+
+  // 腿部（移動跟隨時小幅前後自然跨步，同步驅動 足.L/R 與實際權重骨骼 足D.L/R、ひざ.L/R 與 ひざD.L/R）
+  const legSwingL = -wb * wSin * 0.28;
+  const legSwingR = wb * wSin * 0.28;
+  const kneeBendL = wb * Math.max(0, wSin) * 0.38;
+  const kneeBendR = wb * Math.max(0, -wSin) * 0.38;
+  applyMasterBoneLocalDelta(masterDefenseRig, '足.L', legSwingL, 0, 0);
+  applyMasterBoneLocalDelta(masterDefenseRig, '足D.L', legSwingL, 0, 0);
+  applyMasterBoneLocalDelta(masterDefenseRig, '足.R', legSwingR, 0, 0);
+  applyMasterBoneLocalDelta(masterDefenseRig, '足D.R', legSwingR, 0, 0);
+  applyMasterBoneLocalDelta(masterDefenseRig, 'ひざ.L', kneeBendL, 0, 0);
+  applyMasterBoneLocalDelta(masterDefenseRig, 'ひざD.L', kneeBendL, 0, 0);
+  applyMasterBoneLocalDelta(masterDefenseRig, 'ひざ.R', kneeBendR, 0, 0);
+  applyMasterBoneLocalDelta(masterDefenseRig, 'ひざD.R', kneeBendR, 0, 0);
+
+  // 行走輕微上下起伏 ＋ 受擊微震回饋
+  const walkBob = wb * Math.abs(Math.sin(masterDefenseRig.walkPhase)) * 0.036;
+  masterDefenseRig.modelHolder.position.y = walkBob;
+  if (masterDefenseRig.hitFlashTimer > 0) {
+    masterDefenseRig.hitFlashTimer = Math.max(0, masterDefenseRig.hitFlashTimer - dt);
+    const jitter = (masterDefenseRig.hitFlashTimer / 0.28) * 0.08;
+    masterDefenseRig.modelHolder.position.x = Math.sin(elapsedTime * 65) * jitter;
+  } else {
+    masterDefenseRig.modelHolder.position.x = 0;
+  }
+
+  // 3. 同步所有拆分 SkinnedMesh 的「まばたき」眨眼動畫（每 3.5~5.0s：閉眼 0.08s -> 停留 0.04s -> 張開 0.10s）
+  const bMeshes = masterDefenseRig.blinkMeshes;
+  if (bMeshes && bMeshes.length > 0) {
+    let blinkValue = 0;
+    if (masterDefenseRig.blinkTimer >= 0) {
+      masterDefenseRig.blinkTimer += dt;
+      const bt = masterDefenseRig.blinkTimer;
+      if (bt < 0.08) {
+        blinkValue = bt / 0.08;
+      } else if (bt < 0.12) {
+        blinkValue = 1.0;
+      } else if (bt < 0.22) {
+        blinkValue = 1.0 - (bt - 0.12) / 0.10;
+      } else {
+        blinkValue = 0;
+        masterDefenseRig.blinkTimer = -1;
+        masterDefenseRig.blinkCountdown = 3.5 + Math.random() * 1.5;
+      }
+    } else {
+      masterDefenseRig.blinkCountdown -= dt;
+      if (masterDefenseRig.blinkCountdown <= 0) {
+        masterDefenseRig.blinkTimer = 0;
+      }
+    }
+
+    const seriousVal = enemyNear ? 0.55 : (ab * 0.35);
+    const smileVal = (!enemyNear && isLinked) ? 0.40 : 0;
+    const angryVal = masterDefenseRig.hitFlashTimer > 0 ? 0.65 : 0;
+    for (let i = 0; i < bMeshes.length; i++) {
+      const entry = bMeshes[i];
+      const inf = entry.mesh.morphTargetInfluences;
+      if (!inf) continue;
+      inf[entry.blinkIdx] = blinkValue;
+      if (entry.seriousIdx >= 0) inf[entry.seriousIdx] = seriousVal;
+      if (entry.smileIdx >= 0) inf[entry.smileIdx] = smileVal;
+      if (entry.angryIdx >= 0) inf[entry.angryIdx] = angryVal;
+    }
+  }
+
+  // 4. 更新頭頂精簡 3D 血條
+  updateMasterDefenseHpBar(hp, maxHp);
+
+  // 5. 更新雙股赤紅／粉金魔力細線 ＋ 單向流動長條光梭 ＋ 微光塵粒（御主 -> Meltryllis）
+  const targetOp = isLinked ? 1.0 : 0.0;
+  masterDefenseRig.tetherOpacity += (targetOp - masterDefenseRig.tetherOpacity) * Math.min(1, dt * 7.5);
+  const op = masterDefenseRig.tetherOpacity;
+  const showLine = op > 0.02 && !!meltPos;
+  masterDefenseRig.tetherLine.visible = showLine;
+  masterDefenseRig.tetherGlowLine.visible = showLine;
+  masterDefenseRig.tetherDust.visible = showLine;
+
+  if (showLine) {
+    const fSin = Math.sin(masterDefenseRig.facingYaw);
+    const fCos = Math.cos(masterDefenseRig.facingYaw);
+    // 細線起點貼合御主微舉起的右手位置
+    const sx = masterDefenseRig.group.position.x + fSin * 0.28 - fCos * 0.22;
+    const sy = masterDefenseRig.group.position.y + 1.18 + lb * 0.16;
+    const sz = masterDefenseRig.group.position.z + fCos * 0.28 + fSin * 0.22;
+    const ex = meltPos.x;
+    const ey = meltPos.y + 1.12;
+    const ez = meltPos.z;
+    const mx = (sx + ex) * 0.5;
+    const my = Math.max(sy, ey) + 0.38 + Math.sin(elapsedTime * 3.0) * 0.12;
+    const mz = (sz + ez) * 0.5;
+
+    const pArr = masterDefenseRig.tetherGeo.attributes.position.array;
+    const gArr = masterDefenseRig.tetherGlowGeo.attributes.position.array;
+    for (let i = 0; i <= MASTER_MANA_TETHER_SEGMENTS; i++) {
+      const u = i / MASTER_MANA_TETHER_SEGMENTS;
+      evalMasterTetherPoint(u, elapsedTime, sx, sy, sz, mx, my, mz, ex, ey, ez, 1, _tetherP0);
+      evalMasterTetherPoint(u, elapsedTime, sx, sy, sz, mx, my, mz, ex, ey, ez, -1, _tetherP1);
+      const idx3 = i * 3;
+      pArr[idx3] = _tetherP0.x;
+      pArr[idx3 + 1] = _tetherP0.y;
+      pArr[idx3 + 2] = _tetherP0.z;
+      gArr[idx3] = _tetherP1.x;
+      gArr[idx3 + 1] = _tetherP1.y;
+      gArr[idx3 + 2] = _tetherP1.z;
+    }
+    masterDefenseRig.tetherGeo.attributes.position.needsUpdate = true;
+    masterDefenseRig.tetherGlowGeo.attributes.position.needsUpdate = true;
+    masterDefenseRig.tetherMat.opacity = op * 0.88;
+    masterDefenseRig.tetherGlowMat.opacity = op * 0.64;
+    masterDefenseRig.shuttleCrimsonMat.opacity = op * 0.92;
+    masterDefenseRig.shuttleGoldMat.opacity = op * 0.85;
+    masterDefenseRig.dustMat.opacity = op * 0.78;
+
+    // 6 條細長光梭單向流向 Meltryllis（u: 0 -> 1）
+    const shuttles = masterDefenseRig.tetherShuttles;
+    for (let i = 0; i < shuttles.length; i++) {
+      const sh = shuttles[i];
+      sh.visible = true;
+      const u = (elapsedTime * 0.88 + i / shuttles.length) % 1.0;
+      const uNext = Math.min(1.0, u + 0.035);
+      const strandSign = i % 2 === 0 ? 1 : -1;
+      evalMasterTetherPoint(u, elapsedTime, sx, sy, sz, mx, my, mz, ex, ey, ez, strandSign, _tetherP0);
+      evalMasterTetherPoint(uNext, elapsedTime, sx, sy, sz, mx, my, mz, ex, ey, ez, strandSign, _tetherP1);
+      sh.position.copy(_tetherP0);
+      _tetherTangent.subVectors(_tetherP1, _tetherP0);
+      if (_tetherTangent.lengthSq() > 1e-6) {
+        _tetherTangent.normalize();
+        sh.quaternion.setFromUnitVectors(_tetherYAxis, _tetherTangent);
+      }
+      const env = Math.sin(u * Math.PI);
+      sh.scale.set(0.85, 0.55 + env * 1.05, 0.85);
+    }
+
+    // 18 顆微光塵粒沿兩股紅線單向飄動
+    const dArr = masterDefenseRig.dustGeo.attributes.position.array;
+    for (let i = 0; i < MASTER_DUST_COUNT; i++) {
+      const u = (elapsedTime * (0.42 + (i % 4) * 0.11) + i / MASTER_DUST_COUNT) % 1.0;
+      const strandSign = i % 2 === 0 ? 1 : -1;
+      evalMasterTetherPoint(u, elapsedTime, sx, sy, sz, mx, my, mz, ex, ey, ez, strandSign, _tetherP0);
+      const jitterRad = 0.065 * Math.sin(u * Math.PI);
+      const ang = elapsedTime * 3.5 + i * 2.1;
+      const idx3 = i * 3;
+      dArr[idx3] = _tetherP0.x + Math.cos(ang) * jitterRad;
+      dArr[idx3 + 1] = _tetherP0.y + Math.sin(ang * 1.3) * jitterRad;
+      dArr[idx3 + 2] = _tetherP0.z + Math.sin(ang) * jitterRad;
+    }
+    masterDefenseRig.dustGeo.attributes.position.needsUpdate = true;
+  } else {
+    for (let i = 0; i < masterDefenseRig.tetherShuttles.length; i++) {
+      masterDefenseRig.tetherShuttles[i].visible = false;
     }
   }
 }

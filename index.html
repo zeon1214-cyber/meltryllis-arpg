@@ -965,18 +965,102 @@
     #title-bg-1 { background-image: url('./title_1.jpeg'); opacity: 1; }
     #title-bg-2 { background-image: url('./title_2.jpeg'); opacity: 0; }
 
-    /* 左下雙欄集中容器：等比例放大 ~1.2 倍，飽滿貼合副標題正下方與 Ver 1.27 版權字正上方 */
+    /* 左下雙欄集中容器：頂部並排特殊挑戰入口（BOSS RUSH / 孤挺花的誓言）＋ 下方雙欄難度與功能卡片 */
     .title-hub {
       position: absolute;
       left: 5.4%;
-      bottom: 8.6%;
+      bottom: 8.2%;
       z-index: 6;
       width: 41.5%;
       min-width: 445px;
       max-width: 575px;
       display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .title-special-modes-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .title-mode-pill {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      color: #ffffff;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .title-mode-pill:hover {
+      transform: translateY(-1.5px);
+      filter: brightness(1.12);
+    }
+    .title-mode-pill.boss-rush {
+      background: linear-gradient(125deg, rgba(159, 18, 57, 0.88), rgba(88, 28, 135, 0.86));
+      border: 1.5px solid rgba(251, 113, 133, 0.88);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 16px rgba(244, 63, 94, 0.34);
+      color: #ffe4e6;
+    }
+    .title-mode-pill.master-defense {
+      background: linear-gradient(125deg, rgba(14, 116, 144, 0.88), rgba(157, 23, 77, 0.84));
+      border: 1.5px solid rgba(125, 249, 255, 0.88);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 16px rgba(56, 189, 248, 0.34);
+      color: #e0f7ff;
+    }
+    .title-hub-cols {
+      display: flex;
       align-items: stretch;
       gap: 14px;
+    }
+    .mode-diff-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .mode-diff-pill {
+      padding: 6px 6px;
+      border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.38);
+      background: rgba(8, 16, 38, 0.78);
+      color: #cbd5e1;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.14s ease;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mode-diff-pill:hover { border-color: #7df9ff; color: #fff; }
+    .mode-diff-pill.active[data-mdiff="casual"] {
+      border-color: #38bdf8;
+      background: rgba(14, 116, 144, 0.65);
+      color: #e0f7ff;
+    }
+    .mode-diff-pill.active[data-mdiff="standard"] {
+      border-color: #fbbf24;
+      background: rgba(180, 83, 9, 0.65);
+      color: #fef3c7;
+    }
+    .mode-diff-pill.active[data-mdiff="seraph"] {
+      border-color: #f43f5e;
+      background: rgba(159, 18, 57, 0.72);
+      color: #ffe4e6;
+    }
+    .mode-diff-pill.locked {
+      opacity: 0.48;
+      cursor: not-allowed;
     }
 
     /* 左欄（約 60%）：難度選擇與 GAME START */
@@ -1706,16 +1790,694 @@
       line-height: 1.42;
       color: #cbd5e1;
     }
+    .author-sign {
+      margin-top: 10px;
+      text-align: right;
+      font-family: 'Noto Serif TC', Georgia, monospace, serif;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 1.6px;
+      color: #fde047;
+      text-shadow: 0 0 12px rgba(251, 191, 36, 0.45);
+    }
+    .ach-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 7px;
+      margin-bottom: 12px;
+    }
+    .ach-tab-btn {
+      padding: 8px 6px;
+      border-radius: 9px;
+      border: 1px solid rgba(148, 163, 184, 0.36);
+      background: rgba(8, 18, 42, 0.72);
+      color: #cbd5e1;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ach-tab-btn.defense-tab.active {
+      background: linear-gradient(135deg, rgba(14, 116, 144, 0.42), rgba(190, 24, 93, 0.44));
+      border-color: rgba(125, 249, 255, 0.92);
+      color: #e0f7ff;
+      box-shadow: 0 0 16px rgba(56, 189, 248, 0.34);
+    }
+    .ach-tab-btn.bossrush-tab.active {
+      background: linear-gradient(135deg, rgba(190, 24, 93, 0.42), rgba(153, 27, 27, 0.48));
+      border-color: rgba(251, 113, 133, 0.9);
+      color: #ffe4e6;
+      box-shadow: 0 0 16px rgba(244, 63, 94, 0.32);
+    }
+    .br-panel-card {
+      width: 100%;
+      padding: 16px 18px;
+      border-radius: 12px;
+      border: 1px solid rgba(251, 113, 133, 0.48);
+      background: linear-gradient(150deg, rgba(46, 10, 34, 0.78), rgba(10, 20, 50, 0.86));
+      box-shadow: inset 0 0 24px rgba(244, 63, 94, 0.12);
+      text-align: left;
+    }
+    .br-panel-badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 900;
+      letter-spacing: 1.6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(225, 29, 72, 0.28);
+      border: 1px solid rgba(251, 113, 133, 0.72);
+      color: #fecdd3;
+      margin-bottom: 8px;
+    }
+    .br-panel-title {
+      font-size: 18px;
+      font-weight: 900;
+      letter-spacing: 1.4px;
+      color: #fef08a;
+      margin: 0 0 6px;
+      text-shadow: 0 0 12px rgba(251, 191, 36, 0.42);
+    }
+    .br-panel-desc {
+      font-size: 12px;
+      line-height: 1.65;
+      color: #e2e8f0;
+      margin: 0 0 12px;
+    }
+    .br-rules-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .br-rule-chip {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(8, 16, 40, 0.72);
+      border: 1px solid rgba(125, 211, 252, 0.28);
+      text-align: center;
+    }
+    .br-rule-chip b {
+      display: block;
+      font-size: 12.5px;
+      color: #7df9ff;
+      margin-bottom: 2px;
+    }
+    .br-rule-chip span {
+      font-size: 10.5px;
+      color: #cbd5e1;
+    }
+    .br-best-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 9px;
+      background: rgba(6, 12, 30, 0.8);
+      border: 1px solid rgba(253, 224, 71, 0.42);
+      margin-bottom: 12px;
+    }
+    .br-best-label {
+      font-size: 11px;
+      color: #94a3b8;
+      letter-spacing: 1px;
+    }
+    .br-best-time {
+      font-family: monospace;
+      font-size: 20px;
+      font-weight: 900;
+      color: #fde047;
+      text-shadow: 0 0 10px rgba(251, 191, 36, 0.45);
+    }
+    .br-start-btn {
+      width: 100%;
+      padding: 11px 16px;
+      border-radius: 10px;
+      border: 1.5px solid #fda4af;
+      background: linear-gradient(90deg, #be123c 0%, #db2777 52%, #9333ea 100%);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: 1.6px;
+      cursor: pointer;
+      box-shadow: 0 0 22px rgba(244, 63, 94, 0.45);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .br-start-btn:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.1);
+    }
+
+    /* Boss Rush 實戰頂部進度計時 HUD */
+    #boss-rush-hud {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 46;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 16px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(56, 8, 28, 0.90), rgba(14, 24, 58, 0.90));
+      border: 1.5px solid rgba(251, 113, 133, 0.85);
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.65), 0 0 18px rgba(244, 63, 94, 0.35);
+      color: #fff1f2;
+      font-size: 12.5px;
+      font-weight: 900;
+      letter-spacing: 1.2px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    #boss-rush-hud.active { display: inline-flex; }
+    #boss-rush-hud .br-hud-stage { color: #fde047; }
+    #boss-rush-hud .br-hud-timer {
+      font-family: monospace;
+      font-size: 14px;
+      color: #7df9ff;
+      text-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+    }
+
+    /* Boss Rush 專屬通關結算彈窗 */
+    #boss-rush-clear-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 268;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(3, 6, 18, 0.84);
+      backdrop-filter: blur(8px);
+      padding: 16px;
+    }
+    #boss-rush-clear-modal.show { display: flex; }
+    .br-clear-card {
+      width: min(520px, 94vw);
+      padding: 24px 24px 20px;
+      border-radius: 16px;
+      background: linear-gradient(155deg, rgba(46, 10, 34, 0.96) 0%, rgba(10, 22, 54, 0.97) 100%);
+      border: 1.5px solid rgba(251, 113, 133, 0.85);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.88), 0 0 38px rgba(244, 63, 94, 0.35);
+      text-align: center;
+      color: #f8fafc;
+    }
+    .br-new-record-pill {
+      display: none;
+      margin: 0 auto 8px;
+      padding: 3px 12px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #f59e0b, #fde047);
+      color: #1c1406;
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 1.5px;
+    }
+    .br-new-record-pill.show { display: inline-block; }
+    .br-clear-time-big {
+      font-family: monospace;
+      font-size: clamp(32px, 5vw, 44px);
+      font-weight: 900;
+      color: #7df9ff;
+      text-shadow: 0 0 18px rgba(56, 189, 248, 0.72);
+      margin: 6px 0 4px;
+    }
+    body.mobile-touch #boss-rush-hud {
+      top: max(6px, env(safe-area-inset-top));
+      padding: 4px 11px;
+      font-size: 10.5px;
+      gap: 8px;
+    }
+    body.mobile-touch #boss-rush-hud .br-hud-timer { font-size: 11.5px; }
+    body.mobile-touch .br-rules-grid { gap: 5px; }
+    body.mobile-touch .br-panel-card { padding: 10px 12px; }
+    body.mobile-touch .br-panel-title { font-size: 14.5px; }
+    body.mobile-touch .br-panel-desc { font-size: 10.5px; margin-bottom: 8px; }
+
+    /* =========================================================================
+       [MASTER DEFENSE] 孤挺花的誓言：FGO 右側菱形御主頭像＋血條＋3 畫令咒 UI
+       ========================================================================= */
+    #master-defense-wave-hud {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 46;
+      display: none;
+      align-items: center;
+      gap: 11px;
+      padding: 6px 16px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(12, 34, 68, 0.92), rgba(62, 12, 42, 0.92));
+      border: 1.5px solid rgba(125, 249, 255, 0.82);
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.65), 0 0 18px rgba(56, 189, 248, 0.34);
+      color: #f0f9ff;
+      font-size: 12.5px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    #master-defense-wave-hud.active { display: inline-flex; }
+    #master-defense-wave-hud .md-w-num { color: #fde047; }
+    #master-defense-wave-hud .md-w-rem { color: #fda4af; }
+    #master-defense-wave-hud .md-w-time { font-family: monospace; color: #7df9ff; font-size: 13.5px; }
+
+    /* 孤挺花的誓言：波次推進自動換景之 0.6s 柔和閃光轉場層（完全不阻擋操作） */
+    #md-theme-transition-veil {
+      position: fixed;
+      inset: 0;
+      z-index: 44;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(circle at 50% 45%, rgba(186, 243, 255, 0.72) 0%, rgba(56, 189, 248, 0.34) 48%, rgba(12, 24, 58, 0.62) 100%);
+    }
+    #md-theme-transition-veil.is-final {
+      background: radial-gradient(circle at 50% 45%, rgba(254, 240, 138, 0.78) 0%, rgba(244, 63, 94, 0.36) 52%, rgba(42, 8, 28, 0.68) 100%);
+    }
+    #md-theme-transition-veil.active {
+      animation: mdThemeVeilFlash 0.6s ease-in-out forwards;
+    }
+    @keyframes mdThemeVeilFlash {
+      0%   { opacity: 0; }
+      40%  { opacity: 0.62; }
+      100% { opacity: 0; }
+    }
+
+    /* 波次條正下方精簡小字領域提示（約 2 秒後自動淡出，不中斷防守節奏） */
+    #md-theme-subbanner {
+      position: fixed;
+      top: max(48px, calc(env(safe-area-inset-top) + 38px));
+      left: 50%;
+      transform: translateX(-50%) translateY(-4px);
+      z-index: 46;
+      pointer-events: none;
+      opacity: 0;
+      padding: 4px 14px;
+      border-radius: 999px;
+      background: rgba(6, 16, 38, 0.80);
+      border: 1px solid rgba(125, 249, 255, 0.65);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55), 0 0 14px rgba(56, 189, 248, 0.32);
+      color: #e0f7ff;
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 1.2px;
+      white-space: nowrap;
+      transition: opacity 0.32s ease, transform 0.32s ease;
+    }
+    #md-theme-subbanner.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+    #md-theme-subbanner.is-final {
+      border-color: rgba(253, 224, 71, 0.85);
+      background: linear-gradient(90deg, rgba(64, 14, 34, 0.88), rgba(78, 42, 8, 0.88));
+      color: #fef08a;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.65), 0 0 18px rgba(251, 191, 36, 0.42);
+    }
+
+    #master-defense-hud {
+      position: fixed;
+      top: 236px;
+      right: 16px;
+      z-index: 48;
+      display: none;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+      pointer-events: none;
+    }
+    #master-defense-hud.active { display: flex; }
+
+    .md-master-card {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 9px 12px 9px 14px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(8, 22, 52, 0.90), rgba(34, 12, 38, 0.90));
+      border: 1.5px solid rgba(253, 224, 71, 0.72);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 16px rgba(56, 189, 248, 0.24);
+      backdrop-filter: blur(6px);
+      min-width: 224px;
+    }
+    .md-diamond-frame {
+      position: relative;
+      width: 60px;
+      height: 60px;
+      flex: 0 0 60px;
+      padding: 2.5px;
+      clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+      background: linear-gradient(135deg, #fef08a 0%, #f59e0b 52%, #7df9ff 100%);
+      filter: drop-shadow(0 0 8px rgba(253, 224, 71, 0.55));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .md-diamond-inner {
+      width: 100%;
+      height: 100%;
+      clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+      background: #0d1628;
+      overflow: hidden;
+    }
+    .md-diamond-inner img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 55% 22%;
+      transform: scale(1.22);
+      display: block;
+    }
+    .md-master-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .md-master-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.9px;
+      color: #fef08a;
+    }
+    .md-hp-track {
+      width: 100%;
+      height: 9px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(125, 211, 252, 0.45);
+      overflow: hidden;
+    }
+    .md-hp-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #0ea5e9, #38bdf8, #7df9ff);
+      transition: width 0.16s ease;
+    }
+    .md-hp-fill.warn { background: linear-gradient(90deg, #d97706, #fbbf24); }
+    .md-hp-fill.crit { background: linear-gradient(90deg, #991b1b, #f43f5e); }
+    .md-link-pill {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      text-align: center;
+      letter-spacing: 0.5px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.42);
+      color: #94a3b8;
+      transition: all 0.2s ease;
+    }
+    .md-link-pill.linked {
+      background: linear-gradient(90deg, rgba(190, 24, 93, 0.52), rgba(220, 38, 38, 0.48));
+      border-color: #fda4af;
+      color: #fff1f2;
+      box-shadow: 0 0 12px rgba(244, 63, 94, 0.55);
+    }
+
+    .md-seal-btn {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 12px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(52, 8, 22, 0.92), rgba(16, 16, 40, 0.92));
+      border: 1.5px solid rgba(251, 113, 133, 0.85);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65), 0 0 16px rgba(225, 29, 72, 0.38);
+      color: #ffe4e6;
+      cursor: pointer;
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .md-seal-btn:hover { transform: translateY(-1px); filter: brightness(1.12); }
+    .md-seal-btn.empty {
+      opacity: 0.52;
+      border-color: rgba(148, 163, 184, 0.4);
+      box-shadow: none;
+    }
+    .md-seal-emblem-box {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(225, 29, 72, 0.36), rgba(15, 6, 18, 0.92));
+      border: 1.5px solid rgba(253, 224, 71, 0.72);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .md-seal-emblem-box img {
+      width: 32px;
+      height: 32px;
+      object-fit: contain;
+      filter: drop-shadow(0 0 6px rgba(255, 30, 60, 0.95));
+      transition: filter 0.2s ease, opacity 0.2s ease;
+    }
+    .md-seal-btn.empty .md-seal-emblem-box img {
+      filter: grayscale(1) brightness(0.45);
+      opacity: 0.45;
+    }
+    .md-seal-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+    }
+    .md-seal-label {
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.8px;
+      color: #fef08a;
+    }
+    .md-seal-petals {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .md-seal-petal {
+      width: 12px;
+      height: 18px;
+      clip-path: polygon(50% 0%, 100% 38%, 74% 100%, 50% 82%, 26% 100%, 0% 38%);
+      background: linear-gradient(180deg, #ff6b8b 0%, #e11d48 55%, #881337 100%);
+      box-shadow: 0 0 10px rgba(255, 30, 60, 0.92);
+      transition: all 0.25s ease;
+    }
+    .md-seal-petal.spent {
+      background: rgba(71, 85, 105, 0.45);
+      box-shadow: none;
+      transform: scale(0.84);
+      opacity: 0.35;
+    }
+
+    /* 令咒發動極簡選擇彈窗 */
+    #command-seal-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 270;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(4, 2, 10, 0.74);
+      backdrop-filter: blur(6px);
+      padding: 16px;
+    }
+    #command-seal-modal.show { display: flex; }
+    .cs-card {
+      width: min(440px, 92vw);
+      padding: 20px 22px 18px;
+      border-radius: 15px;
+      background: linear-gradient(155deg, rgba(46, 6, 22, 0.96) 0%, rgba(12, 18, 46, 0.97) 100%);
+      border: 1.5px solid rgba(251, 113, 133, 0.88);
+      box-shadow: 0 18px 52px rgba(0, 0, 0, 0.88), 0 0 34px rgba(225, 29, 72, 0.42);
+      color: #fff1f2;
+      text-align: center;
+    }
+    .cs-head {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .cs-head img {
+      width: 34px;
+      height: 34px;
+      filter: drop-shadow(0 0 8px rgba(255, 30, 60, 0.95));
+    }
+    .cs-head h3 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 900;
+      letter-spacing: 1.5px;
+      color: #fef08a;
+    }
+    .cs-choice-btn {
+      width: 100%;
+      text-align: left;
+      padding: 12px 14px;
+      margin-bottom: 9px;
+      border-radius: 10px;
+      border: 1.5px solid rgba(251, 113, 133, 0.55);
+      background: rgba(15, 23, 52, 0.82);
+      color: #f8fafc;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .cs-choice-btn:hover {
+      border-color: #fde047;
+      background: rgba(136, 19, 55, 0.56);
+      transform: translateY(-1px);
+    }
+    .cs-choice-btn b {
+      display: block;
+      font-size: 14px;
+      color: #fde047;
+      margin-bottom: 3px;
+    }
+    .cs-choice-btn span {
+      font-size: 11.5px;
+      color: #cbd5e1;
+    }
+
+    /* 孤挺花的誓言專屬結算卡 */
+    #master-defense-result-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 269;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(3, 6, 18, 0.86);
+      backdrop-filter: blur(8px);
+      padding: 16px;
+    }
+    #master-defense-result-modal.show { display: flex; }
+
+    /* 行動版精簡縮小貼齊右上角（完全避開右下角虛擬技能按鍵） */
+    body.mobile-touch #master-defense-wave-hud {
+      top: max(6px, env(safe-area-inset-top));
+      padding: 3px 10px;
+      font-size: 10px;
+      gap: 7px;
+    }
+    body.mobile-touch #master-defense-wave-hud .md-w-time { font-size: 11px; }
+    body.mobile-touch #md-theme-subbanner {
+      top: max(30px, calc(env(safe-area-inset-top) + 25px));
+      padding: 2px 10px;
+      font-size: 9.5px;
+      letter-spacing: 0.6px;
+    }
+    body.mobile-touch #master-defense-hud {
+      top: max(118px, calc(env(safe-area-inset-top) + 112px));
+      right: max(8px, env(safe-area-inset-right));
+      gap: 5px;
+    }
+    body.mobile-touch .md-master-card {
+      min-width: 154px;
+      padding: 5px 8px;
+      gap: 7px;
+    }
+    body.mobile-touch .md-diamond-frame {
+      width: 38px;
+      height: 38px;
+      flex-basis: 38px;
+      padding: 2px;
+    }
+    body.mobile-touch .md-master-top { font-size: 9.5px; }
+    body.mobile-touch .md-hp-track { height: 6px; }
+    body.mobile-touch .md-link-pill { font-size: 8.5px; padding: 1px 5px; }
+    body.mobile-touch .md-seal-btn { padding: 4px 8px; gap: 6px; }
+    body.mobile-touch .md-seal-emblem-box { width: 28px; height: 28px; }
+    body.mobile-touch .md-seal-emblem-box img { width: 22px; height: 22px; }
+    body.mobile-touch .md-seal-label { font-size: 9.5px; }
+    body.mobile-touch .md-seal-petal { width: 9px; height: 13px; }
+    body.mobile-touch .ach-tab-btn { font-size: 10.5px; padding: 6px 4px; }
+    .ach-tab-btn:hover {
+      border-color: rgba(125, 249, 255, 0.65);
+      color: #f8fafc;
+    }
+    .ach-tab-btn.active {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(56, 189, 248, 0.24));
+      border-color: rgba(253, 224, 71, 0.85);
+      color: #fef08a;
+      box-shadow: 0 0 16px rgba(251, 191, 36, 0.22);
+    }
+    .ach-tab-panel {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      margin-bottom: 12px;
+    }
+    .ach-tab-panel.active {
+      display: block;
+    }
+    .ach-tab-panel .ach-grid {
+      margin-bottom: 0;
+    }
+    .ach-record-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 6px 4px 2px;
+    }
+    .ach-record-empty {
+      width: 100%;
+      padding: 34px 18px;
+      border-radius: 12px;
+      border: 1px dashed rgba(125, 211, 252, 0.36);
+      background: rgba(8, 18, 42, 0.65);
+      color: #cbd5e1;
+      line-height: 1.75;
+      font-size: 13px;
+    }
+    .ach-record-empty b {
+      display: block;
+      font-size: 15px;
+      color: #fde047;
+      margin-bottom: 6px;
+      letter-spacing: 1px;
+    }
+    .ach-record-actions {
+      width: 100%;
+      display: flex;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .ach-record-actions .rs-btn-download,
+    .ach-record-actions .rs-btn-copy {
+      flex: 1;
+      margin: 0;
+    }
     @media (max-width: 600px) {
       .ach-grid { grid-template-columns: 1fr; }
     }
     body.mobile-touch .ach-box { padding: 12px 14px; }
     body.mobile-touch .ach-head h3 { font-size: 15px; }
-    body.mobile-touch .ach-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 10px; }
+    body.mobile-touch .ach-tabs { margin-bottom: 8px; gap: 6px; }
+    body.mobile-touch .ach-tab-btn { padding: 6px 8px; font-size: 11.5px; }
+    body.mobile-touch .ach-tab-panel { margin-bottom: 8px; }
+    body.mobile-touch .ach-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 0; }
     body.mobile-touch .ach-item { padding: 7px 8px; gap: 8px; }
     body.mobile-touch .ach-icon { width: 32px; height: 32px; flex-basis: 32px; font-size: 16px; }
     body.mobile-touch .ach-title { font-size: 11.5px; }
     body.mobile-touch .ach-desc { font-size: 9.8px; }
+    body.mobile-touch .ach-record-actions { gap: 8px; margin-top: 8px; }
+    body.mobile-touch .author-sign { font-size: 11.5px; margin-top: 6px; }
 
     /* ================= 通關戰績結算卡（Run Summary Modal，適合截圖分享） ================= */
     #run-summary-modal {
@@ -1831,6 +2593,26 @@
       box-shadow: 0 0 14px rgba(56, 189, 248, 0.42);
     }
     .rs-btn-download:hover { filter: brightness(1.12); }
+    .rs-btn-copy {
+      border: 1.5px solid #a855f7;
+      background: linear-gradient(90deg, #581c87, #7e22ce, #db2777);
+      color: #ffffff;
+      box-shadow: 0 0 14px rgba(168, 85, 247, 0.40);
+      transition: all 0.18s ease;
+    }
+    .rs-btn-copy:hover { filter: brightness(1.12); }
+    .rs-btn-copy.copied {
+      border-color: #34d399;
+      background: linear-gradient(90deg, #065f46, #059669);
+      color: #ecfdf5;
+      box-shadow: 0 0 16px rgba(52, 211, 153, 0.55);
+    }
+    .rs-btn-subrow {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: 1.2fr 1fr 0.9fr;
+      gap: 8px;
+    }
     .rs-btn-ach {
       border: 1px solid rgba(253, 224, 71, 0.62);
       background: linear-gradient(90deg, rgba(120, 53, 15, 0.72), rgba(30, 41, 82, 0.88));
@@ -3981,6 +4763,23 @@
       display: inline-block;
     }
 
+    /* 切換場景主題按鈕與相簿測試按鈕於非開發模式隱藏，僅在開啟 DEV MODE 時顯示 */
+    #dev-theme-row,
+    #btn-pause-theme,
+    #btn-gallery-dev-toggle {
+      display: none !important;
+    }
+    body.dev-mode-open #dev-theme-row {
+      display: flex !important;
+    }
+    body.dev-mode-open #btn-pause-theme,
+    body.dev-mode-open #btn-gallery-dev-toggle {
+      display: inline-flex !important;
+    }
+    body.mobile-touch.dev-mode-open #dev-theme-row {
+      display: none !important;
+    }
+
     /* 行動版戰鬥畫面 HUD 精簡重構（釋放 35% 以上視野，完全不影響桌面版） */
     body.mobile-touch #skill-bar,
     body.mobile-touch #controls-bar,
@@ -4309,10 +5108,23 @@
     }
     body.mobile-touch .title-hub {
       left: max(3.6%, env(safe-area-inset-left));
-      bottom: max(2.6%, env(safe-area-inset-bottom));
+      bottom: max(2.0%, env(safe-area-inset-bottom));
       width: 48.5%;
       min-width: 326px;
       max-width: 472px;
+      gap: 4px;
+    }
+    body.mobile-touch .title-special-modes-row {
+      gap: 6px;
+    }
+    body.mobile-touch .title-mode-pill {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      letter-spacing: 0.4px;
+      line-height: 1.15;
+    }
+    body.mobile-touch .title-hub-cols {
       gap: 7px;
     }
     body.mobile-touch .title-menu-card,
@@ -4750,6 +5562,313 @@
       #touch-action-cluster { transform: scale(0.84); transform-origin: bottom right; }
     }
 
+    /* =========================================================================
+       [CHAPTER TITLE CARD] FGO《Epic of Remnant / EXTRA》章節標題過場卡片
+       黑底＋暗藍旋轉幾何魔術陣＋赤紅發光橫向光線與菱形裝飾＋青白襯線字樣
+       ========================================================================= */
+    #chapter-title-card {
+      position: fixed;
+      inset: 0;
+      z-index: 255;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse at 50% 50%, rgba(8, 17, 38, 0.93) 0%, rgba(3, 6, 14, 0.97) 56%, rgba(0, 1, 5, 0.99) 100%);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+      transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.5s;
+      padding:
+        max(18px, env(safe-area-inset-top))
+        max(26px, env(safe-area-inset-right))
+        max(18px, env(safe-area-inset-bottom))
+        max(26px, env(safe-area-inset-left));
+    }
+    #chapter-title-card.active {
+      visibility: visible;
+      pointer-events: auto;
+      opacity: 1;
+      transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
+    }
+    #chapter-title-card.fading-out {
+      opacity: 0;
+      pointer-events: auto;
+      transition: opacity 0.6s ease-in, visibility 0s linear 0.6s;
+    }
+    #chapter-title-card.fading-out.fast-skip {
+      transition: opacity 0.3s ease-in, visibility 0s linear 0.3s;
+    }
+
+    .ctc-vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 50% 50%, rgba(185, 28, 48, 0.08) 0%, transparent 46%),
+        radial-gradient(circle at 50% 50%, transparent 42%, rgba(0, 0, 0, 0.72) 100%);
+    }
+
+    .ctc-magic-circle-wrap {
+      position: absolute;
+      width: min(76vmin, 620px);
+      height: min(76vmin, 620px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      opacity: 0;
+      transform: scale(0.92);
+      transition: opacity 0.7s ease-out, transform 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+      filter: drop-shadow(0 0 14px rgba(30, 75, 160, 0.42)) drop-shadow(0 0 32px rgba(14, 116, 194, 0.22));
+    }
+    #chapter-title-card.active .ctc-magic-circle-wrap {
+      opacity: 0.30;
+      transform: scale(1.0);
+    }
+    #chapter-title-card.fading-out .ctc-magic-circle-wrap {
+      opacity: 0;
+      transform: scale(1.05);
+    }
+
+    .ctc-magic-circle-svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+    .ctc-ring-outer {
+      transform-origin: 250px 250px;
+      animation: ctcSpinCW 48s linear infinite;
+    }
+    .ctc-ring-inner {
+      transform-origin: 250px 250px;
+      animation: ctcSpinCCW 64s linear infinite;
+    }
+
+    @keyframes ctcSpinCW {
+      from { transform: rotate(0deg); }
+      to   { transform: rotate(360deg); }
+    }
+    @keyframes ctcSpinCCW {
+      from { transform: rotate(360deg); }
+      to   { transform: rotate(0deg); }
+    }
+
+    .ctc-content {
+      position: relative;
+      z-index: 4;
+      width: 100%;
+      max-width: min(86vw, 760px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    #ctc-subtitle {
+      font-family: 'Cinzel', 'Cormorant Garamond', 'Noto Serif TC', 'Times New Roman', Georgia, serif;
+      font-size: clamp(14px, 1.85vw, 22px);
+      font-weight: 600;
+      letter-spacing: 0.24em;
+      padding-left: 0.24em;
+      color: #dff6ff;
+      text-shadow:
+        0 0 10px rgba(125, 249, 255, 0.88),
+        0 0 24px rgba(56, 189, 248, 0.62),
+        0 0 42px rgba(14, 165, 233, 0.34),
+        0 2px 8px rgba(0, 0, 0, 0.95);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.55s ease-out 0.12s, transform 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.12s;
+    }
+    #chapter-title-card.active #ctc-subtitle {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .ctc-crimson-divider {
+      position: relative;
+      width: min(76vw, 660px);
+      height: 22px;
+      margin: 14px auto 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .ctc-red-beam {
+      position: relative;
+      flex: 1;
+      height: 2px;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(220, 38, 38, 0.45) 10%,
+        #ff1e3c 32%,
+        #ffd4dc 50%,
+        #ff1e3c 68%,
+        rgba(220, 38, 38, 0.45) 90%,
+        transparent 100%
+      );
+      box-shadow:
+        0 0 10px rgba(255, 30, 60, 0.96),
+        0 0 24px rgba(225, 29, 72, 0.85),
+        0 0 48px rgba(185, 28, 28, 0.62);
+      transform: scaleX(0);
+      opacity: 0;
+      transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.08s, opacity 0.4s ease-out 0.08s;
+    }
+    .ctc-red-beam::before {
+      content: "";
+      position: absolute;
+      left: 8%;
+      right: 8%;
+      top: 50%;
+      height: 8px;
+      transform: translateY(-50%);
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(255, 30, 60, 0.52) 30%,
+        rgba(255, 130, 150, 0.72) 50%,
+        rgba(255, 30, 60, 0.52) 70%,
+        transparent 100%
+      );
+      filter: blur(4px);
+    }
+    #chapter-title-card.active .ctc-red-beam {
+      transform: scaleX(1);
+      opacity: 1;
+    }
+
+    .ctc-diamond-side {
+      width: 9px;
+      height: 9px;
+      flex-shrink: 0;
+      transform: rotate(45deg) scale(0.2);
+      background: linear-gradient(135deg, #ffe4ea 0%, #ff2a4b 55%, #991b1b 100%);
+      border: 1px solid rgba(255, 210, 220, 0.92);
+      box-shadow:
+        0 0 10px rgba(255, 34, 68, 0.98),
+        0 0 22px rgba(225, 29, 72, 0.85);
+      opacity: 0;
+      transition: opacity 0.45s ease-out 0.26s, transform 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.26s;
+    }
+    .ctc-diamond-side.left  { margin-right: -4px; }
+    .ctc-diamond-side.right { margin-left: -4px; }
+    #chapter-title-card.active .ctc-diamond-side {
+      opacity: 1;
+      transform: rotate(45deg) scale(1);
+    }
+
+    .ctc-diamond-center {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 7px;
+      height: 7px;
+      transform: translate(-50%, -50%) rotate(45deg) scale(0.2);
+      background: #fff1f5;
+      box-shadow:
+        0 0 8px #ffffff,
+        0 0 18px rgba(255, 36, 70, 0.95),
+        0 0 34px rgba(220, 38, 38, 0.82);
+      opacity: 0;
+      transition: opacity 0.4s ease-out 0.2s, transform 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.2s;
+    }
+    #chapter-title-card.active .ctc-diamond-center {
+      opacity: 0.95;
+      transform: translate(-50%, -50%) rotate(45deg) scale(1);
+    }
+
+    #ctc-title {
+      font-family: 'Noto Serif TC', 'PMingLiU', 'Songti TC', 'Yu Mincho', Georgia, serif;
+      font-size: clamp(24px, 3.6vw, 44px);
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      padding-left: 0.22em;
+      line-height: 1.35;
+      color: #f0faff;
+      text-shadow:
+        0 0 12px rgba(186, 243, 255, 0.82),
+        0 0 28px rgba(56, 189, 248, 0.52),
+        0 0 50px rgba(14, 116, 194, 0.30),
+        0 3px 12px rgba(0, 0, 0, 0.96);
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity 0.58s ease-out 0.2s, transform 0.68s cubic-bezier(0.16, 1, 0.3, 1) 0.2s;
+    }
+    #chapter-title-card.active #ctc-title {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    #chapter-title-card.is-final #ctc-title {
+      color: #fff6f2;
+      text-shadow:
+        0 0 14px rgba(255, 220, 210, 0.88),
+        0 0 30px rgba(255, 70, 100, 0.56),
+        0 0 54px rgba(251, 191, 36, 0.34),
+        0 3px 12px rgba(0, 0, 0, 0.96);
+    }
+
+    .ctc-skip-hint {
+      position: absolute;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      color: rgba(186, 230, 253, 0.42);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    /* 行動版橫向螢幕專屬適配（置中、安全邊界防溢出、遮罩期間阻絕搖桿與技能鍵誤觸） */
+    body.is-mobile #chapter-title-card {
+      padding:
+        max(10px, env(safe-area-inset-top))
+        max(22px, env(safe-area-inset-right))
+        max(10px, env(safe-area-inset-bottom))
+        max(22px, env(safe-area-inset-left));
+    }
+    body.is-mobile .ctc-magic-circle-wrap {
+      width: min(84vh, 300px);
+      height: min(84vh, 300px);
+    }
+    body.is-mobile .ctc-content {
+      max-width: min(88vw, 560px);
+    }
+    body.is-mobile #ctc-subtitle {
+      font-size: clamp(11px, 2.2vw, 15px);
+      letter-spacing: 0.16em;
+      padding-left: 0.16em;
+    }
+    body.is-mobile .ctc-crimson-divider {
+      width: min(80vw, 440px);
+      height: 16px;
+      margin: 9px auto 11px;
+    }
+    body.is-mobile .ctc-diamond-side {
+      width: 7px;
+      height: 7px;
+    }
+    body.is-mobile #ctc-title {
+      font-size: clamp(18px, 3.6vw, 26px);
+      letter-spacing: 0.14em;
+      padding-left: 0.14em;
+    }
+    body.is-mobile .ctc-skip-hint {
+      bottom: max(10px, env(safe-area-inset-bottom));
+      font-size: 10px;
+      letter-spacing: 0.16em;
+    }
+
   </style>
   <script type="importmap">
     {
@@ -4784,6 +5903,13 @@
       <div id="title-bg-2" class="title-bg-layer"></div>
 
       <div class="title-hub">
+        <!-- 特殊挑戰模式快捷入口（緊鄰難度卡片正上方，行動版自動縮為扁平膠囊避免擠壓標題與 GAME START） -->
+        <div class="title-special-modes-row">
+          <button id="btn-title-boss-rush" class="title-mode-pill boss-rush" type="button">⚔ BOSS RUSH</button>
+          <button id="btn-title-master-defense" class="title-mode-pill master-defense" type="button">🌸 孤挺花的誓言</button>
+        </div>
+
+        <div class="title-hub-cols">
         <!-- 左欄（60%）：緊湊難度選擇與 GAME START -->
         <div class="title-menu-card">
           <div class="diff-header">◆ SELECT DIFFICULTY // 難度選擇 ◆</div>
@@ -4812,13 +5938,14 @@
           </button>
           <div class="title-sub-pair">
             <button id="btn-open-guide" class="title-sub-btn">📖 操作說明</button>
-            <button id="btn-open-achievements" class="title-sub-btn title-ach-btn">🏆 成就</button>
+            <button id="btn-open-achievements" class="title-sub-btn title-ach-btn">🏆 成就・連戰</button>
           </div>
           <div class="title-sub-pair">
             <button id="btn-open-patch-notes" class="title-sub-btn title-patch-btn">📜 更新日誌</button>
             <button id="btn-open-author" class="title-sub-btn title-author-btn">💌 作者的話</button>
           </div>
           <button id="btn-toggle-title-bg" class="title-sub-btn">🖼 切換背景圖</button>
+        </div>
         </div>
       </div>
     </div>
@@ -4901,6 +6028,7 @@
           <p>八年後的今天（2026/12/24），為了紀念這段珍貴的陪伴，我將心中的深海電腦樂土 SE.RA.PH 化作這部 3D 網頁 ARPG 同人作品。</p>
           <p class="author-disclaimer">本作純屬非營利粉絲二次創作，角色、音樂與相關設定版權皆歸屬 TYPE-MOON / FGO Project。</p>
           <p class="author-quote">感謝每一位前來遊玩的御主——<br />「總有一天，讓我們在電子之海再次相遇吧。」</p>
+          <div class="author-sign">— by zeon1214</div>
         </div>
       </div>
       <button id="btn-close-author" class="start-main-btn" style="padding:8px 0; font-size:13.5px; margin:0;">關閉謝誌</button>
@@ -4943,22 +6071,179 @@
       <div class="rs-footer-mark">FATE/EXTRA CCC FAN ARPG // MELTRYLLIS · SE.RA.PH CLEAR RECORD</div>
       <div class="rs-btn-row">
         <button id="btn-rs-download" class="rs-btn-download" type="button">⬇ 下載戰績卡 (PNG)</button>
-        <button id="btn-rs-open-gallery" class="start-main-btn" style="padding:9px 10px; font-size:12.5px; margin:0;">✦ 前往記憶相簿</button>
-        <button id="btn-rs-achievements" class="rs-btn-ach" type="button">🏆 成就列表</button>
-        <button id="btn-rs-close" class="rs-btn-secondary" type="button">關閉結算卡</button>
+        <button id="btn-rs-copy" class="rs-btn-copy" type="button">📋 複製戰績文案</button>
+        <div class="rs-btn-subrow">
+          <button id="btn-rs-open-gallery" class="start-main-btn" style="padding:9px 8px; font-size:12px; margin:0;">✦ 前往記憶相簿</button>
+          <button id="btn-rs-achievements" class="rs-btn-ach" type="button">🏆 成就列表</button>
+          <button id="btn-rs-close" class="rs-btn-secondary" type="button">關閉</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- 獨立成就系統（ACHIEVEMENTS）玻璃擬態視窗 -->
+  <!-- 獨立成就系統（ACHIEVEMENTS）＋ 通關戰績紀錄 ＋ BOSS RUSH 分頁玻璃擬態視窗 -->
   <div id="achievements-modal">
     <div class="ach-box">
       <div class="ach-head">
-        <h3>ACHIEVEMENTS // 成就系統</h3>
-        <span class="ach-prog-pill" id="ach-progress-text">已解鎖 0 / 8</span>
+        <h3 id="ach-modal-heading">ACHIEVEMENTS // 成就系統</h3>
+        <span class="ach-prog-pill" id="ach-progress-text">已解鎖 0 / 14</span>
       </div>
-      <div class="ach-grid" id="achievements-grid"></div>
-      <button id="btn-close-achievements" class="start-main-btn" style="padding:8px 0; font-size:13.5px; margin:0;">關閉成就列表</button>
+      <div class="ach-tabs" role="tablist">
+        <button id="ach-tab-list" class="ach-tab-btn active" type="button" role="tab" aria-selected="true">🏆 成就列表</button>
+        <button id="ach-tab-record" class="ach-tab-btn" type="button" role="tab" aria-selected="false">✦ 通關戰績紀錄</button>
+        <button id="ach-tab-bossrush" class="ach-tab-btn bossrush-tab" type="button" role="tab" aria-selected="false">⚔ BOSS RUSH</button>
+        <button id="ach-tab-defense" class="ach-tab-btn defense-tab" type="button" role="tab" aria-selected="false">🌺 孤挺花的誓言</button>
+      </div>
+      <div id="ach-panel-list" class="ach-tab-panel active">
+        <div class="ach-grid" id="achievements-grid"></div>
+      </div>
+      <div id="ach-panel-record" class="ach-tab-panel">
+        <div class="ach-record-wrap" id="ach-record-body"></div>
+      </div>
+      <div id="ach-panel-bossrush" class="ach-tab-panel">
+        <div class="ach-record-wrap" id="ach-bossrush-body"></div>
+      </div>
+      <div id="ach-panel-defense" class="ach-tab-panel">
+        <div class="ach-record-wrap" id="ach-defense-body"></div>
+      </div>
+      <button id="btn-close-achievements" class="start-main-btn" style="padding:8px 0; font-size:13.5px; margin:0;">關閉視窗</button>
+    </div>
+  </div>
+
+  <!-- 孤挺花的誓言：波次與生存計時 HUD ＋ 自動換景柔和轉場與小字提示 -->
+  <div id="md-theme-transition-veil" aria-hidden="true"></div>
+  <div id="master-defense-wave-hud" aria-hidden="true">
+    <span>🌺 孤挺花的誓言</span>
+    <span class="md-w-num" id="md-wave-label">WAVE 1</span>
+    <span class="md-w-rem" id="md-rem-label">剩餘 0</span>
+    <span class="md-w-time" id="md-timer-label">00:00</span>
+  </div>
+  <div id="md-theme-subbanner" aria-hidden="true">領域潛行 // 進入深層：和風電腦都市</div>
+
+  <!-- 孤挺花的誓言：FGO 右側菱形御主頭像＋血條＋3 畫令咒 UI -->
+  <div id="master-defense-hud" aria-hidden="true">
+    <div class="md-master-card">
+      <div class="md-diamond-frame">
+        <div class="md-diamond-inner">
+          <img src="./assets/ui/master_portrait.png" alt="Master Portrait" />
+        </div>
+      </div>
+      <div class="md-master-info">
+        <div class="md-master-top">
+          <span>MASTER</span>
+          <span id="md-hp-text">3000 / 3000</span>
+        </div>
+        <div class="md-hp-track">
+          <div class="md-hp-fill" id="md-hp-bar"></div>
+        </div>
+        <div class="md-link-pill" id="md-link-pill">魔力供給 // 離開 12m 光環</div>
+      </div>
+    </div>
+    <button id="md-seal-trigger" class="md-seal-btn" type="button" title="點擊或按 [G] 發動令咒">
+      <div class="md-seal-emblem-box">
+        <img src="./assets/ui/command_seal.png" alt="Command Seals" />
+      </div>
+      <div class="md-seal-meta">
+        <span class="md-seal-label" id="md-seal-label">[G] 令咒 3 / 3</span>
+        <div class="md-seal-petals">
+          <span class="md-seal-petal" id="md-seal-s1"></span>
+          <span class="md-seal-petal" id="md-seal-s2"></span>
+          <span class="md-seal-petal" id="md-seal-s3"></span>
+        </div>
+      </div>
+    </button>
+  </div>
+
+  <!-- 令咒發動極簡選擇彈窗（[G] 或點擊令咒開啟） -->
+  <div id="command-seal-modal">
+    <div class="cs-card">
+      <div class="cs-head">
+        <img src="./assets/ui/command_seal.png" alt="Command Seal" />
+        <h3 id="cs-modal-title">COMMAND SEALS // 剩餘 3 畫</h3>
+      </div>
+      <button id="btn-cs-np" class="cs-choice-btn" type="button">
+        <b>[1] ⚡ NP 全滿 (100%) — 消耗 1 畫令咒</b>
+        <span>立即將 Meltryllis 寶具計量表充能至 100%，隨時解放《弁財天五弦琵琶》。</span>
+      </button>
+      <button id="btn-cs-heal" class="cs-choice-btn" type="button">
+        <b>[2] 💚 緊急修復 — 消耗 1 畫令咒</b>
+        <span>Meltryllis HP 立即全滿，同時為中央御主回復 20% HP 並張開短暫防護光波。</span>
+      </button>
+      <button id="btn-cs-cancel" class="rs-btn-secondary" type="button" style="width:100%; padding:8px 0; margin-top:2px;">取消 [ESC / G]</button>
+    </div>
+  </div>
+
+  <!-- 孤挺花的誓言專屬結算卡 -->
+  <div id="master-defense-result-modal">
+    <div class="br-clear-card" style="border-color: rgba(125, 249, 255, 0.85);">
+      <div class="rs-top-tag" style="color:#7df9ff;">MASTER DEFENSE RESULT // 孤挺花的誓言</div>
+      <h2 class="rs-title" style="margin-bottom:6px;">🌺 御主守護戰結算 🌺</h2>
+      <div class="br-new-record-pill" id="md-new-record-pill">✦ NEW BEST WAVE // 刷新最高紀錄 ✦</div>
+      <div class="rs-diff-badge" id="md-res-diff-badge" style="margin-bottom:10px;">STANDARD // 標準挑戰</div>
+      <div class="rs-grid" style="margin-bottom:12px;">
+        <div class="rs-stat">
+          <div class="rs-stat-label">守護波次 (WAVE)</div>
+          <div class="rs-stat-val" id="md-res-wave">WAVE 1</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">生存時間 (TIME)</div>
+          <div class="rs-stat-val" id="md-res-time">00:00</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">總擊破數 (KILLS)</div>
+          <div class="rs-stat-val" id="md-res-kills">0</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">剩餘令咒 (SEALS)</div>
+          <div class="rs-stat-val" id="md-res-seals">3 / 3</div>
+        </div>
+      </div>
+      <div style="font-size:12px; color:#cbd5e1; margin-bottom:12px;" id="md-res-best-line">歷史最高波次：WAVE 0 ｜ 最高擊破：0</div>
+      <div class="ach-record-actions" style="margin-top:0; margin-bottom:9px;">
+        <button id="btn-md-res-download" class="rs-btn-download" type="button">⬇ 下載戰績卡 (PNG)</button>
+        <button id="btn-md-res-copy" class="rs-btn-copy" type="button">📋 複製戰績文案</button>
+      </div>
+      <div class="ach-record-actions" style="margin-top:0;">
+        <button id="btn-md-res-retry" class="br-start-btn" type="button" style="flex:1; padding:10px 12px; font-size:13px;">🔄 再次守護御主</button>
+        <button id="btn-md-res-title" class="rs-btn-secondary" type="button" style="flex:1; padding:10px 12px; font-size:13px;">↩ 返回標題畫面</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Boss Rush 實戰頂部進度計時 HUD -->
+  <div id="boss-rush-hud" aria-hidden="true">
+    <span>⚔ BOSS RUSH</span>
+    <span class="br-hud-stage" id="br-hud-stage">STAGE 1 / 7</span>
+    <span class="br-hud-timer" id="br-hud-timer">00:00.0</span>
+  </div>
+
+  <!-- Boss Rush 專屬通關結算彈窗 -->
+  <div id="boss-rush-clear-modal">
+    <div class="br-clear-card">
+      <div class="rs-top-tag" style="color:#fda4af;">BOSS RUSH COMPLETE // 深海魔神連戰制霸</div>
+      <h2 class="rs-title" style="margin-bottom:6px;">⚔ 魔神連戰通關紀錄 ⚔</h2>
+      <div class="br-new-record-pill" id="br-new-record-pill">✦ NEW BEST RECORD // 刷新最佳紀錄 ✦</div>
+      <div class="rs-diff-badge" id="br-clear-diff-badge" style="margin-bottom:8px;">STANDARD // 標準挑戰</div>
+      <div class="br-clear-time-big" id="br-clear-time-val">00:00.0</div>
+      <div style="font-size:12px; color:#cbd5e1; margin-bottom:14px;" id="br-clear-best-line">歷史最佳紀錄：--:--.-</div>
+      <div class="rs-grid" style="margin-bottom:14px;">
+        <div class="rs-stat">
+          <div class="rs-stat-label">連戰階段</div>
+          <div class="rs-stat-val">7 / 7 CLEAR</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">極限迴避</div>
+          <div class="rs-stat-val" id="br-clear-pdodge">0</div>
+        </div>
+        <div class="rs-stat">
+          <div class="rs-stat-label">最高連擊</div>
+          <div class="rs-stat-val" id="br-clear-maxhits">0</div>
+        </div>
+      </div>
+      <div class="ach-record-actions" style="margin-top:0;">
+        <button id="btn-br-clear-retry" class="br-start-btn" type="button" style="flex:1; padding:10px 12px; font-size:13px;">🔄 再次挑戰</button>
+        <button id="btn-br-clear-title" class="rs-btn-secondary" type="button" style="flex:1; padding:10px 12px; font-size:13px;">↩ 返回標題畫面</button>
+      </div>
     </div>
   </div>
 
@@ -5050,7 +6335,7 @@
       <button id="btn-cam-inspect" class="hud-btn">[C] 角色特寫</button>
       <button id="btn-free-look" class="hud-btn">[V] 滑鼠自由視角</button>
     </div>
-    <div class="ctrl-row mobile-collapse-row" style="margin-top:5px;">
+    <div class="ctrl-row mobile-collapse-row" id="dev-theme-row" style="margin-top:5px;">
       <button id="btn-cycle-theme" class="hud-btn">✦ 切換場景主題 (1/4 廢棄之踵)</button>
     </div>
     <div class="ctrl-row mobile-collapse-row" style="margin-top:6px; justify-content:space-between; align-items:center;">
@@ -5190,6 +6475,14 @@
       <button id="btn-pause-gallery" class="pause-btn">
         <span>✦ 記憶相簿 (GALLERY)</span>
         <span class="gallery-prog-pill" id="gallery-progress-pause">1 / 17</span>
+      </button>
+      <button id="btn-pause-boss-rush" class="pause-btn" style="border-color:rgba(251,113,133,0.62); color:#ffe4e6;">
+        <span>⚔ BOSS RUSH // 深海魔神連戰</span>
+        <span style="color:#fde047;">▸</span>
+      </button>
+      <button id="btn-pause-master-defense" class="pause-btn" style="border-color:rgba(125,249,255,0.62); color:#e0f7ff;">
+        <span>🌺 孤挺花的誓言 // 御主守護戰</span>
+        <span style="color:#7df9ff;">▸</span>
       </button>
       <button id="btn-pause-audio" class="pause-btn"><span>⚙ 音量設定 (AUDIO)</span><span>▸</span></button>
       <button id="btn-pause-guide" class="pause-btn"><span>📖 操作說明 (GUIDE)</span><span>▸</span></button>
@@ -5489,6 +6782,71 @@
         <span id="dp-intro-sub">DEMON GOD PILLAR // FLOOR 01</span>
       </div>
     </div>
+  </div>
+
+  <!-- FGO《Epic of Remnant / EXTRA》章節標題過場卡片（純 HTML / CSS / SVG，點擊可提前略過） -->
+  <div id="chapter-title-card" aria-hidden="true">
+    <div class="ctc-vignette"></div>
+    <div class="ctc-magic-circle-wrap" aria-hidden="true">
+      <svg class="ctc-magic-circle-svg" viewBox="0 0 500 500" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="ctcAuraGrad" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#1e40af" stop-opacity="0.22" />
+            <stop offset="65%" stop-color="#0f2557" stop-opacity="0.10" />
+            <stop offset="100%" stop-color="#020617" stop-opacity="0" />
+          </radialGradient>
+        </defs>
+        <circle cx="250" cy="250" r="236" fill="url(#ctcAuraGrad)" />
+        <!-- 外層緩慢順時針旋轉幾何魔術陣 -->
+        <g class="ctc-ring-outer" fill="none" stroke="#3b82f6">
+          <circle cx="250" cy="250" r="232" stroke-width="1.6" stroke-opacity="0.72" />
+          <circle cx="250" cy="250" r="222" stroke-width="0.9" stroke-opacity="0.52" stroke-dasharray="6 6" />
+          <circle cx="250" cy="250" r="196" stroke-width="1.4" stroke-opacity="0.68" />
+          <circle cx="250" cy="250" r="188" stroke-width="0.8" stroke-opacity="0.45" stroke-dasharray="16 8" />
+          <!-- 八芒星雙疊正方形 -->
+          <rect x="112" y="112" width="276" height="276" stroke-width="1.15" stroke-opacity="0.58" />
+          <rect x="112" y="112" width="276" height="276" stroke-width="1.15" stroke-opacity="0.58" transform="rotate(45 250 250)" />
+          <!-- 十二方位刻度與符文點 -->
+          <g stroke="#60a5fa" stroke-width="1.3" stroke-opacity="0.65">
+            <line x1="250" y1="18" x2="250" y2="54" />
+            <line x1="250" y1="446" x2="250" y2="482" />
+            <line x1="18" y1="250" x2="54" y2="250" />
+            <line x1="446" y1="250" x2="482" y2="250" />
+            <line x1="86" y1="86" x2="112" y2="112" />
+            <line x1="388" y1="388" x2="414" y2="414" />
+            <line x1="414" y1="86" x2="388" y2="112" />
+            <line x1="112" y1="388" x2="86" y2="414" />
+          </g>
+          <!-- 四方位菱形節點 -->
+          <g fill="#38bdf8" fill-opacity="0.42" stroke="#93c5fd" stroke-width="1">
+            <polygon points="250,44 256,54 250,64 244,54" />
+            <polygon points="250,436 256,446 250,456 244,446" />
+            <polygon points="44,250 54,244 64,250 54,256" />
+            <polygon points="436,250 446,244 456,250 446,256" />
+          </g>
+        </g>
+        <!-- 內層緩慢逆時針旋轉星陣 -->
+        <g class="ctc-ring-inner" fill="none" stroke="#38bdf8">
+          <circle cx="250" cy="250" r="146" stroke-width="1.2" stroke-opacity="0.58" />
+          <circle cx="250" cy="250" r="134" stroke-width="0.9" stroke-opacity="0.44" stroke-dasharray="3 9" />
+          <polygon points="250,104 376,323 124,323" stroke-width="1.15" stroke-opacity="0.55" />
+          <polygon points="250,396 376,177 124,177" stroke-width="1.15" stroke-opacity="0.55" />
+          <circle cx="250" cy="250" r="76" stroke-width="1.1" stroke-opacity="0.52" />
+          <circle cx="250" cy="250" r="46" stroke-width="0.85" stroke-opacity="0.42" stroke-dasharray="8 6" />
+        </g>
+      </svg>
+    </div>
+    <div class="ctc-content">
+      <div id="ctc-subtitle">Epic of Remnant / EXTRA</div>
+      <div class="ctc-crimson-divider" aria-hidden="true">
+        <span class="ctc-diamond-side left"></span>
+        <span class="ctc-red-beam"></span>
+        <span class="ctc-diamond-center"></span>
+        <span class="ctc-diamond-side right"></span>
+      </div>
+      <div id="ctc-title">第一幕：自廢棄之踵歸來</div>
+    </div>
+    <div class="ctc-skip-hint">CLICK OR TAP TO SKIP</div>
   </div>
 
   <!-- 殺生院祈荒 Phase 1 寶具演出：快楽天・胎蔵曼荼羅（Heaven's Hole, 5.0 秒四段式） -->

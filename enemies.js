@@ -3382,6 +3382,14 @@ export function checkFloorEventsOnKill(killedEnemy, playerPos, onShake) {
       }
     }
 
+    // Boss Rush 或 孤挺花的誓言守護戰模式下不開啟傳送門，由對應模式狀態機接管波次與下階段切換
+    if (
+      (window.__isBossRushActive && window.__isBossRushActive()) ||
+      (window.__isMasterDefenseActive && window.__isMasterDefenseActive())
+    ) {
+      return;
+    }
+
     const portalSpot = findClearSpotInPlatform(playerPos, 7, 13);
     floorState.exitPortalPos = portalSpot;
     exitPortalGroup.position.copy(portalSpot);
@@ -3392,6 +3400,11 @@ export function checkFloorEventsOnKill(killedEnemy, playerPos, onShake) {
     showBanner('魔神柱已討伐', '賽博神道傳送門已啟動 // 踏入青紫光門進入下一層', 2600, false);
     setBossMusicMode(false);
     if (window.switchYouTubeBGM) window.switchYouTubeBGM('labyrinth', true);
+    return;
+  }
+
+  // 孤挺花的誓言守護戰模式下不觸發櫻花碎片生成
+  if (window.__isMasterDefenseActive && window.__isMasterDefenseActive()) {
     return;
   }
 
@@ -6196,12 +6209,27 @@ function updateKiaraPillar(en, dt, elapsedTime, player, diff) {
 // =========================================================================
 // 5. 敵人、中級 Boss 與魔神柱 AI 更新迴圈
 // =========================================================================
-export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onShake, onPlayerStun) {
-  const playerHeadTarget = player.pos.clone().add(new THREE.Vector3(0, 1.15, 0));
+const _masterTargetProxy = { pos: new THREE.Vector3(), invulnTimer: 0, state: 'idle' };
+const _masterHeadTarget = new THREE.Vector3();
+
+export function updateEnemiesAndBoss(dt, elapsedTime, realPlayer, realOnPlayerHit, onShake, onPlayerStun, defenseCtx = null) {
+  const realPlayerHeadTarget = realPlayer.pos.clone().add(new THREE.Vector3(0, 1.15, 0));
   const diff = getDifficultyConfig();
+  const defenseActive = !!(defenseCtx && defenseCtx.active && defenseCtx.masterPos);
+  if (defenseActive) {
+    _masterTargetProxy.pos.copy(defenseCtx.masterPos);
+    _masterHeadTarget.set(defenseCtx.masterPos.x, defenseCtx.masterPos.y + 1.12, defenseCtx.masterPos.z);
+  }
 
   for (let idx = enemies.length - 1; idx >= 0; idx--) {
     const en = enemies[idx];
+    if (en.aggroPlayerTimer > 0) {
+      en.aggroPlayerTimer = Math.max(0, en.aggroPlayerTimer - dt);
+    }
+    const targetMaster = defenseActive && !(en.aggroPlayerTimer > 0);
+    const player = targetMaster ? _masterTargetProxy : realPlayer;
+    const onPlayerHit = targetMaster ? defenseCtx.onMasterHit : realOnPlayerHit;
+    const playerHeadTarget = targetMaster ? _masterHeadTarget : realPlayerHeadTarget;
 
     // 一般小怪／中級 Boss 死亡 0.42 秒霧氣碎裂消散動畫
     if (!en.isBoss && en.dyingTimer > 0) {
@@ -6218,10 +6246,16 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
         spawnShockwave(en.group.position, en.isMidBoss ? 0xffd54f : 0xff4d94, en.isMidBoss ? 11.0 : 3.5, 0.5);
         scene.remove(en.group);
         enemies.splice(idx, 1);
-        if (player.lockedTarget === en) player.lockedTarget = null;
-        player.kills++;
-        document.getElementById('kill-val').textContent = player.kills;
-        checkFloorEventsOnKill(en, player.pos, onShake);
+        if (realPlayer.lockedTarget === en) realPlayer.lockedTarget = null;
+        realPlayer.kills++;
+        if (!en.isBoss) {
+          realPlayer.mobKills = (realPlayer.mobKills || 0) + 1;
+        }
+        document.getElementById('kill-val').textContent = realPlayer.kills;
+        if (typeof window.__onPlayerKillMilestone === 'function') {
+          window.__onPlayerKillMilestone(realPlayer);
+        }
+        checkFloorEventsOnKill(en, realPlayer.pos, onShake);
       }
       continue;
     }
@@ -6283,10 +6317,13 @@ export function updateEnemiesAndBoss(dt, elapsedTime, player, onPlayerHit, onSha
           spawnShockwave(en.group.position, 0xc084fc, 11.5, 0.65);
           scene.remove(en.group);
           enemies.splice(idx, 1);
-          if (player.lockedTarget === en) player.lockedTarget = null;
-          player.kills++;
-          document.getElementById('kill-val').textContent = player.kills;
-          checkFloorEventsOnKill(en, player.pos, onShake);
+          if (realPlayer.lockedTarget === en) realPlayer.lockedTarget = null;
+          realPlayer.kills++;
+          document.getElementById('kill-val').textContent = realPlayer.kills;
+          if (typeof window.__onPlayerKillMilestone === 'function') {
+            window.__onPlayerKillMilestone(realPlayer);
+          }
+          checkFloorEventsOnKill(en, realPlayer.pos, onShake);
         }
         continue;
       }
