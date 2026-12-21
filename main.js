@@ -3062,15 +3062,23 @@ function updateMasterDefenseHudUI() {
   const linkPill = document.getElementById('md-link-pill');
   if (linkPill) {
     linkPill.classList.toggle('linked', masterDefenseState.manaLinkActive);
-    linkPill.textContent = masterDefenseState.manaLinkActive
-      ? '魔力紅線 LINK // 攻+25% · CD-30% · 速+'
-      : '魔力供給中斷 // 返回 12m 光環';
+    if (IS_MOBILE_TOUCH) {
+      linkPill.textContent = masterDefenseState.manaLinkActive ? 'LINK +' : 'LINK OFF';
+    } else {
+      linkPill.textContent = masterDefenseState.manaLinkActive
+        ? '魔力紅線 LINK // 攻+25% · CD-30% · 速+'
+        : '魔力供給中斷 // 返回 12m 光環';
+    }
   }
 
   const sealBtn = document.getElementById('md-seal-trigger');
   const sealLbl = document.getElementById('md-seal-label');
   if (sealBtn) sealBtn.classList.toggle('empty', masterDefenseState.seals <= 0);
-  if (sealLbl) sealLbl.textContent = `[G] 令咒 ${masterDefenseState.seals} / 3`;
+  if (sealLbl) {
+    sealLbl.textContent = IS_MOBILE_TOUCH
+      ? `${masterDefenseState.seals}/3`
+      : `[G] 令咒 ${masterDefenseState.seals} / 3`;
+  }
   for (let i = 1; i <= 3; i++) {
     const p = document.getElementById(`md-seal-s${i}`);
     if (p) p.classList.toggle('spent', i > masterDefenseState.seals);

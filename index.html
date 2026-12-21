@@ -2381,29 +2381,69 @@
       letter-spacing: 0.6px;
     }
     body.mobile-touch #master-defense-hud {
-      top: max(118px, calc(env(safe-area-inset-top) + 112px));
-      right: max(8px, env(safe-area-inset-right));
-      gap: 5px;
+      top: max(106px, calc(env(safe-area-inset-top) + 100px));
+      left: max(8px, env(safe-area-inset-left));
+      right: auto;
+      flex-direction: row;
+      align-items: center;
+      gap: 6px;
     }
     body.mobile-touch .md-master-card {
-      min-width: 154px;
-      padding: 5px 8px;
-      gap: 7px;
+      width: 214px;
+      min-width: 214px;
+      padding: 4px 8px;
+      gap: 6px;
+      border-radius: 9px;
     }
     body.mobile-touch .md-diamond-frame {
-      width: 38px;
-      height: 38px;
-      flex-basis: 38px;
-      padding: 2px;
+      width: 32px;
+      height: 32px;
+      flex-basis: 32px;
+      padding: 1.5px;
     }
-    body.mobile-touch .md-master-top { font-size: 9.5px; }
+    body.mobile-touch .md-master-info {
+      gap: 3px;
+    }
+    body.mobile-touch .md-master-top {
+      font-size: 9.5px;
+      letter-spacing: 0.4px;
+    }
     body.mobile-touch .md-hp-track { height: 6px; }
-    body.mobile-touch .md-link-pill { font-size: 8.5px; padding: 1px 5px; }
-    body.mobile-touch .md-seal-btn { padding: 4px 8px; gap: 6px; }
-    body.mobile-touch .md-seal-emblem-box { width: 28px; height: 28px; }
-    body.mobile-touch .md-seal-emblem-box img { width: 22px; height: 22px; }
-    body.mobile-touch .md-seal-label { font-size: 9.5px; }
-    body.mobile-touch .md-seal-petal { width: 9px; height: 13px; }
+    body.mobile-touch .md-link-pill {
+      align-self: flex-start;
+      font-size: 8.5px;
+      padding: 1px 6px;
+      letter-spacing: 0.5px;
+      opacity: 0.45;
+    }
+    body.mobile-touch .md-link-pill.linked {
+      opacity: 1;
+    }
+    body.mobile-touch .md-seal-btn {
+      padding: 5px 10px 5px 6px;
+      border-radius: 999px;
+      gap: 5px;
+    }
+    body.mobile-touch .md-seal-emblem-box {
+      width: 26px;
+      height: 26px;
+    }
+    body.mobile-touch .md-seal-emblem-box img {
+      width: 20px;
+      height: 20px;
+    }
+    body.mobile-touch .md-seal-meta {
+      flex-direction: row;
+      align-items: center;
+      gap: 0;
+    }
+    body.mobile-touch .md-seal-label {
+      font-size: 11px;
+      letter-spacing: 0.4px;
+    }
+    body.mobile-touch .md-seal-petals {
+      display: none;
+    }
     body.mobile-touch .ach-tab-btn { font-size: 10.5px; padding: 6px 4px; }
     .ach-tab-btn:hover {
       border-color: rgba(125, 249, 255, 0.65);
@@ -4886,19 +4926,22 @@
       gap: 0;
     }
     body.mobile-touch #hud-top-right .hud-tr-head {
-      width: 96px;
-      padding: 2px 5px;
+      min-width: 96px;
+      max-width: 122px;
+      padding: 2px 7px 2px 6px;
       background: rgba(6, 18, 44, 0.92);
       border: 1px solid rgba(92, 225, 230, 0.62);
       border-bottom: none;
       border-radius: 8px 8px 0 0;
       justify-content: center !important;
       gap: 4px !important;
+      box-sizing: border-box;
     }
     body.mobile-touch #hud-top-right .floor-title {
-      font-size: 10.5px;
-      letter-spacing: 0.8px;
+      font-size: 9px;
+      letter-spacing: 0.35px;
       margin-bottom: 0;
+      padding-right: 2px;
       text-align: center;
       white-space: nowrap;
     }
@@ -4956,6 +4999,11 @@
     }
     @media (max-height: 460px) {
       body.mobile-touch #player-hud {
+        transform: scale(0.90);
+        transform-origin: top left;
+      }
+      body.mobile-touch #master-defense-hud {
+        top: max(94px, calc(env(safe-area-inset-top) + 90px));
         transform: scale(0.90);
         transform-origin: top left;
       }
